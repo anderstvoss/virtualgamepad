@@ -557,6 +557,11 @@ fn usb_timing_consumer(nodes: &BTreeSet<PathBuf>) -> Option<&PathBuf> {
     probe_node(nodes, false)
 }
 
+fn is_wii_core(node: &Path) -> bool {
+    evdev_capabilities(node)
+        .is_some_and(|capabilities| capabilities["name"] == "Nintendo Wii Remote")
+}
+
 const CONSUMER_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn service_waiting_peers(peers: &mut [&mut Session]) {
@@ -578,7 +583,9 @@ fn open_session_consumers(s: &mut Session, peers: &mut [&mut Session]) -> Result
     let raw_only_ready = matches!(&s.controller, Controller::Steam(c)
                     if c.surface().target() == RealizationId::LINUX_UHID_USB);
     let bluetooth_timing = is_bluetooth_timing_family(&s.controller);
-    let evdev_only = bluetooth_timing || series_bt || s.usb_attachment.is_some();
+    let wii = matches!(s.controller, Controller::Wii(_));
+    let needs_primary = bluetooth_timing || wii || s.usb_attachment.is_some();
+    let evdev_only = needs_primary || series_bt;
     let mut attempts = 0_u64;
     let mut permission_denied = 0_u64;
     let mut first_open = None;
@@ -591,6 +598,10 @@ fn open_session_consumers(s: &mut Session, peers: &mut [&mut Session]) -> Result
             let nodes = session_nodes(s)?;
             let selected = if bluetooth_timing {
                 timing_joystick(&nodes, is_udev_joystick)
+            } else if wii {
+                // Wii sensor and IR opens can synchronously request HID I/O.
+                // The runner services this device on the thread doing the open.
+                timing_joystick(&nodes, is_wii_core)
             } else if s.usb_attachment.is_some() {
                 usb_timing_consumer(&nodes)
             } else {
@@ -602,7 +613,7 @@ fn open_session_consumers(s: &mut Session, peers: &mut [&mut Session]) -> Result
                 return Err(std::io::ErrorKind::NotFound.into());
             }
             let candidates = nodes.iter().filter(|node| {
-                if bluetooth_timing || s.usb_attachment.is_some() {
+                if needs_primary {
                     Some(*node) == selected
                 } else {
                     !series_bt || node.starts_with("/dev/input")
@@ -710,11 +721,6 @@ fn sdl_node(
     });
     let node = selected.next()?;
     selected.next().is_none().then_some(node)
-}
-
-fn is_wii_core(node: &Path) -> bool {
-    evdev_capabilities(node)
-        .is_some_and(|capabilities| capabilities["name"] == "Nintendo Wii Remote")
 }
 
 fn wait_for_sdl_node(
@@ -1151,6 +1157,21 @@ mod tests {
         assert_eq!(next.get(), 2);
         drop(files);
         assert_eq!(dropped.get(), 3);
+    }
+
+    #[test]
+    fn wii_open_waits_for_core_excluding_synchronous_sensor_companions() {
+        use std::{collections::BTreeSet, path::PathBuf};
+
+        let raw = PathBuf::from("/dev/hidraw1");
+        let accelerometer = PathBuf::from("/dev/input/event10");
+        let ir = PathBuf::from("/dev/input/event11");
+        let core = PathBuf::from("/dev/input/event18");
+        let mut nodes = BTreeSet::from([raw, accelerometer, ir]);
+        let is_core = |node: &std::path::Path| node == core;
+        assert_eq!(super::timing_joystick(&nodes, is_core), None);
+        nodes.insert(core.clone());
+        assert_eq!(super::timing_joystick(&nodes, is_core), Some(&core));
     }
 
     #[test]
