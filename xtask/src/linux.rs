@@ -1,4 +1,6 @@
 //! Linux observations use each creation's public association, never a global first device.
+mod sdl_sweep;
+
 use crate::Backend;
 use serde_json::{Value, json};
 use std::{
@@ -425,7 +427,8 @@ fn sdl_failure_diagnostic(record: &Value, elapsed: u64, node_present: bool) -> S
         "last_event":record["failure_detail"]["last_event"],
         "expected_event":record["failure_detail"]["expected_event"],
         "elapsed_since_creation_ns":elapsed,"node_present":node_present,
-        "control_masks":record["observations"]["controls"]})
+        "control_masks":record["observations"]["controls"],
+        "probe_error":record["error"],"sensors":record["sensors"]})
     .to_string()
 }
 
@@ -483,6 +486,7 @@ fn wait_child(
                     .map_err(|error| error.to_string())?;
                 series.commit().map_err(|error| error.to_string())
             }
+            (controller, Some(sample)) => sdl_sweep::drive(controller, sample),
             _ => Ok(()),
         });
         if let Err(error) = result {
@@ -770,10 +774,18 @@ fn observe_sdl(root: &Path, s: &mut Session, peers: &mut [&mut Session]) -> Resu
         return Err("Xbox HIDAPI acceptance requires stock microsoft binding".into());
     }
     let mut command = Command::new("bash");
+    let sweep = sdl_sweep::profile(&s.controller);
     command
         .arg(root.join("scripts/run-sdl3-gamepad-probe.sh"))
         .arg(&node)
-        .arg(if steam_hid || series { "1800" } else { "100" });
+        .arg(if steam_hid || series || sweep.is_some() {
+            "1800"
+        } else {
+            "100"
+        });
+    if let Some(profile) = sweep {
+        command.arg(profile);
+    }
     command.env(
         "SDL_JOYSTICK_HIDAPI",
         if matches!(backend, SdlNode::Hidraw) {
@@ -819,33 +831,45 @@ fn observe_sdl(root: &Path, s: &mut Session, peers: &mut [&mut Session]) -> Resu
     }
     let mut result = json!({"consumer":"SDL","timestamp_scope":"probe completion upper bound; discovery may occur earlier","observation":record});
     if series {
-        if series_hidapi && !independent_trigger_reports(&feedback.reports) {
-            return Err("independent Xbox trigger command reports not received".into());
-        }
-        result["hid_output_reports"] = json!(feedback.reports);
-        result["bound_driver_after"] = json!(bound_driver(&node));
-        result["trigger_submissions"] = json!(
-            text.lines()
-                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                .filter(|r| r["record_type"] == "trigger_rumble_submission")
-                .collect::<Vec<_>>()
-        );
-        if series_hidapi && bound_driver(&node).as_deref() != Some("microsoft") {
-            return Err("Xbox binding changed during HIDAPI acceptance".into());
-        }
-        result["accepted_evdev_rumble"] = feedback.evdev.map_or(Value::Null, |playback| {
-            json!({
-                "strong":playback.strong, "weak":playback.weak, "repetitions":playback.repetitions
-            })
-        });
-        result["accepted_bluetooth_rumble"] = feedback.bluetooth.map_or(Value::Null, |effect| {
-            json!({
-                "mask":effect.motor_mask, "strong":effect.strong, "weak":effect.weak,
-                "left_trigger":effect.left_trigger, "right_trigger":effect.right_trigger
-            })
-        });
+        record_series_sdl(&mut result, series_hidapi, &node, &feedback, &text)?;
     }
+
     Ok(result)
+}
+
+fn record_series_sdl(
+    result: &mut Value,
+    series_hidapi: bool,
+    node: &Path,
+    feedback: &XboxProbeFeedback,
+    text: &str,
+) -> Result<(), String> {
+    if series_hidapi && !independent_trigger_reports(&feedback.reports) {
+        return Err("independent Xbox trigger command reports not received".into());
+    }
+    result["hid_output_reports"] = json!(feedback.reports);
+    result["bound_driver_after"] = json!(bound_driver(node));
+    result["trigger_submissions"] = json!(
+        text.lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|r| r["record_type"] == "trigger_rumble_submission")
+            .collect::<Vec<_>>()
+    );
+    if series_hidapi && bound_driver(node).as_deref() != Some("microsoft") {
+        return Err("Xbox binding changed during HIDAPI acceptance".into());
+    }
+    result["accepted_evdev_rumble"] = feedback.evdev.map_or(Value::Null, |playback| {
+        json!({
+            "strong":playback.strong, "weak":playback.weak, "repetitions":playback.repetitions
+        })
+    });
+    result["accepted_bluetooth_rumble"] = feedback.bluetooth.map_or(Value::Null, |effect| {
+        json!({
+            "mask":effect.motor_mask, "strong":effect.strong, "weak":effect.weak,
+            "left_trigger":effect.left_trigger, "right_trigger":effect.right_trigger
+        })
+    });
+    Ok(())
 }
 
 impl Backend for Linux {

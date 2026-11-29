@@ -19,6 +19,8 @@ int main(int argc, char **argv) {
     uint64_t duration = 0;
     unsigned control_case = 0;
     bool control_script = probe_control_case(profile, &control_case);
+    bool wii_motion = strcmp(profile, "--wii-motion-script") == 0;
+    bool wii_script = wii_motion || strcmp(profile, "--wii-core-script") == 0;
     uint64_t matching_since = 0;
     uint32_t final_buttons = 0;
     int final_hat = -1;
@@ -54,7 +56,7 @@ int main(int argc, char **argv) {
     unsigned button_down = 0, button_up = 0, axis_events = 0, touch_events = 0;
     unsigned down_mask = 0, up_mask = 0, axis_mask = 0;
     ProbeAxis axes[6] = {0};
-    if (!args_valid || (strcmp(profile, "diagnostic") != 0 && !require_motion && !gamepad_script && !control_script) || !argv[1][0] || !probe_duration(argv[2], &duration)) goto done;
+    if (!args_valid || (strcmp(profile, "diagnostic") != 0 && !require_motion && !gamepad_script && !control_script && !wii_script) || !argv[1][0] || !probe_duration(argv[2], &duration)) goto done;
     if (SDL_GAMEPAD_BUTTON_COUNT > 32) { error = "probe button mask capacity exceeded"; goto done; }
     step = "initialization";
     if (!SDL_Init(SDL_INIT_GAMEPAD | SDL_INIT_SENSOR)) { error = "SDL initialization failed"; goto done; }
@@ -175,7 +177,7 @@ int main(int argc, char **argv) {
         // Sony exact-state modes still need their initial neutral stream.
         // Sony HIDAPI drivers compare against a zero-filled previous packet;
         // applying Up (hat 0) before neutral (hat 8) has arrived loses that edge.
-        if ((control_script || gamepad_script || strcmp(profile, "diagnostic") == 0) && !mapping_ready && probe_control_ready(SDL_GetTicks() - started, gamepad_script || neutral)) {
+        if ((control_script || gamepad_script || motion_script || wii_script || strcmp(profile, "diagnostic") == 0) && !mapping_ready && probe_control_ready(SDL_GetTicks() - started, gamepad_script || motion_script || wii_script || neutral)) {
             printf("{\"schema_version\":2,\"record_type\":\"mapping_ready\",\"settle_ms\":100,\"initial_neutral_observed\":%s}\n", neutral ? "true" : "false");
             fflush(stdout);
             mapping_ready = true;
@@ -191,10 +193,20 @@ int main(int argc, char **argv) {
         passed = false; error = "exact control state did not remain stable for 50 ms";
     }
     for (int index = 0; index < 2 && !control_script; ++index) {
-        if ((require_motion && !sensors[index].present) ||
+        if (((require_motion || (wii_motion && index == 1)) && !sensors[index].present) ||
             (sensors[index].present && (!sensors[index].enabled || sensors[index].invalid || sensors[index].distinct < 10))) {
             passed = false;
             error = "required sensor observations missing, invalid or nonmonotonic";
+        }
+    }
+    if (wii_script) {
+        /* The bare Remote has no sticks, triggers, or MotionPlus gyro. */
+        uint32_t expected = 0;
+        for (unsigned button = 0; button < 15; ++button)
+            if (available_buttons[button]) expected |= 1u << button;
+        if (!neutral_observed || !expected || (down_mask & up_mask & expected) != expected) {
+            passed = false;
+            error = "required Wii core button sweep missing";
         }
     }
     if (trigger_script && (!trigger_left || !trigger_right)) { passed = false; error = "required independent trigger submissions missing"; }
