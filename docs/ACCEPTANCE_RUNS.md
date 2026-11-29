@@ -45,6 +45,10 @@ companions can synchronously request HID replies from the servicing thread.
 The initial `node_present` timestamp keeps its discovery meaning. The driver
 comes from the owned node's sysfs ancestry; missing drivers carry a reason. SDL is optional and its
 observation is retained; its stage measures probe completion as an upper bound.
+The SDL stage waits for the selected backend's accessible, creation-owned node
+independently of the discovery snapshot. Evdev uses the unique udev joystick
+(or the exact Wii uinput core node). Bluetooth Wii explicitly uses the owned
+hidraw node with Wii HIDAPI and vendor-page enumeration enabled.
 Earlier sessions continue servicing during a later session's observation waits.
 
 The input script presses/releases declared face buttons, returning neutral;
