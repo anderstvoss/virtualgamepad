@@ -49,6 +49,12 @@ The SDL stage waits for the selected backend's accessible, creation-owned node
 independently of the discovery snapshot. Evdev uses the unique udev joystick
 (or the exact Wii uinput core node). Bluetooth Wii explicitly uses the owned
 hidraw node with Wii HIDAPI and vendor-page enumeration enabled.
+The active SDL sweep drives buttons and available axes for Sony and Switch Pro,
+plus motion on their UHID targets. It leaves Sony touch contacts inactive.
+The bare Wii Remote sweeps core buttons and accelerometer, and its Bluetooth
+HIDAPI probe requires accelerometer observations. The Wii uinput core does not
+expose its separate accelerometer through SDL. Neither bare Remote has sticks
+or MotionPlus gyro.
 Earlier sessions continue servicing during a later session's observation waits.
 
 The input script presses/releases declared face buttons, returning neutral;
