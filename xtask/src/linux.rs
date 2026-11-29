@@ -593,51 +593,145 @@ fn usb_timing_consumer(nodes: &BTreeSet<PathBuf>) -> Option<&PathBuf> {
     probe_node(nodes, false)
 }
 
-fn open_session_consumers(s: &mut Session) -> Result<Value, String> {
-    if s.nodes.is_empty() {
-        return Err("no owned node observed".into());
+fn is_wii_core(node: &Path) -> bool {
+    evdev_capabilities(node)
+        .is_some_and(|capabilities| capabilities["name"] == "Nintendo Wii Remote")
+}
+
+const CONSUMER_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn service_waiting_peers(peers: &mut [&mut Session]) {
+    for peer in peers {
+        peer.service.service(|| peer.controller.service());
     }
-    let series = matches!(&s.controller, Controller::XboxSeries(_));
+}
+
+fn session_nodes(s: &Session) -> Result<BTreeSet<PathBuf>, std::io::Error> {
+    matching_nodes(&s.physical_paths, s.usb_attachment.as_ref(), true)
+        .map_err(std::io::Error::other)
+}
+
+fn open_session_consumers(s: &mut Session, peers: &mut [&mut Session]) -> Result<Value, String> {
+    let started = Instant::now();
+    let deadline = started + CONSUMER_TIMEOUT;
     let series_bt = matches!(&s.controller, Controller::XboxSeries(c)
                     if c.surface().target() == RealizationId::LINUX_UHID_BLUETOOTH);
-    let mut access = Vec::new();
+    let raw_only_ready = matches!(&s.controller, Controller::Steam(c)
+                    if c.surface().target() == RealizationId::LINUX_UHID_USB);
+    let bluetooth_timing = is_bluetooth_timing_family(&s.controller);
+    let wii = matches!(s.controller, Controller::Wii(_));
+    let needs_primary = bluetooth_timing || wii || s.usb_attachment.is_some();
+    let evdev_only = needs_primary || series_bt;
+    let mut attempts = 0_u64;
+    let mut permission_denied = 0_u64;
+    let mut first_open = None;
     s.phases
         .insert("consumer_open_attempt_ns", elapsed_ns(s.created));
-    let bluetooth_timing = is_bluetooth_timing_family(&s.controller);
-    let selected = if bluetooth_timing {
-        timing_joystick(&s.nodes, is_udev_joystick)
-    } else {
-        s.usb_attachment
-            .as_ref()
-            .and_then(|_| usb_timing_consumer(&s.nodes))
-    };
-    let nodes = s.nodes.iter().filter(|node| {
-        if bluetooth_timing || s.usb_attachment.is_some() {
-            Some(*node) == selected
-        } else {
-            !series_bt || node.starts_with("/dev/input")
-        }
-    });
-    for node in nodes {
-        let (file, diagnostic) = open_consumer_diagnostics(node, series || selected.is_some())
-            .map_err(|e| e.to_string())?;
-        access.push(diagnostic);
-        s.phases
-            .entry("consumer_first_open_ns")
-            .or_insert_with(|| elapsed_ns(s.created));
-        s.consumers.push(file);
+    let consumers = retry_consumer_open(
+        || {
+            service_waiting_peers(peers);
+            s.controller.service().map_err(std::io::Error::other)?;
+            let nodes = session_nodes(s)?;
+            let selected = if bluetooth_timing {
+                timing_joystick(&nodes, is_udev_joystick)
+            } else if wii {
+                // Wii sensor and IR opens can synchronously request HID I/O.
+                // The runner services this device on the thread doing the open.
+                timing_joystick(&nodes, is_wii_core)
+            } else if s.usb_attachment.is_some() {
+                usb_timing_consumer(&nodes)
+            } else {
+                None
+            };
+            if (!raw_only_ready && probe_node(&nodes, false).is_none())
+                || ((series_bt || raw_only_ready) && probe_node(&nodes, true).is_none())
+            {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            let candidates = nodes.iter().filter(|node| {
+                if needs_primary {
+                    Some(*node) == selected
+                } else {
+                    !series_bt || node.starts_with("/dev/input")
+                }
+            });
+            attempts += 1;
+            let opened = open_inventory(candidates, |node| {
+                let file = open_owned_consumer(node)?;
+                first_open.get_or_insert_with(|| elapsed_ns(s.created));
+                Ok(file)
+            });
+            if opened
+                .as_ref()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+            {
+                permission_denied += 1;
+            }
+            let opened = opened?;
+            if session_nodes(s)? != nodes {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            Ok(opened)
+        },
+        || {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(1));
+            true
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    if let Some(first_open) = first_open {
+        s.phases.insert("consumer_first_open_ns", first_open);
     }
-    if s.consumers.is_empty() {
-        return Err("no owned consumer node opened".into());
-    }
-    let consumer = if selected.is_some() || series_bt {
+    s.consumers = consumers;
+    let consumer = if evdev_only {
         "harness evdev"
     } else {
         "harness evdev/hidraw"
     };
-    Ok(
-        json!({"consumer":consumer,"nodes_opened":s.consumers.len(),"access":access,"phases_since_create_ns":s.phases}),
-    )
+    Ok(json!({
+        "consumer": consumer,
+        "nodes_opened": s.consumers.len(),
+        "access": [{"attempts": attempts, "permission_denied": permission_denied}],
+        "readiness_wait_ns": elapsed_ns(started),
+        "phases_since_create_ns": s.phases
+    }))
+}
+
+fn open_inventory<T, N>(
+    candidates: impl Iterator<Item = N>,
+    open: impl FnMut(N) -> std::io::Result<T>,
+) -> std::io::Result<Vec<T>> {
+    let opened = candidates.map(open).collect::<std::io::Result<Vec<_>>>()?;
+    if opened.is_empty() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    Ok(opened)
+}
+
+fn open_owned_consumer(node: &Path) -> std::io::Result<File> {
+    let class = if node.starts_with("/dev/input") {
+        "input"
+    } else {
+        "hidraw"
+    };
+    let name = node.file_name().ok_or(std::io::ErrorKind::NotFound)?;
+    let entry = Path::new("/sys/class").join(class).join(name);
+    let before = entry.canonicalize()?;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(node)?;
+    let dev = file.metadata()?.rdev();
+    let device_number = format!("{}:{}", libc::major(dev), libc::minor(dev));
+    if entry.canonicalize()? != before
+        || fs::read_to_string(entry.join("dev"))?.trim() != device_number
+    {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    Ok(file)
 }
 
 impl Backend for Linux {
@@ -696,7 +790,7 @@ impl Backend for Linux {
                 let deadline=Instant::now()+Duration::from_secs(2);
                 loop {
                     for peer in peers.iter_mut() { peer.service.service(|| peer.controller.service()); }
-                    let nodes=matching_nodes(&s.physical_paths, s.usb_attachment.as_ref(), bluetooth_timing)?;
+                    let nodes=matching_nodes(&s.physical_paths, s.usb_attachment.as_ref(), bluetooth_timing || stage == "node_gone")?;
                     let usb_attached = s.usb_attachment.as_ref().map(UsbAttachment::is_attached)
                         .transpose().map_err(|error| error.kind().to_string())?;
                     let usb_ready = usb_attached.is_none() || probe_node(&nodes, false).is_some();
@@ -732,7 +826,7 @@ impl Backend for Linux {
                     thread::sleep(Duration::from_millis(1));
                 }
             }
-            "consumer_open"=>open_session_consumers(s),
+            "consumer_open"=>open_session_consumers(s, peers),
             "first_neutral"=>Err("no validated consumer neutral-report oracle for this family; API commit is not consumer delivery".into()),
             "sdl_ready"=>{
                 if !self.sdl{return Err("SDL probe not requested".into());}
@@ -937,6 +1031,58 @@ mod tests {
                 invalid
             ]));
         }
+    }
+
+    #[test]
+    fn consumer_wait_retries_discovery_and_drops_partial_open_before_retry() {
+        use std::{cell::Cell, io::ErrorKind, rc::Rc};
+
+        struct Open(Rc<Cell<usize>>);
+        impl Drop for Open {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+
+        let dropped = Rc::new(Cell::new(0));
+        let next = Cell::new(0);
+        let files = super::retry_consumer_open(
+            || {
+                let attempt = next.get();
+                let nodes: &[u8] = if attempt == 0 { &[] } else { &[1, 2] };
+                super::open_inventory(nodes.iter().copied(), |node| {
+                    if attempt == 1 && node == 2 {
+                        return Err(ErrorKind::PermissionDenied.into());
+                    }
+                    Ok(Open(Rc::clone(&dropped)))
+                })
+            },
+            || {
+                assert_eq!(dropped.get(), next.get());
+                next.set(next.get() + 1);
+                next.get() < 3
+            },
+        )
+        .unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(next.get(), 2);
+        drop(files);
+        assert_eq!(dropped.get(), 3);
+    }
+
+    #[test]
+    fn wii_open_waits_for_core_excluding_synchronous_sensor_companions() {
+        use std::{collections::BTreeSet, path::PathBuf};
+
+        let raw = PathBuf::from("/dev/hidraw1");
+        let accelerometer = PathBuf::from("/dev/input/event10");
+        let ir = PathBuf::from("/dev/input/event11");
+        let core = PathBuf::from("/dev/input/event18");
+        let mut nodes = BTreeSet::from([raw, accelerometer, ir]);
+        let is_core = |node: &std::path::Path| node == core;
+        assert_eq!(super::timing_joystick(&nodes, is_core), None);
+        nodes.insert(core.clone());
+        assert_eq!(super::timing_joystick(&nodes, is_core), Some(&core));
     }
 
     #[test]

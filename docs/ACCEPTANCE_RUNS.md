@@ -34,8 +34,16 @@ TODO(alpha2-final): P6/P8/P10d final acceptance matrix and the #144 Steam rerun.
 All timestamps are nanoseconds on one process monotonic clock. `api_returned`
 is preparation/open complete, not consumer discovery. Node stages poll at 1 ms
 with a two-second bound, matching creation-associated physical paths. Consumer
-open is an actual nonblocking evdev/hidraw open. The driver comes from the owned
-node's sysfs ancestry; missing drivers carry a reason. SDL is optional and its
+open is an actual nonblocking evdev/hidraw open. The runner refreshes the
+creation-owned node inventory and retries absent or inaccessible nodes for up
+to two seconds while it services the current controller and its peers. A
+successful sample records that interval separately as
+`observations.consumer_open.readiness_wait_ns`. The `consumer_open` stage
+still measures creation to successful open, so its summary includes this wait.
+For Wii, the timed consumer is the core evdev node. Opening Wii sensor or IR
+companions can synchronously request HID replies from the servicing thread.
+The initial `node_present` timestamp keeps its discovery meaning. The driver
+comes from the owned node's sysfs ancestry; missing drivers carry a reason. SDL is optional and its
 observation is retained; its stage measures probe completion as an upper bound.
 Earlier sessions continue servicing during a later session's observation waits.
 
