@@ -40,6 +40,8 @@ to two seconds while it services the current controller and its peers. A
 successful sample records that interval separately as
 `observations.consumer_open.readiness_wait_ns`. The `consumer_open` stage
 still measures creation to successful open, so its summary includes this wait.
+For Wii, the timed consumer is the core evdev node. Opening Wii sensor or IR
+companions can synchronously request HID replies from the servicing thread.
 The initial `node_present` timestamp keeps its discovery meaning. The driver
 comes from the owned node's sysfs ancestry; missing drivers carry a reason. SDL is optional and its
 observation is retained; its stage measures probe completion as an upper bound.
