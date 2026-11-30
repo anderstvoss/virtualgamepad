@@ -743,6 +743,7 @@ mod worker_outputs {
                     right_motor: right,
                     left_motor: left,
                     lightbar_rgb: light.then_some([red, 64, 128]),
+                    blink: None,
                 },
             ));
         }

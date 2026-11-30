@@ -344,6 +344,7 @@ fn ds4_exact_rumble_lightbar_and_idle_service() {
                 right_motor: right,
                 left_motor: left,
                 lightbar_rgb: light.then_some([32, 64, 128]),
+                blink: None,
             };
             write_report(&path, &std::iter::once(5).chain(raw).collect::<Vec<_>>());
             let deadline = Instant::now() + Duration::from_secs(2);
