@@ -64,7 +64,10 @@ static unsigned SDL_GetGamepadProductForID(int id) { return 2; }
 static SDL_Gamepad *SDL_OpenGamepad(int id) { ++opens; return scenario("open-fail") || (scenario("reopen-fail") && opens==2) ? NULL : &object; }
 static void SDL_CloseGamepad(SDL_Gamepad *g) { ++closes; }
 static SDL_Joystick *SDL_GetGamepadJoystick(SDL_Gamepad *g) { return &object; }
-static bool SDL_GamepadHasButton(SDL_Gamepad *g,int b) { return b==0 || b==20; }
+static bool SDL_GamepadHasButton(SDL_Gamepad *g,int b) {
+ if (scenario("wii-core")) return b <= 6 || (b >= 11 && b <= 14);
+ return b==0 || b==20 || (scenario("extra-mapped-button") && b==15);
+}
 static bool SDL_GamepadHasAxis(SDL_Gamepad *g,int a) { return a<6; }
 static bool SDL_GamepadHasSensor(SDL_Gamepad *g,int s) { return false; }
 static bool SDL_SetGamepadSensorEnabled(SDL_Gamepad *g,int s,bool enabled) { return false; }
@@ -85,7 +88,12 @@ static bool SDL_GamepadConnected(SDL_Gamepad *g) { return !scenario("reopen-remo
 static void SDL_UpdateGamepads(void) {}
 static bool SDL_GetGamepadButton(SDL_Gamepad *g,int button) { return false; }
 static int16_t SDL_GetGamepadAxis(SDL_Gamepad *g,int axis) { return scenario("initial-not-neutral") && axis < 4 ? -32768 : 0; }
-static const char *SDL_GetGamepadStringForButton(int button) { return button==20 ? "left_paddle1" : "south"; }
+static const char *SDL_GetGamepadStringForButton(int button) {
+ static const char *names[] = {"south", "east", "west", "north", "back", "guide", "start",
+                              "leftstick", "rightstick", "leftshoulder", "rightshoulder",
+                              "dpup", "dpdown", "dpleft", "dpright", "misc1"};
+ return button < 16 ? names[button] : "left_paddle1";
+}
 static const char *SDL_GetGamepadStringForAxis(int axis) { static const char *names[]={"leftx","lefty","rightx","righty","lefttrigger","righttrigger"}; return names[axis]; }
 static bool SDL_PollEvent(SDL_Event *event) {
  memset(event,0,sizeof(*event));
@@ -93,6 +101,12 @@ static bool SDL_PollEvent(SDL_Event *event) {
   if(events>=6) return false;
   event->type=events%3==0 ? SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN : events%3==1 ? SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION : SDL_EVENT_GAMEPAD_TOUCHPAD_UP;
   event->gtouchpad.which=7; event->gtouchpad.touchpad=events/3; event->gtouchpad.finger=0;
+  ++events; return true;
+ }
+ if (scenario("wii-core")) {
+  if (events >= 14) return false;
+  event->type = events % 2 ? SDL_EVENT_GAMEPAD_BUTTON_UP : SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+  event->gbutton.which = 7; event->gbutton.button = events / 2;
   ++events; return true;
  }
  if (!scenario("events") || events>=4) return false;

@@ -9,6 +9,7 @@ mod session;
 pub(crate) mod session_tests;
 #[allow(dead_code)] // Internal opt-in seam; first production consumer is Wii.
 pub(crate) mod topology;
+pub(crate) mod uhid_drain;
 use crate::CreationOptions;
 use gr_controller_contract::{
     CommitError, ControlError, DpadDirection, FaceButton, PreparedRealization,
