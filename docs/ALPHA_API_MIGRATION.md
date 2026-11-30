@@ -1074,3 +1074,7 @@ Source-only implementation (no physical Switch Pro, voltage/timing qualification
 - Existing `SwitchProInputs` mutators and default constructor remain unchanged. No new dependencies.
 
 Regression IDs: `battery_status_encodes_native_level_charging_and_pro_power`, `home_light_keeps_generic_ack_and_typed_minicycle_separate_from_players`, `native_service_retains_imu_enable_status_for_opted_in_frames`, `imu_samples_are_gated_only_with_opt_in_and_host_enable`, `switch_home_request_remains_typed_at_application_boundary`. These are deterministic source-only tests; no device or host acceptance claim.
+
+## DualShock 4 USB lightbar blink (#287)
+
+`DualShock4HidOutput::UsbOutput` adds `blink: Option<[u8; 2]>` (on/off in centiseconds, `None` for absent updates, `Some([0, 0])` for an explicit zero-duration request), matching the existing Bluetooth variant; exhaustive field patterns must add `blink` or `..`, and retained `host_outputs()` is unchanged.

@@ -1456,6 +1456,8 @@ pub enum DualShock4HidOutput {
         left_motor: u8,
         /// Present only when the host enables the RGB lightbar update.
         lightbar_rgb: Option<[u8; 3]>,
+        /// Host-requested on/off durations, in centiseconds (10 ms); absent if not updated.
+        blink: Option<[u8; 2]>,
     },
     /// Accepted Bluetooth 0x11 effects with source-derived CRC and validity flags.
     BluetoothOutput {
@@ -1463,6 +1465,7 @@ pub enum DualShock4HidOutput {
         right_motor: u8,
         left_motor: u8,
         lightbar_rgb: Option<[u8; 3]>,
+        /// Host-requested on/off durations, in centiseconds (10 ms); absent if not updated.
         blink: Option<[u8; 2]>,
     },
     Unknown {
@@ -1477,6 +1480,11 @@ fn decode_ds4_hid_output(report_id: Option<u8>, raw: Vec<u8>) -> DualShock4HidOu
             left_motor: raw[4],
             lightbar_rgb: if raw[0] & 2 != 0 {
                 raw.get(5..8).map(|bytes| [bytes[0], bytes[1], bytes[2]])
+            } else {
+                None
+            },
+            blink: if raw[0] & 4 != 0 {
+                raw.get(8..10).map(|bytes| [bytes[0], bytes[1]])
             } else {
                 None
             },
@@ -3114,6 +3122,40 @@ mod tests {
     }
 
     #[test]
+    fn usb_blink_decode_matches_retained_output() {
+        use crate::retained::{DualShock4OutputState, OutputState};
+        use gr_hid::{Report, ReportType};
+
+        let mut retained = DualShock4OutputState::default();
+        for (flags, durations, expected, expected_retained) in [
+            (4, [6, 7], Some([6, 7]), Some([6, 7])),
+            (2, [99, 98], None, Some([6, 7])),
+            (4, [0, 0], Some([0, 0]), Some([0, 0])),
+            (6, [255, 255], Some([255, 255]), Some([255, 255])),
+        ] {
+            let mut raw = vec![0; 31];
+            raw[0] = flags;
+            raw[8..10].copy_from_slice(&durations);
+            let DualShock4HidOutput::UsbOutput { blink, .. } =
+                decode_ds4_hid_output(Some(5), raw.clone())
+            else {
+                panic!("missing decoded USB output");
+            };
+            assert_eq!(blink, expected);
+            let report = Report::new(ReportType::Output, Some(5), raw).unwrap();
+            retained.apply(&report).unwrap();
+            assert_eq!(retained.blink, expected_retained);
+        }
+
+        let DualShock4HidOutput::UsbOutput { blink, .. } =
+            decode_ds4_hid_output(Some(5), vec![4; 9])
+        else {
+            panic!("missing decoded USB output");
+        };
+        assert_eq!(blink, None);
+    }
+
+    #[test]
     fn usb_rumble_output_decodes_the_ds4_motor_offsets() {
         assert_eq!(
             decode_ds4_hid_output(Some(0x05), vec![0, 0, 0, 0x40, 0x20]),
@@ -3122,6 +3164,7 @@ mod tests {
                 right_motor: 0x40,
                 left_motor: 0x20,
                 lightbar_rgb: None,
+                blink: None,
             }
         );
     }

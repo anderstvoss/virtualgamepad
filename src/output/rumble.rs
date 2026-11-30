@@ -317,6 +317,7 @@ mod tests {
                 right_motor: weak,
                 left_motor: strong,
                 lightbar_rgb: None,
+                blink: None,
             });
             assert_eq!(event.rumble(), Some(expected));
             assert_eq!(DualShock4Rumble::decode(Some(0x11), &bt), Some(expected));

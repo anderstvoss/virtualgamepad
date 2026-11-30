@@ -1403,6 +1403,7 @@ struct ReverseIndicators {
     wii_player_leds: Option<[bool; 4]>,
     switch_home_light: Option<virtualgamepad::SwitchProHomeLight>,
     led: Option<[u8; 3]>,
+    ds4_blink: Option<[u8; 2]>,
     mute_led: Option<DualSenseMuteLed>,
     player_leds: Option<u8>,
     player_led_instant: Option<bool>,
@@ -1472,6 +1473,11 @@ impl ReverseIndicators {
             } else {
                 DualSenseMuteLed::Off
             });
+        }
+    }
+    fn apply_ds4_blink(&mut self, blink: Option<[u8; 2]>) {
+        if let Some(blink) = blink {
+            self.ds4_blink = Some(blink);
         }
     }
     fn apply_dualsense_led_output(
@@ -2815,7 +2821,7 @@ fn draw_controller_output_cards(
         if kind == Kind::WiiRemote {
             draw_wii_feedback_rows(ui, target, indicators);
         } else {
-            draw_feedback_rows(ui, indicators);
+            draw_feedback_rows(ui, kind, indicators);
         }
     });
     if kind == Kind::SwitchPro {
@@ -2876,7 +2882,7 @@ fn draw_wii_feedback_rows(
     });
 }
 
-fn draw_feedback_rows(ui: &mut egui::Ui, indicators: &ReverseIndicators) {
+fn draw_feedback_rows(ui: &mut egui::Ui, kind: Kind, indicators: &ReverseIndicators) {
     egui::Grid::new("controller_feedback")
         .num_columns(2)
         .spacing([8.0, 4.0])
@@ -2894,6 +2900,14 @@ fn draw_feedback_rows(ui: &mut egui::Ui, indicators: &ReverseIndicators) {
                         "Lightbar output unknown"
                     },
                 );
+                if kind == Kind::DualShock4 {
+                    ui.label(match indicators.ds4_blink {
+                        None => "Blink request unknown".to_owned(),
+                        Some([0, 0]) => "Blink disabled".to_owned(),
+                        Some([on, off]) => format!("Blink: {on} cs on / {off} cs off"),
+                    });
+                    return;
+                }
                 draw_feedback_indicator(
                     ui,
                     "Mute",
@@ -5527,6 +5541,17 @@ mod tests {
         assert!(!indicators.rumble_active);
         assert_eq!(indicators.led, Some([1, 2, 3]));
         assert_eq!(indicators.mute_led, Some(DualSenseMuteLed::On));
+    }
+
+    #[test]
+    fn ds4_blink_indicator_preserves_absent_updates_and_accepts_zero() {
+        let mut indicators = ReverseIndicators::default();
+        assert_eq!(indicators.ds4_blink, None);
+        indicators.apply_ds4_blink(Some([6, 7]));
+        indicators.apply_ds4_blink(None);
+        assert_eq!(indicators.ds4_blink, Some([6, 7]));
+        indicators.apply_ds4_blink(Some([0, 0]));
+        assert_eq!(indicators.ds4_blink, Some([0, 0]));
     }
 
     #[test]
