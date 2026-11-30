@@ -442,9 +442,12 @@ impl WiiRemoteController {
     /// Keep answering Wii Bluetooth UHID commands until the driver goes quiet,
     /// for up to two seconds before requesting destruction.
     pub fn close(&mut self) {
-        if self.drain_uhid_on_close
-            && !self.session.is_closed()
-            && let Some(path) = self.association().requested_physical_path.clone()
+        if let Some(path) = self
+            .association()
+            .requested_physical_path
+            .as_ref()
+            .filter(|_| self.drain_uhid_on_close && !self.session.is_closed())
+            .cloned()
         {
             let mut device = uhid_drain::OwnedDevice::new(&path);
             let start = std::time::Instant::now();

@@ -66,6 +66,7 @@ pub(crate) fn run(
     Outcome::TimedOut
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum Device<'a> {
     Pending,
     Gone,
