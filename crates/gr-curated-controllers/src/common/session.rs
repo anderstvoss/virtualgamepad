@@ -479,7 +479,7 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
     pub(crate) fn now(&self) -> u64 {
         u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX)
     }
-    fn service_hid(&mut self) -> Result<(), ProviderError> {
+    pub(crate) fn service_hid(&mut self) -> Result<(), ProviderError> {
         let now = self.now();
         let Backend::Hid { runtime, .. } = &mut self.backend else {
             return Ok(());

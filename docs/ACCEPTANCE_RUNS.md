@@ -67,6 +67,13 @@ idempotence and then drop. Failed opens and missing disappearance remain raw
 samples. Resource counts before/after cover fds, threads and class nodes; unrelated
 host activity can change these counts, so inspect deltas before calling them leaks.
 
+Switch Pro USB and Bluetooth UHID close continues servicing the protocol while
+the Nintendo driver probes. The drain stops when the exact owned HID device
+has its Nintendo driver link, hidraw node, and both evdev nodes, or after two
+seconds. A timeout is retained in provider diagnostics. The budget covers the
+userspace drain. The kernel's subsequent UHID destroy may still block if its
+add worker has not finished.
+
 JSON schema: `acceptance/schema/run-v1.schema.json`. The header records exact
 workspace SHA/dirty flag, research revision, kernel/CPU/toolchain and available SDL
 metadata. Probe source SHA is recorded; binary SHA and unobserved hints/backend
