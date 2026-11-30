@@ -13,6 +13,7 @@ use gr_controller_contract::{
     RealizationManifestEntry, RealizationValidationStatus, StickInput, TargetAwareControllerDriver,
     TargetRestriction, TriggerInput, TriggerInputKind, TriggerStack,
 };
+mod probe_drain;
 mod protocol;
 mod spi;
 pub use spi::SwitchProSpiImage;
@@ -1123,8 +1124,17 @@ pub struct SwitchProController(
     common::ControllerSession<SwitchProDefinition>,
     SwitchProIdentity,
     SwitchProSpiImage,
+    Option<probe_drain::Outcome>,
 );
 impl SwitchProController {
+    fn from_session(
+        session: common::ControllerSession<SwitchProDefinition>,
+        identity: SwitchProIdentity,
+        spi_image: SwitchProSpiImage,
+    ) -> Self {
+        Self(session, identity, spi_image, None)
+    }
+
     #[must_use]
     pub const fn identity(&self) -> SwitchProIdentity {
         self.1
@@ -1291,7 +1301,15 @@ impl SwitchProController {
 
     /// Current transport and retained cleanup diagnostics.
     pub fn provider_diagnostics(&mut self) -> gr_realization_api::ProviderDiagnostics {
-        self.0.diagnostics()
+        let mut diagnostics = self.0.diagnostics();
+        if let Some(message) = self.3.as_ref().and_then(probe_drain::Outcome::failure) {
+            let error = diagnostics.last_error.get_or_insert_with(String::new);
+            if !error.is_empty() {
+                error.push_str("; ");
+            }
+            error.push_str(message);
+        }
+        diagnostics
     }
     pub fn commit(&mut self) -> Result<(), CommitError> {
         self.0.commit()
@@ -1317,8 +1335,43 @@ impl SwitchProController {
             Ok(())
         }
     }
+    /// On UHID, service an in-flight Nintendo probe for up to two seconds
+    /// before requesting destruction. The kernel may still wait for its add
+    /// worker if the probe cannot finish within that budget.
     pub fn close(&mut self) {
+        self.drain_uhid_probe();
         self.0.close();
+    }
+
+    fn drain_uhid_probe(&mut self) {
+        if self.0.is_closed()
+            || !matches!(
+                self.0.selection().target,
+                RealizationTarget::LINUX_UHID_USB | RealizationTarget::LINUX_UHID_BLUETOOTH
+            )
+        {
+            return;
+        }
+        let Some(physical_path) = self.0.association().requested_physical_path.clone() else {
+            return;
+        };
+        let mut probe = probe_drain::Probe::new(&physical_path);
+        let start = std::time::Instant::now();
+        self.drain_probe(|| probe.state(), || start.elapsed(), std::thread::sleep);
+    }
+
+    fn drain_probe(
+        &mut self,
+        probe_state: impl FnMut() -> probe_drain::State,
+        elapsed: impl FnMut() -> std::time::Duration,
+        sleep: impl FnMut(std::time::Duration),
+    ) {
+        self.3 = Some(probe_drain::run(
+            probe_state,
+            || self.0.service_hid(),
+            elapsed,
+            sleep,
+        ));
     }
     /// Compatibility alias for [`Self::service`]; this performs required protocol work.
     pub fn poll_output(
@@ -2161,7 +2214,9 @@ fn create_switch_pro_configured(
             reason: error.to_string(),
         })?;
     }
-    Ok(SwitchProController(controller, identity, spi_image))
+    Ok(SwitchProController::from_session(
+        controller, identity, spi_image,
+    ))
 }
 /// Workspace test seam. Never opens a real provider or accepts runtime profiles.
 #[cfg(feature = "test-support")]
@@ -2170,8 +2225,16 @@ pub fn test_controller(
     session: Box<dyn gr_realization_api::NativeProviderSession>,
 ) -> Result<SwitchProController, ProviderError> {
     let identity = SwitchProIdentity::from_bytes(common::test_address(1))?;
-    common::injected(SwitchProDefinition::default(), session)
-        .map(|session| SwitchProController(session, identity, SwitchProSpiImage::default()))
+    common::injected(SwitchProDefinition::default(), session).map(|session| {
+        SwitchProController::from_session(session, identity, SwitchProSpiImage::default())
+    })
+}
+
+impl Drop for SwitchProController {
+    fn drop(&mut self) {
+        // The HID runtime owns destruction even when the caller omits close().
+        self.drain_uhid_probe();
+    }
 }
 
 impl crate::registry::ControllerFamily for SwitchProDefinition {
@@ -2296,8 +2359,11 @@ mod tests {
                 target,
                 [true, true, false],
             );
-            let mut controller =
-                SwitchProController(session, fixture_identity(), SwitchProSpiImage::default());
+            let mut controller = SwitchProController::from_session(
+                session,
+                fixture_identity(),
+                SwitchProSpiImage::default(),
+            );
             controller.service(&mut |_| {}).unwrap();
             let status = controller.status();
             let outputs = controller.host_outputs();
@@ -2375,8 +2441,11 @@ mod tests {
         ] {
             let (session, io) =
                 snapshot_session(SwitchProDefinition::default(), target, [true, true, false]);
-            let mut controller =
-                SwitchProController(session, fixture_identity(), SwitchProSpiImage::default());
+            let mut controller = SwitchProController::from_session(
+                session,
+                fixture_identity(),
+                SwitchProSpiImage::default(),
+            );
             controller.service(&mut |_| {}).unwrap();
             controller
                 .edit_inputs(|state| {
@@ -2435,8 +2504,11 @@ mod tests {
                 target,
                 [true, true, false],
             );
-            let mut controller =
-                SwitchProController(session, fixture_identity(), SwitchProSpiImage::default());
+            let mut controller = SwitchProController::from_session(
+                session,
+                fixture_identity(),
+                SwitchProSpiImage::default(),
+            );
             controller.service(&mut |_| {}).unwrap();
             check_opposing_dpad!(controller, is_uinput);
             controller.neutralize().unwrap();
@@ -2501,8 +2573,11 @@ mod tests {
         ] {
             let (session, io) =
                 snapshot_session(SwitchProDefinition::default(), target, [true, true, false]);
-            let mut controller =
-                SwitchProController(session, fixture_identity(), SwitchProSpiImage::default());
+            let mut controller = SwitchProController::from_session(
+                session,
+                fixture_identity(),
+                SwitchProSpiImage::default(),
+            );
             controller
                 .0
                 .update_state(|current| {
@@ -2817,8 +2892,11 @@ mod tests {
             RealizationTarget::LINUX_UHID_USB,
             [true, true, false],
         );
-        let mut controller =
-            SwitchProController(session, fixture_identity(), SwitchProSpiImage::default());
+        let mut controller = SwitchProController::from_session(
+            session,
+            fixture_identity(),
+            SwitchProSpiImage::default(),
+        );
         let before = controller.inputs().clone();
         assert_eq!(controller.battery(), SwitchProBattery::default());
         let selected = SwitchProBattery {
@@ -2899,8 +2977,11 @@ mod tests {
             RealizationTarget::LINUX_DUMMY_HCD_USB_HID,
             [true, true, false],
         );
-        let mut controller =
-            SwitchProController(session, fixture_identity(), SwitchProSpiImage::default());
+        let mut controller = SwitchProController::from_session(
+            session,
+            fixture_identity(),
+            SwitchProSpiImage::default(),
+        );
         controller
             .0
             .update_state(|state| {
@@ -3281,6 +3362,110 @@ mod tests {
                 .any(|restriction| restriction.feature == "HD rumble")
         );
         assert_eq!(realization.identity.version, 0x0220);
+    }
+
+    #[test]
+    fn probe_drain_answers_handshake_and_subcommands_before_destroy() {
+        use std::{cell::Cell, time::Duration};
+        let (session, record) = common::session_tests::snapshot_session(
+            SwitchProDefinition::default(),
+            RealizationTarget::LINUX_UHID_USB,
+            [true, true, false],
+        );
+        let mut controller = SwitchProController::from_session(
+            session,
+            fixture_identity(),
+            SwitchProSpiImage::default(),
+        );
+        {
+            let mut io = record.lock().unwrap();
+            io.events.push_back(RawReverseEvent::HidOutput {
+                report_id: Some(0x80),
+                bytes: vec![0x02],
+            });
+            for (command, arguments) in [
+                (0x02, vec![]),
+                (0x10, vec![0, 0x60, 0, 0, 4]),
+                (0x40, vec![1]),
+            ] {
+                let mut bytes = vec![0; 9];
+                bytes.push(command);
+                bytes.extend(arguments);
+                io.events.push_back(RawReverseEvent::HidOutput {
+                    report_id: Some(1),
+                    bytes,
+                });
+            }
+        }
+        let elapsed = Cell::new(Duration::ZERO);
+        controller.drain_probe(
+            || {
+                let io = record.lock().unwrap();
+                assert_eq!(io.destroys, 0);
+                if io.events.is_empty() {
+                    probe_drain::State::Complete
+                } else {
+                    probe_drain::State::NintendoProbing
+                }
+            },
+            || elapsed.get(),
+            |wait| elapsed.set(elapsed.get() + wait),
+        );
+        assert_eq!(controller.3, Some(probe_drain::Outcome::Completed));
+        assert!(elapsed.get() < Duration::from_secs(2));
+        controller.close();
+        controller.close();
+        let io = record.lock().unwrap();
+        let replies: Vec<_> = io
+            .sent
+            .iter()
+            .filter_map(|frame| match frame {
+                ProviderFrame::HidInput {
+                    report_id: Some(0x81),
+                    bytes,
+                } => Some((0x81, bytes[0])),
+                ProviderFrame::HidInput {
+                    report_id: Some(0x21),
+                    bytes,
+                } => Some((0x21, bytes[13])),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            replies,
+            [(0x81, 0x02), (0x21, 0x02), (0x21, 0x10), (0x21, 0x40)]
+        );
+        assert_eq!(io.destroys, 1);
+    }
+
+    #[test]
+    fn probe_drain_times_out_at_two_seconds_and_close_still_destroys_once() {
+        use std::{cell::Cell, time::Duration};
+        let (session, record) = common::session_tests::snapshot_session(
+            SwitchProDefinition::default(),
+            RealizationTarget::LINUX_UHID_BLUETOOTH,
+            [true, true, false],
+        );
+        let mut controller = SwitchProController::from_session(
+            session,
+            fixture_identity(),
+            SwitchProSpiImage::default(),
+        );
+        let elapsed = Cell::new(Duration::ZERO);
+        controller.drain_probe(
+            || probe_drain::State::NintendoProbing,
+            || elapsed.get(),
+            |wait| elapsed.set(elapsed.get() + wait),
+        );
+        assert_eq!(elapsed.get(), Duration::from_secs(2));
+        assert_eq!(controller.3, Some(probe_drain::Outcome::TimedOut));
+        controller.close();
+        controller.close();
+        assert_eq!(record.lock().unwrap().destroys, 1);
+        assert_eq!(
+            controller.provider_diagnostics().last_error.as_deref(),
+            Some("Nintendo UHID probe drain timed out before destroy"),
+        );
     }
 
     fn assert_spi_reply(address: u32, expected: &[u8]) {
