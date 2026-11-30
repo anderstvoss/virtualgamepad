@@ -1,6 +1,6 @@
 schema_version = 1
 controller = "virtualgamepad.dualshock4"
-research_revision = "cdba7ae7dd4b76e57522ecf3cec49560ed528370"
+research_revision = "1565eac873061d05182238f6adabefde5ec5be19"
 realizations = ["linux.uinput", "linux.uhid.usb", "linux.uhid.bluetooth", "linux.dummy_hcd.usb-hid", "linux.usbip.usb-audio"]
 refused_operations = []
 persistent_resources = []
@@ -90,10 +90,10 @@ id = "rumble"
 id = "lightbar"
 [functions.cells]
 "linux.uinput" = { status = "wip", test_id = "acceptance/dualshock4/lightbar", evidence = [], reason = "Per-function acceptance pending; implementation and historical tests do not promote this cell." }
-"linux.uhid.usb" = { status = "wip", test_id = "acceptance/dualshock4/lightbar", evidence = ["ds4-l0-consumer-rumble-lightbar-output"], reason = "Per-function acceptance pending; implementation and historical tests do not promote this cell. Blink decode sub-check: usb_blink_decode_matches_retained_output; supplemental ds4-l0-led-inventory, ds4-l0-led-usb05-blink, ds4-l0-led-consumer-defaults (research PR 171, pending pin); source only, no physical observation." }
-"linux.uhid.bluetooth" = { status = "virtual-live", live_evidence = "docs/ALPHA2_POLISH_CLEANUP.md#bluetooth-bus-uhid-lifecycle-and-output", test_id = "acceptance/dualshock4/lightbar", evidence = ["ds4-l0-device-bt11-output"], reason = "An owned SDL RGB request matched the typed Bluetooth lightbar output. Blink decode sub-check: bluetooth_mode_neutral_and_two_controllers_are_isolated_from_usb; supplemental ds4-l0-led-bt11-leds (research PR 171, pending pin); blink source only, not covered by the live RGB result." }
+"linux.uhid.usb" = { status = "wip", test_id = "acceptance/dualshock4/lightbar", evidence = ["ds4-l0-consumer-rumble-lightbar-output", "ds4-l0-led-inventory", "ds4-l0-led-usb05-blink", "ds4-l0-led-consumer-defaults"], reason = "Per-function acceptance pending; implementation and historical tests do not promote this cell. Blink decode sub-check: usb_blink_decode_matches_retained_output; LED claims from research PR 171 are source only, no physical observation." }
+"linux.uhid.bluetooth" = { status = "virtual-live", live_evidence = "docs/ALPHA2_POLISH_CLEANUP.md#bluetooth-bus-uhid-lifecycle-and-output", test_id = "acceptance/dualshock4/lightbar", evidence = ["ds4-l0-device-bt11-output", "ds4-l0-led-bt11-leds"], reason = "An owned SDL RGB request matched the typed Bluetooth lightbar output. Blink decode sub-check: bluetooth_mode_neutral_and_two_controllers_are_isolated_from_usb; ds4-l0-led-bt11-leds (research PR 171) is source only for blink, not covered by the live RGB result." }
 "linux.dummy_hcd.usb-hid" = { status = "not-supported", test_id = "acceptance/dualshock4/lightbar", evidence = [], reason = "f_hid lacks full GET_REPORT metadata and explicit negative replies; creation rejects before host resources." }
-"linux.usbip.usb-audio" = { status = "wip", test_id = "acceptance/dualshock4/lightbar", evidence = ["ds4-l0-consumer-rumble-lightbar-output"], reason = "Per-function acceptance pending; implementation and historical tests do not promote this cell. Blink decode sub-check: usb_blink_decode_matches_retained_output; supplemental ds4-l0-led-inventory, ds4-l0-led-usb05-blink, ds4-l0-led-consumer-defaults (research PR 171, pending pin); source only, no physical observation." }
+"linux.usbip.usb-audio" = { status = "wip", test_id = "acceptance/dualshock4/lightbar", evidence = ["ds4-l0-consumer-rumble-lightbar-output", "ds4-l0-led-inventory", "ds4-l0-led-usb05-blink", "ds4-l0-led-consumer-defaults"], reason = "Per-function acceptance pending; implementation and historical tests do not promote this cell. Blink decode sub-check: usb_blink_decode_matches_retained_output; LED claims from research PR 171 are source only, no physical observation." }
 
 [[functions]]
 id = "headset-audio"
