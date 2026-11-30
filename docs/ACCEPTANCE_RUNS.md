@@ -68,11 +68,12 @@ samples. Resource counts before/after cover fds, threads and class nodes; unrela
 host activity can change these counts, so inspect deltas before calling them leaks.
 
 Switch Pro USB and Bluetooth UHID close continues servicing the protocol while
-the Nintendo driver probes. The drain stops when the exact owned HID device
-has its Nintendo driver link, hidraw node, and both evdev nodes, or after two
-seconds. A timeout is retained in provider diagnostics. The budget covers the
-userspace drain. The kernel's subsequent UHID destroy may still block if its
-add worker has not finished.
+the Nintendo driver probes. The drain stops once the exact owned Nintendo HID
+device publishes a registered input device, regardless of hidraw or evdev
+children. It also stops if the HID device disappears, another driver takes
+over, or the device stays unbound without host output for 100 ms. The
+two-second userspace limit and timeout diagnostics still apply. The kernel's
+subsequent UHID destroy may wait for its add worker.
 
 JSON schema: `acceptance/schema/run-v1.schema.json`. The header records exact
 workspace SHA/dirty flag, research revision, kernel/CPU/toolchain and available SDL

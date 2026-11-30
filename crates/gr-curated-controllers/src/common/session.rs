@@ -479,23 +479,26 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
     pub(crate) fn now(&self) -> u64 {
         u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX)
     }
-    pub(crate) fn service_hid(&mut self) -> Result<(), ProviderError> {
+    /// Return whether this cycle received a host output report.
+    pub(crate) fn service_hid(&mut self) -> Result<bool, ProviderError> {
         let now = self.now();
         let Backend::Hid { runtime, .. } = &mut self.backend else {
-            return Ok(());
+            return Ok(false);
         };
         let (events, error) = match runtime.service(now) {
             Ok(events) => (events, None),
             Err(error) => (runtime.take_observations(), Some(error)),
         };
+        let mut output = false;
         for event in events {
+            output |= matches!(event, RawReverseEvent::HidOutput { .. });
             if self.observations.len() == 32 {
                 self.observations.pop_front();
                 self.dropped = self.dropped.saturating_add(1);
             }
             self.observations.push_back(event);
         }
-        error.map_or(Ok(()), |e| Err(provider_error(e)))
+        error.map_or(Ok(output), |e| Err(provider_error(e)))
     }
     pub(crate) fn commit(&mut self) -> Result<(), CommitError> {
         if let Backend::Worker {
@@ -594,7 +597,7 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
             }
             return r.with_sink(|sink| sink.drain(callback));
         }
-        let result = self.service_hid();
+        let result = self.service_hid().map(|_| ());
         while let Some(event) = self.observations.pop_front() {
             callback(event);
         }

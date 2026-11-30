@@ -1357,17 +1357,17 @@ impl SwitchProController {
         };
         let mut probe = probe_drain::Probe::new(&physical_path);
         let start = std::time::Instant::now();
-        self.drain_probe(|| probe.finished(), || start.elapsed(), std::thread::sleep);
+        self.drain_probe(|| probe.state(), || start.elapsed(), std::thread::sleep);
     }
 
     fn drain_probe(
         &mut self,
-        finished: impl FnMut() -> bool,
+        probe_state: impl FnMut() -> probe_drain::State,
         elapsed: impl FnMut() -> std::time::Duration,
         sleep: impl FnMut(std::time::Duration),
     ) {
         self.3 = Some(probe_drain::run(
-            finished,
+            probe_state,
             || self.0.service_hid(),
             elapsed,
             sleep,
@@ -3402,7 +3402,11 @@ mod tests {
             || {
                 let io = record.lock().unwrap();
                 assert_eq!(io.destroys, 0);
-                io.events.is_empty()
+                if io.events.is_empty() {
+                    probe_drain::State::Complete
+                } else {
+                    probe_drain::State::NintendoProbing
+                }
             },
             || elapsed.get(),
             |wait| elapsed.set(elapsed.get() + wait),
@@ -3449,7 +3453,7 @@ mod tests {
         );
         let elapsed = Cell::new(Duration::ZERO);
         controller.drain_probe(
-            || false,
+            || probe_drain::State::NintendoProbing,
             || elapsed.get(),
             |wait| elapsed.set(elapsed.get() + wait),
         );
