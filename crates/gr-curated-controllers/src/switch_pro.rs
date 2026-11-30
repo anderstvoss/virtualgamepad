@@ -1064,7 +1064,8 @@ fn bluetooth_hid(identity: SwitchProIdentity) -> NativeControllerRealization {
         identity: NativeDeviceIdentity {
             vendor_id: 0x057e,
             product_id: 0x2009,
-            version: 0x0220,
+            // hid-nintendo adds 0x8000. SDL's Bluetooth evdev mapping keys on 0x8001.
+            version: 0x0001,
         },
         descriptor: SWITCH_PRO_BT_DESCRIPTOR.to_vec(),
         numbered_input_reports: true,
@@ -3158,6 +3159,7 @@ mod tests {
         };
         assert_eq!(bt.target, RealizationTarget::LINUX_UHID_BLUETOOTH);
         assert_eq!(bt.bus_type, 5);
+        assert_eq!(bt.identity.version, 0x0001);
         assert_eq!(
             (bt.identity.vendor_id, bt.identity.product_id),
             (0x057e, 0x2009)

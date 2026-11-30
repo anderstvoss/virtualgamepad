@@ -2120,7 +2120,8 @@ fn hid_realization(_session: RealizationSessionId) -> NativeControllerRealizatio
         identity: NativeDeviceIdentity {
             vendor_id: 0x054c,
             product_id: 0x0ce6,
-            version: 0x0110,
+            // hid-playstation adds 0x8000. SDL's USB evdev mapping keys on 0x8111.
+            version: 0x0111,
         },
         descriptor: USB_DESCRIPTOR.to_vec(),
         numbered_input_reports: true,
@@ -2139,7 +2140,8 @@ fn bluetooth_realization(_session: RealizationSessionId) -> NativeControllerReal
         identity: NativeDeviceIdentity {
             vendor_id: 0x054c,
             product_id: 0x0ce6,
-            version: 0x0110,
+            // hid-playstation adds 0x8000. SDL's Bluetooth evdev mapping keys on 0x8100.
+            version: 0x0100,
         },
         descriptor: bluetooth::DESCRIPTOR.to_vec(),
         numbered_input_reports: true,
@@ -3520,7 +3522,7 @@ mod tests {
         assert!(realization.numbered_feature_reports);
         assert_eq!(realization.descriptor.len(), 273);
         assert_eq!(realization.device_name, "DualSense Wireless Controller");
-        assert_eq!(realization.identity.version, 0x0110);
+        assert_eq!(realization.identity.version, 0x0111);
         assert!(
             realization
                 .descriptor
@@ -3560,6 +3562,18 @@ mod tests {
         assert_eq!(&firmware[24..28], &1_u32.to_le_bytes());
         assert_eq!(&firmware[28..32], &1_u32.to_le_bytes());
         assert_eq!(&firmware[44..46], &0x0224_u16.to_le_bytes());
+    }
+
+    #[test]
+    fn bluetooth_uhid_identity_uses_the_bluetooth_version() {
+        let NativeControllerRealization::Uhid(realization) =
+            bluetooth_realization(RealizationSessionId(1))
+        else {
+            panic!("DualSense Bluetooth HID realization");
+        };
+        assert_eq!(realization.target, RealizationTarget::LINUX_UHID_BLUETOOTH);
+        assert_eq!(realization.bus_type, 5);
+        assert_eq!(realization.identity.version, 0x0100);
     }
 
     #[test]
