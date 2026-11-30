@@ -1158,6 +1158,82 @@ fn serial_reply_supports_the_kernel_request_length() {
     assert_eq!(&reply.wire()[..13], b"\x01\xae\x09\x01VGP-TEST\0");
 }
 
+/// steam-alpha2-ae-selector1-short-form and steam-alpha2-ae-virtual-length-rejection:
+/// all three forms retain the same synthetic descriptor-sized GET reply.
+#[test]
+fn serial_selector1_short_form_completes_each_poll_and_closes_once() {
+    for compat in [false, true] {
+        let fake = Fake::default();
+        let mut runtime = Runtime::new(
+            SteamHidProtocol::with_options("VGP-TEST-0123456789".into(), compat),
+            fake.clone(),
+            1,
+            Limits::default(),
+        )
+        .unwrap();
+        let mut expected_wire = [0; 64];
+        expected_wire[..23].copy_from_slice(b"\x01\xae\x14\x01VGP-TEST-0123456789");
+        let serial_reply = Reply::Get(Ok(
+            Report::from_wire(ReportType::Feature, true, &expected_wire).unwrap(),
+        ));
+        runtime.service(0).unwrap();
+        let mut ordinal = 1;
+        for (length, selector, accepted) in [
+            (1, 1, true),
+            (21, 1, true),
+            (22, 1, true),
+            (2, 1, false),
+            (1, 1, true),
+            (1, 2, false),
+            (1, 1, true),
+            (23, 1, false),
+        ] {
+            let mut wire = [0; 64];
+            wire[..4].copy_from_slice(&[1, 0xae, length, selector]);
+            let request = Report::from_wire(ReportType::Feature, true, &wire).unwrap();
+            let (set_reply, get_reply) = if accepted {
+                (Reply::Set(Ok(())), serial_reply.clone())
+            } else {
+                (
+                    Reply::Set(Err(ReplyError::Invalid)),
+                    Reply::Get(Err(ReplyError::Unsupported)),
+                )
+            };
+            for (kind, expected) in [(RequestKind::Set(request), set_reply), (get(), get_reply)] {
+                enqueue(&fake, ordinal, kind);
+                runtime.service(ordinal * 2).unwrap();
+                let command = Command::Reply {
+                    token: RequestId {
+                        session: 1,
+                        ordinal,
+                    },
+                    reply: expected,
+                };
+                assert_eq!(fake.0.borrow().commands.last(), Some(&command));
+                assert!(fake.0.borrow().events.is_empty());
+                assert!(!runtime.wants_write());
+                runtime.service(ordinal * 2 + 1).unwrap();
+                assert_eq!(
+                    fake.0
+                        .borrow()
+                        .commands
+                        .iter()
+                        .filter(|c| matches!(c, Command::Reply { token, .. } if token.ordinal == ordinal))
+                        .count(),
+                    1
+                );
+                assert!(!runtime.wants_write());
+                ordinal += 1;
+            }
+        }
+        runtime.close().unwrap();
+        runtime.close().unwrap();
+        assert_eq!(runtime.service(ordinal * 2), Err(Error::Closed));
+        drop(runtime);
+        assert_eq!(fake.0.borrow().closes, 1);
+    }
+}
+
 fn detection_fixture(name: &str) -> Vec<u8> {
     let text = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
