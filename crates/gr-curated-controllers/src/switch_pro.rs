@@ -1302,7 +1302,9 @@ impl SwitchProController {
     /// Current transport and retained cleanup diagnostics.
     pub fn provider_diagnostics(&mut self) -> gr_realization_api::ProviderDiagnostics {
         let mut diagnostics = self.0.diagnostics();
-        if let Some(message) = self.3.as_ref().and_then(probe_drain::Outcome::failure) {
+        if let Some(message) = self.3.as_ref().and_then(|outcome| {
+            outcome.failure("Nintendo UHID probe drain timed out before destroy")
+        }) {
             let error = diagnostics.last_error.get_or_insert_with(String::new);
             if !error.is_empty() {
                 error.push_str("; ");

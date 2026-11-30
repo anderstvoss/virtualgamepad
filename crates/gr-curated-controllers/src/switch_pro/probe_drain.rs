@@ -1,12 +1,10 @@
+use crate::common::uhid_drain::{self, Device, OwnedDevice, children};
 use gr_realization_api::ProviderError;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+#[cfg(all(test, target_os = "linux"))]
+use std::path::{Path, PathBuf};
+use std::{fs, time::Duration};
+pub(super) use uhid_drain::Outcome;
 
-const LIMIT: Duration = Duration::from_secs(2);
-const POLL_INTERVAL: Duration = Duration::from_millis(2);
 const UNBOUND_QUIET: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,93 +14,47 @@ pub(super) enum State {
     Unbound,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Outcome {
-    Completed,
-    TimedOut,
-    ServiceFailed(String),
-}
-
-impl Outcome {
-    pub(super) fn failure(&self) -> Option<&str> {
-        match self {
-            Self::Completed => None,
-            Self::TimedOut => Some("Nintendo UHID probe drain timed out before destroy"),
-            Self::ServiceFailed(message) => Some(message),
-        }
-    }
-}
-
 pub(super) fn run(
     mut inspect: impl FnMut() -> State,
     mut service: impl FnMut() -> Result<bool, ProviderError>,
-    mut elapsed: impl FnMut() -> Duration,
-    mut sleep: impl FnMut(Duration),
+    elapsed: impl FnMut() -> Duration,
+    sleep: impl FnMut(Duration),
 ) -> Outcome {
-    let mut unbound_since = None;
-    while elapsed() < LIMIT {
-        let state = inspect();
-        if state == State::Complete {
-            return Outcome::Completed;
-        }
-        let output = match service() {
-            Ok(output) => output,
-            Err(error) => {
-                return Outcome::ServiceFailed(format!(
-                    "Nintendo UHID probe drain failed: {error}"
-                ));
-            }
-        };
-        let now = elapsed();
-        if state == State::NintendoProbing {
-            unbound_since = None;
-        } else if output {
-            unbound_since = Some(now);
-        } else if now.saturating_sub(*unbound_since.get_or_insert(now)) >= UNBOUND_QUIET
-            && inspect() != State::NintendoProbing
-        {
-            return Outcome::Completed;
-        }
-        let remaining = LIMIT.saturating_sub(now);
-        if !remaining.is_zero() {
-            sleep(remaining.min(POLL_INTERVAL));
-        }
-    }
-    Outcome::TimedOut
+    uhid_drain::run(
+        || match inspect() {
+            State::Complete => uhid_drain::State::Complete,
+            State::NintendoProbing => uhid_drain::State::Active,
+            State::Unbound => uhid_drain::State::Quiet,
+        },
+        || service().map_err(|error| format!("Nintendo UHID probe drain failed: {error}")),
+        elapsed,
+        sleep,
+        UNBOUND_QUIET,
+    )
 }
 
-pub(super) struct Probe<'a> {
-    physical_path: &'a str,
-    device: Option<PathBuf>,
-}
+pub(super) struct Probe<'a>(OwnedDevice<'a>);
 
 impl<'a> Probe<'a> {
     pub(super) fn new(physical_path: &'a str) -> Self {
-        Self {
-            physical_path,
-            device: None,
-        }
+        Self(OwnedDevice::new(physical_path))
     }
 
     pub(super) fn state(&mut self) -> State {
-        self.state_in(Path::new("/sys/bus/hid/devices"))
+        Self::inspect(self.0.inspect())
     }
 
+    #[cfg(all(test, target_os = "linux"))]
     fn state_in(&mut self, devices: &Path) -> State {
-        if self.device.is_none() {
-            self.device = children(devices)
-                .find(|path| matches_physical_path(path, self.physical_path) == Some(true));
-        }
-        let Some(device) = &self.device else {
-            // The asynchronous HID add worker may not have published the device yet.
-            return State::Unbound;
+        Self::inspect(self.0.inspect_in(devices))
+    }
+
+    fn inspect(device: Device<'_>) -> State {
+        let device = match device {
+            Device::Visible(device) => device,
+            Device::Gone => return State::Complete,
+            Device::Pending => return State::Unbound,
         };
-        match matches_physical_path(device, self.physical_path) {
-            Some(true) => {}
-            Some(false) => return State::Complete,
-            None if matches!(device.try_exists(), Ok(false)) => return State::Complete,
-            None => return State::Unbound,
-        }
         match fs::read_link(device.join("driver")) {
             Ok(driver) if !driver.ends_with("nintendo") => State::Complete,
             // Nintendo registers input after the synchronous HID exchanges.
@@ -114,22 +66,6 @@ impl<'a> Probe<'a> {
             Err(_) => State::Unbound,
         }
     }
-}
-
-fn children(path: &Path) -> impl Iterator<Item = PathBuf> {
-    fs::read_dir(path)
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-}
-
-fn matches_physical_path(path: &Path, physical_path: &str) -> Option<bool> {
-    fs::read_to_string(path.join("uevent")).ok().map(|uevent| {
-        uevent
-            .lines()
-            .any(|line| line.strip_prefix("HID_PHYS=") == Some(physical_path))
-    })
 }
 
 #[cfg(all(test, target_os = "linux"))]

@@ -1,17 +1,26 @@
 use super::{
     BLUETOOTH, RuntimeState, UINPUT, WiiRemoteButton, WiiRemoteIdentity, WiiRemoteOptions,
 };
-use crate::{CreationOptions, common};
+use crate::{
+    CreationOptions,
+    common::{self, uhid_drain},
+};
 use gr_controller_contract::{CommitError, ControlError, ControllerSurface, DigitalControlUpdate};
 use gr_realization_api::{
     NativeControllerRealization, ProviderError, RawReverseEvent, RealizationTarget,
 };
+
+// Serviced init and hotplug commands arrive in bursts. Leave room for
+// scheduling gaps within a burst, without waiting for periodic MotionPlus polling.
+const COMMAND_QUIET: std::time::Duration = std::time::Duration::from_millis(100);
 
 pub struct WiiRemoteController {
     identity: WiiRemoteIdentity,
     pub(super) live: common::topology::LiveTopology<super::codec::WiiProtocol>,
     pub(super) session: Box<Storage>,
     pub(super) native: Option<super::native::Nodes>,
+    drain_uhid_on_close: bool,
+    close_drain: Option<uhid_drain::Outcome>,
 }
 /// Create a Remote with optional caller-owned EEPROM and compatibility settings.
 pub fn create_wii_remote(
@@ -32,6 +41,8 @@ pub(super) fn create(
         realizations::{self, Role},
     };
     let target = options.target;
+    let drain_uhid_on_close =
+        provider.is_none() && target == RealizationTarget::LINUX_UHID_BLUETOOTH;
     let WiiRemoteOptions {
         revision,
         eeprom_image: image,
@@ -119,6 +130,8 @@ pub(super) fn create(
         session: Box::new(storage),
         live,
         native,
+        drain_uhid_on_close,
+        close_drain: None,
     })
 }
 impl WiiRemoteController {
@@ -393,7 +406,19 @@ impl WiiRemoteController {
                 .is_some_and(super::native::Nodes::dirty)
     }
     pub fn diagnostics(&mut self) -> gr_realization_api::ProviderDiagnostics {
-        self.session.diagnostics()
+        let mut diagnostics = self.session.diagnostics();
+        if let Some(message) = self
+            .close_drain
+            .as_ref()
+            .and_then(|outcome| outcome.failure("Wii UHID command drain timed out before destroy"))
+        {
+            let error = diagnostics.last_error.get_or_insert_with(String::new);
+            if !error.is_empty() {
+                error.push_str("; ");
+            }
+            error.push_str(message);
+        }
+        diagnostics
     }
     #[must_use]
     pub fn next_service_in(&self) -> Option<std::time::Duration> {
@@ -414,11 +439,61 @@ impl WiiRemoteController {
     pub fn dropped_output_events(&self) -> u64 {
         self.session.dropped_observations()
     }
+    /// Keep answering Wii Bluetooth UHID commands until the driver goes quiet,
+    /// for up to two seconds before requesting destruction.
     pub fn close(&mut self) {
+        if self.drain_uhid_on_close
+            && !self.session.is_closed()
+            && let Some(path) = self.association().requested_physical_path.clone()
+        {
+            let mut device = uhid_drain::OwnedDevice::new(&path);
+            let start = std::time::Instant::now();
+            self.drain_commands(
+                || wii_state(device.inspect()),
+                || start.elapsed(),
+                std::thread::sleep,
+            );
+        }
         self.session.close();
         if let Some(nodes) = &mut self.native {
             nodes.close();
         }
+    }
+
+    pub(super) fn drain_commands(
+        &mut self,
+        inspect: impl FnMut() -> uhid_drain::State,
+        elapsed: impl FnMut() -> std::time::Duration,
+        sleep: impl FnMut(std::time::Duration),
+    ) {
+        self.close_drain = Some(uhid_drain::run(
+            inspect,
+            || {
+                self.session
+                    .service_hid()
+                    .map(|output| output || self.session.wants_write())
+                    .map_err(|error| format!("Wii UHID command drain failed: {error}"))
+            },
+            elapsed,
+            sleep,
+            COMMAND_QUIET,
+        ));
+    }
+}
+
+fn wii_state(device: uhid_drain::Device<'_>) -> uhid_drain::State {
+    use uhid_drain::{Device, State};
+    match device {
+        Device::Gone => State::Complete,
+        Device::Visible(path)
+            if std::fs::read_link(path.join("driver"))
+                .is_ok_and(|driver| !driver.ends_with("wiimote")) =>
+        {
+            State::Complete
+        }
+        // Driver bind and input registration precede Wii initialization and hotplug commands.
+        // Both a pending device and a bound wiimote need a quiet interval.
+        Device::Pending | Device::Visible(_) => State::Quiet,
     }
 }
 
@@ -477,4 +552,31 @@ impl crate::common::session_tests::ControllerFixture for WiiRemoteController {
     fn test_state(&self) -> &Self::State {
         self.runtime_state()
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn wii_drain_tracks_the_owned_device_beyond_bind_and_input_registration() {
+    use std::{fs, os::unix::fs::symlink};
+    use uhid_drain::State;
+
+    let root = std::env::temp_dir().join(format!("vg-wii-drain-test-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let owned_path = root.join("owned");
+    let mut owned = uhid_drain::OwnedDevice::new("owned-wii");
+    let mut inspect = || wii_state(owned.inspect_in(&root));
+
+    assert_eq!(inspect(), State::Quiet);
+    fs::create_dir_all(owned_path.join("input/input0")).unwrap();
+    fs::write(owned_path.join("uevent"), "HID_PHYS=owned-wii\n").unwrap();
+    fs::write(owned_path.join("input/input0/name"), "test input").unwrap();
+    assert_eq!(inspect(), State::Quiet);
+    symlink("../wiimote", owned_path.join("driver")).unwrap();
+    assert_eq!(inspect(), State::Quiet);
+    fs::remove_file(owned_path.join("driver")).unwrap();
+    symlink("../hid-generic", owned_path.join("driver")).unwrap();
+    assert_eq!(inspect(), State::Complete);
+    fs::remove_dir_all(root.join("owned")).unwrap();
+    assert_eq!(inspect(), State::Complete);
+    fs::remove_dir(root).unwrap();
 }

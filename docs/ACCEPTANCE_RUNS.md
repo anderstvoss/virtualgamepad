@@ -75,6 +75,14 @@ over, or the device stays unbound without host output for 100 ms. The
 two-second userspace limit and timeout diagnostics still apply. The kernel's
 subsequent UHID destroy may wait for its add worker.
 
+Wii Remote Bluetooth UHID close and drop service the protocol until the
+owned device disappears, a driver other than wiimote binds, or 100 ms pass
+without a host output or pending write. The quiet window also applies before
+bind. Wii initialization and extension hotplug can issue commands after the
+driver binds and after the first input report. The drain is capped at two
+seconds before UHID destroy and retains timeout or service errors in provider
+diagnostics. Wii uinput does not use this drain.
+
 JSON schema: `acceptance/schema/run-v1.schema.json`. The header records exact
 workspace SHA/dirty flag, research revision, kernel/CPU/toolchain and available SDL
 metadata. Probe source SHA is recorded; binary SHA and unobserved hints/backend
