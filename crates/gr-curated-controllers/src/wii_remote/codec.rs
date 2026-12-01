@@ -1,6 +1,8 @@
 //! Wii C5 source-only compatibility codec. Every wire table is anchored in
 //! wii-c5-report-layouts / wii-c5-memory-errors / wii-c5-synthetic-fixtures.
-use super::{RuntimeState, WiiRemoteOutputs};
+use super::{
+    RuntimeState, WiiRemoteHostOperation, WiiRemoteOutputs, WiiSpeakerDecoder, WiiSpeakerOutput,
+};
 use crate::host_output::{
     HostHidPartialRejection, HostHidSubmission, HostOutputDiagnostic, Journal,
 };
@@ -37,6 +39,8 @@ enum Reporting {
 struct SpeakerControl {
     enabled: bool,
     muted: bool,
+    decoder: WiiSpeakerDecoder,
+    operation: Option<WiiRemoteHostOperation>,
 }
 
 #[derive(Clone)]
@@ -50,7 +54,7 @@ pub(crate) struct WiiProtocol {
     pub(super) memory: super::memory::Memory,
     read: Option<super::memory::Read>,
     ir_enabled: [bool; 2],
-    // Host control intent only; there is no speaker playback subsystem.
+    // Accepted speaker control and decode state; no playback subsystem.
     speaker: SpeakerControl,
     pending: VecDeque<Report>,
     next: Option<u64>,
@@ -354,11 +358,8 @@ impl WiiProtocol {
         let before = self.outputs;
         let mut rejection = None;
         match id {
-            // Only the shared rumble bit is honored below for speaker data.
-            // No audio bytes are decoded, queued or played; bits 1/2 do not
-            // request an ACK for 0x18.
-            0x10 => {}
-            0x18 => rejection = Some(HostHidPartialRejection::WiiSpeakerDataUnsupported),
+            // Bits 1/2 do not request an ACK for speaker data.
+            0x10 | 0x18 => {}
             0x11 => self.outputs.leds = std::array::from_fn(|i| p[0] & (1 << (i + 4)) != 0),
             0x12 => {
                 if !MODES.iter().any(|(mode, _)| *mode == p[1]) {
@@ -388,6 +389,39 @@ impl WiiProtocol {
             }
             0x17 => rejection = self.schedule_memory_read(p),
             _ => unreachable!(),
+        }
+        // This is the cloned protocol candidate: failed admission below discards
+        // both the decoder transition and the operation. Register errors must
+        // not advance the decoder even though their rumble bit is accepted.
+        self.speaker.operation = None;
+        if rejection.is_none() && matches!(id, 0x14 | 0x16 | 0x18 | 0x19) {
+            if let Some((next, output)) = self.speaker.decoder.decode(id, p) {
+                self.speaker.decoder = next;
+                self.speaker.operation = match output {
+                    WiiSpeakerOutput::Enable(_) | WiiSpeakerOutput::Mute(_) => None,
+                    WiiSpeakerOutput::Configuration { configuration, .. } => {
+                        Some(WiiRemoteHostOperation::SpeakerConfiguration { configuration })
+                    }
+                    WiiSpeakerOutput::Data(data) => {
+                        let mut samples = [0; 40];
+                        samples[..data.samples.len()].copy_from_slice(&data.samples);
+                        Some(WiiRemoteHostOperation::SpeakerData {
+                            configuration: data.configuration,
+                            disposition: data.disposition,
+                            enabled: data.enabled,
+                            muted: data.muted,
+                            length: data.length,
+                            samples,
+                            sample_count: u8::try_from(data.samples.len())
+                                .expect("speaker decoder is bounded to 40 samples"),
+                        })
+                    }
+                };
+            } else if id == 0x18 {
+                // A decoder refusal after native admission retains only rumble.
+                // Malformed wire sizes are rejected before reaching this boundary.
+                rejection = Some(HostHidPartialRejection::WiiSpeakerDataInvalid);
+            }
         }
         // Validate the complete candidate before accepting a host transition.
         // An ACK must never be queued behind an unencodable input frame.
@@ -457,6 +491,8 @@ impl WiiProtocol {
         let p = report.payload();
         let operation = if rejection.is_some() {
             Operation::Rumble
+        } else if let Some(operation) = self.speaker.operation {
+            operation
         } else {
             match report.id().expect("accepted numbered report") {
                 0x10 => Operation::Rumble,
