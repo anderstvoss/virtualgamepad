@@ -607,7 +607,7 @@ pub enum WiiRemoteHostOperation {
     SpeakerConfiguration {
         configuration: WiiSpeakerConfiguration,
     },
-    /// Source-model decode; only `samples[..sample_count]` is meaningful.
+    /// Source-model decode; only the first `sample_count` samples are meaningful.
     /// The original native bytes are retained by the HID journal envelope.
     SpeakerData {
         configuration: WiiSpeakerConfiguration,

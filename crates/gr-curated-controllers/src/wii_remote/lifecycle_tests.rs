@@ -1293,24 +1293,16 @@ fn wii_hid_journal_preserves_mixed_packets_and_terminal_history() {
     let read = controller.read_host_output(initial, 5).unwrap();
     assert_eq!(read.counters.accepted_commands, 2);
     assert_eq!(read.records.len(), 4);
-    for (index, expected, reason) in [
-        (
-            0,
-            memory_write,
-            HostHidPartialRejection::WiiMemoryWrite { result: 8 },
-        ),
-    ] {
-        assert_eq!(
-            read.records[index + 1].position.sequence,
-            read.records[index].position.sequence + 1
-        );
-        assert!(matches!(&read.records[index].kind,
-            HostOutputKind::Accepted(HostOutputCommand::Hid { command: WiiRemoteHostCommand { rumble: true, operation: WiiRemoteHostOperation::Rumble }, report })
-            if report.wire() == expected));
-        assert!(matches!(&read.records[index + 1].kind,
-            HostOutputKind::Diagnostic(HostOutputDiagnostic::HidPartRejected { report, rejection })
-            if report.wire() == expected && *rejection == reason));
-    }
+    assert_eq!(
+        read.records[1].position.sequence,
+        read.records[0].position.sequence + 1
+    );
+    assert!(matches!(&read.records[0].kind,
+        HostOutputKind::Accepted(HostOutputCommand::Hid { command: WiiRemoteHostCommand { rumble: true, operation: WiiRemoteHostOperation::Rumble }, report })
+        if report.wire() == memory_write));
+    assert!(matches!(&read.records[1].kind,
+        HostOutputKind::Diagnostic(HostOutputDiagnostic::HidPartRejected { report, rejection })
+        if report.wire() == memory_write && *rejection == HostHidPartialRejection::WiiMemoryWrite { result: 8 }));
     assert!(matches!(
         &read.records[2].kind,
         HostOutputKind::Accepted(HostOutputCommand::Hid {
@@ -1392,20 +1384,44 @@ fn speaker_journal_matches_decoder_at_acceptance_boundary() {
     // Include a rejected register write between consecutive ADPCM packets and
     // a fully rejected wire shape. Both must leave the reference state intact.
     let reports = [
-        (0x18, packet.as_slice(), Some(WiiSpeakerDataDisposition::Unconfigured)),
+        (
+            0x18,
+            packet.as_slice(),
+            Some(WiiSpeakerDataDisposition::Unconfigured),
+        ),
         (0x14, &[5][..], None),
         (0x16, configure.as_slice(), None),
-        (0x18, packet.as_slice(), Some(WiiSpeakerDataDisposition::Decoded)),
+        (
+            0x18,
+            packet.as_slice(),
+            Some(WiiSpeakerDataDisposition::Decoded),
+        ),
         (0x16, invalid.as_slice(), None),
         (0x18, &packet[..20], None),
-        (0x18, packet.as_slice(), Some(WiiSpeakerDataDisposition::Decoded)),
+        (
+            0x18,
+            packet.as_slice(),
+            Some(WiiSpeakerDataDisposition::Decoded),
+        ),
         (0x19, &[5][..], None),
-        (0x18, packet.as_slice(), Some(WiiSpeakerDataDisposition::Muted)),
+        (
+            0x18,
+            packet.as_slice(),
+            Some(WiiSpeakerDataDisposition::Muted),
+        ),
         (0x19, &[1][..], None),
         (0x14, &[1][..], None),
-        (0x18, packet.as_slice(), Some(WiiSpeakerDataDisposition::DecodedWhileDisabled)),
+        (
+            0x18,
+            packet.as_slice(),
+            Some(WiiSpeakerDataDisposition::DecodedWhileDisabled),
+        ),
         (0x16, reconfigure.as_slice(), None),
-        (0x18, packet.as_slice(), Some(WiiSpeakerDataDisposition::DecodedWhileDisabled)),
+        (
+            0x18,
+            packet.as_slice(),
+            Some(WiiSpeakerDataDisposition::DecodedWhileDisabled),
+        ),
     ];
     for (id, payload, disposition) in reports {
         let expected = decoder.decode(id, payload);
@@ -1431,11 +1447,15 @@ fn speaker_journal_matches_decoder_at_acceptance_boundary() {
             match decoded {
                 WiiSpeakerOutput::Enable(control) => assert_eq!(
                     command.operation,
-                    Operation::SpeakerEnable { enabled: control.enabled }
+                    Operation::SpeakerEnable {
+                        enabled: control.enabled
+                    }
                 ),
                 WiiSpeakerOutput::Mute(control) => assert_eq!(
                     command.operation,
-                    Operation::SpeakerMute { muted: control.muted }
+                    Operation::SpeakerMute {
+                        muted: control.muted
+                    }
                 ),
                 WiiSpeakerOutput::Configuration { configuration, .. } => assert_eq!(
                     command.operation,
@@ -1457,9 +1477,15 @@ fn speaker_journal_matches_decoder_at_acceptance_boundary() {
                     assert_eq!(Some(actual), disposition);
                     assert_eq!(actual, data.disposition);
                     assert_eq!(configuration, data.configuration);
-                    assert_eq!((enabled, muted, length), (data.enabled, data.muted, data.length));
+                    assert_eq!(
+                        (enabled, muted, length),
+                        (data.enabled, data.muted, data.length)
+                    );
                     assert_eq!(usize::from(sample_count), data.samples.len());
-                    assert_eq!(&samples[..usize::from(sample_count)], data.samples.as_slice());
+                    assert_eq!(
+                        &samples[..usize::from(sample_count)],
+                        data.samples.as_slice()
+                    );
                     assert!(samples[usize::from(sample_count)..].iter().all(|&s| s == 0));
                 }
             }
@@ -1468,7 +1494,10 @@ fn speaker_journal_matches_decoder_at_acceptance_boundary() {
             assert!(matches!(
                 &replay.records[0].kind,
                 HostOutputKind::Accepted(HostOutputCommand::Hid {
-                    command: WiiRemoteHostCommand { operation: Operation::Rumble, .. },
+                    command: WiiRemoteHostCommand {
+                        operation: Operation::Rumble,
+                        ..
+                    },
                     ..
                 })
             ));

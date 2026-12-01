@@ -36,7 +36,7 @@
     },
     "enum.WiiRemoteHostOperation.html": {
       "declarations": [
-        "#[non_exhaustive]pub enum WiiRemoteHostOperation { Rumble, PlayerLeds { leds: [bool; 4], }, ReportMode { mode: u8, continuous: bool, }, Infrared { channel: u8, enabled: bool, }, SpeakerEnable { enabled: bool, }, SpeakerMute { muted: bool, }, RequestStatus, MemoryWrite { space: u8, slave: u8, address: u16, length: u8, }, MemoryRead { space: u8, slave: u8, address: u16, length: u16, }, }"
+        "#[non_exhaustive]pub enum WiiRemoteHostOperation { Rumble, PlayerLeds { leds: [bool; 4], }, ReportMode { mode: u8, continuous: bool, }, Infrared { channel: u8, enabled: bool, }, SpeakerEnable { enabled: bool, }, SpeakerMute { muted: bool, }, SpeakerConfiguration { configuration: WiiSpeakerConfiguration, }, SpeakerData { configuration: WiiSpeakerConfiguration, disposition: WiiSpeakerDataDisposition, enabled: bool, muted: bool, length: u8, samples: [i16; 40], sample_count: u8, }, RequestStatus, MemoryWrite { space: u8, slave: u8, address: u16, length: u8, }, MemoryRead { space: u8, slave: u8, address: u16, length: u16, }, }"
       ],
       "traits": [
         "impl Clone for WiiRemoteHostOperation",
@@ -190,7 +190,7 @@
         "pub fn import(bytes: Vec<u8>) -> Result<Self, ControlError>",
         "pub fn with_extension_calibration( self, calibration: WiiExtensionCalibration, ) -> Self",
         "pub fn extension_calibration(&self) -> &WiiExtensionCalibration",
-        "pub fn bytes(&self) -> &[u8] \u24d8"
+        "pub fn bytes(&self) -> &[u8] ⓘ"
       ],
       "traits": [
         "impl Clone for WiiEepromImage",

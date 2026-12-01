@@ -50,7 +50,7 @@ entries. None of the capacities can be configured by callers.
 | Switch Pro | 128 | 12,288 | 144 | 32 | USB reports reach 64 wire bytes and Bluetooth reports 49. The ring allows room for mixed-report pairs during native report bursts. |
 | Xbox 360 | 64 | 4,096 | 80 | 16 | Conventional evdev effects and UHID diagnostics fit within a smaller fixed-size payload. Standard UHID admits no native output command. |
 | Xbox Series | 64 | 4,096 | 80 | 16 | Bluetooth rumble takes nine wire bytes with four motor magnitudes. Both HID and conventional evdev fit the smaller budget. |
-| Wii Remote | 96 | 8,192 | 112 | 24 | Up to 22 wire bytes, including memory and speaker-sized frames. Room for paired diagnostics alongside rumble and control bursts. |
+| Wii Remote | 96 | 8,192 | `size_of::<HostOutputCommand<WiiRemoteHostCommand>>() + 22` | 24 | Up to 22 original wire bytes; the command stores 40 inline `i16` samples (80 bytes) plus configuration, disposition and HID metadata. The target-layout expression is the exact maximum command charge; the byte budget may evict before the record-count limit. |
 
 USB/IP returns `HostOutputReadError::Unsupported` because the worker supports
 retained snapshots without ordered replay. The legacy dummy-hcd gadget also
@@ -1036,7 +1036,25 @@ records. No ordinary-root API removal or addition, no changed retained outputs,
 and no journal, playback or transport API. Decode is a pure value transition;
 callers must advance it at the later journal acceptance boundary. Do not treat
 optional raw observations as an authoritative stream. Wii supporting snapshot:
-23 → 30 items; root and Steam unchanged.
+23 → 30 items; root and Steam unchanged at this decode-only step.
+
+### Wii speaker S1 journal (Alpha 2, #158 / #344 / #365)
+
+`WiiRemoteHostOperation` adds `SpeakerConfiguration { configuration }` and
+`SpeakerData { configuration, disposition, enabled, muted, length, samples,
+sample_count }`. Samples are inline `[i16; 40]`; only the first `sample_count`
+are valid. Both command types retain `Copy`, and the HID envelope retains the
+original bytes and shared rumble bit. The root additionally re-exports
+`WiiSpeakerConfiguration`, `WiiSpeakerDataDisposition`, and `WiiSpeakerFormat`.
+`HostHidPartialRejection::WiiSpeakerDataUnsupported` is replaced by
+`WiiSpeakerDataInvalid` for decoder refusal after native admission. Wrong native
+wire sizes remain full rejections; bounded `Empty`, `Oversized`, `Muted`,
+`Unconfigured`, and `UnknownFormat` dispositions remain typed accepted records.
+The decoder advances only on the accepted protocol candidate; configuration
+writes preserve its predictor per the existing source model. Recreation starts
+from default. The record budget charges the inline 80 sample bytes exactly once
+and adds the 22 original wire bytes to the static command envelope. Source
+evidence only; no physical run; the Dolphin host run follows.
 
 ### #365 · Typed rumble observations (c4-rumble-records)
 

@@ -130,7 +130,10 @@ pub use gr_curated_controllers::host_output::{
     StreamCloseReason, StreamEpoch, StreamTerminal,
 };
 pub use gr_curated_controllers::switch_pro::{SwitchProHostCommand, SwitchProHostSubcommand};
-pub use gr_curated_controllers::wii_remote::{WiiRemoteHostCommand, WiiRemoteHostOperation};
+pub use gr_curated_controllers::wii_remote::{
+    WiiRemoteHostCommand, WiiRemoteHostOperation, WiiSpeakerConfiguration, WiiSpeakerDataDisposition,
+    WiiSpeakerFormat,
+};
 pub use gr_hid::{
     Lifecycle as HostHidLifecycle, ReplyError as HostHidError, ReportType as HostHidReportType,
 };
