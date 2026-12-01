@@ -49,6 +49,30 @@ fn assert_overflow_and_close<D: HidDriver>(
     ));
 }
 
+fn assert_feedback_replies(frames: &[ProviderFrame]) {
+    assert_eq!(
+        frames,
+        [
+            ProviderFrame::ForceFeedbackUploadReply {
+                request_id: 4,
+                status: -22
+            },
+            ProviderFrame::ForceFeedbackUploadReply {
+                request_id: 4,
+                status: 0
+            },
+            ProviderFrame::ForceFeedbackEraseReply {
+                request_id: 5,
+                status: 0
+            },
+            ProviderFrame::ForceFeedbackEraseReply {
+                request_id: 6,
+                status: -22
+            },
+        ]
+    );
+}
+
 fn ff_family<D: HidDriver>(driver: D) {
     let (mut session, record) = evdev_rig(driver);
     let initial = session.host_output_cursor().unwrap();
@@ -136,27 +160,7 @@ fn ff_family<D: HidDriver>(driver: D) {
         HostOutputKind::Diagnostic(HostOutputDiagnostic::ForceFeedbackRejected(_))
     ));
     assert_eq!(effects.counters.accepted_commands, 4);
-    assert_eq!(
-        record.lock().unwrap().sent,
-        [
-            ProviderFrame::ForceFeedbackUploadReply {
-                request_id: 4,
-                status: -22
-            },
-            ProviderFrame::ForceFeedbackUploadReply {
-                request_id: 4,
-                status: 0
-            },
-            ProviderFrame::ForceFeedbackEraseReply {
-                request_id: 5,
-                status: 0
-            },
-            ProviderFrame::ForceFeedbackEraseReply {
-                request_id: 6,
-                status: -22
-            },
-        ]
-    );
+    assert_feedback_replies(&record.lock().unwrap().sent);
 
     evdev_poll(
         &mut session,
