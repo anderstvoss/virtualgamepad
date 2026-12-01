@@ -7,7 +7,7 @@ Start with the document that matches the work you are doing.
 | Integrate virtualgamepad into a Rust application | [Application API](APPLICATION_API.md) | [Controller support](CONTROLLER_SUPPORT.md), [deployment](DEPLOYMENT_AND_VALIDATION.md) |
 | Choose a controller and host presentation | [Controller support](CONTROLLER_SUPPORT.md) | Family guide and [acceptance manifests](../acceptance/README.md) |
 | Add or change a controller | [Architecture](CORE_ARCHITECTURE.md) | [Contributing](../CONTRIBUTING.md), [support rules](CONTROLLER_SUPPORT.md) |
-| Run automated or on-host acceptance | [Acceptance runs](ACCEPTANCE_RUNS.md) | [Deployment and validation](DEPLOYMENT_AND_VALIDATION.md), [SDL/Steam acceptance](SDL_ACCEPTANCE.md), [demo lab](DEMO_LAB.md) |
+| Run automated or on-host acceptance | [Acceptance runs](ACCEPTANCE_RUNS.md) | [Deployment and validation](DEPLOYMENT_AND_VALIDATION.md), [SDL/Steam acceptance](SDL_ACCEPTANCE.md), [demo lab](DEMO_LAB.md), [Steam UI automation review](STEAM_MATRIX_AUTOMATION_REVIEW.md) |
 | Work with controller audio and haptics | [Controller audio](CONTROLLER_AUDIO.md) | [Steam haptics](STEAM_HAPTICS_STREAMING.md), [rumble records](RUMBLE_RECORDS.md) |
 
 ## Before integrating
