@@ -73,6 +73,33 @@ fn assert_feedback_replies(frames: &[ProviderFrame]) {
     );
 }
 
+fn assert_ff_playback<C>(
+    records: &[crate::host_output::HostOutputEntry<C>],
+    observations: [Vec<RawReverseEvent>; 2],
+    effect: gr_realization_api::RumbleEffect,
+) {
+    for (record, observed) in records.iter().zip(observations) {
+        let HostOutputKind::Accepted(HostOutputCommand::ForceFeedback(command)) = &record.kind
+        else {
+            panic!("expected accepted playback");
+        };
+        let event = observed.into_iter().find_map(|event| match event {
+            RawReverseEvent::ForceFeedback(event) => Some(event),
+            _ => None,
+        });
+        assert!(event.is_some());
+        assert_eq!(command.playback_event(), event);
+    }
+    assert_eq!(
+        HostForceFeedbackCommand::Upload { effect }.playback_event(),
+        None
+    );
+    assert_eq!(
+        HostForceFeedbackCommand::Erase { effect_id: 3 }.playback_event(),
+        None
+    );
+}
+
 fn ff_family<D: HidDriver>(driver: D) {
     let (mut session, record) = evdev_rig(driver);
     let initial = session.host_output_cursor().unwrap();
@@ -135,26 +162,7 @@ fn ff_family<D: HidDriver>(driver: D) {
         },
     );
     let effects = session.read_host_output(upload.next_cursor, 5).unwrap();
-    for (record, observed) in effects.records.iter().zip([played, stopped]) {
-        let HostOutputKind::Accepted(HostOutputCommand::ForceFeedback(command)) = &record.kind
-        else {
-            panic!("expected accepted playback");
-        };
-        let event = observed.into_iter().find_map(|event| match event {
-            RawReverseEvent::ForceFeedback(event) => Some(event),
-            _ => None,
-        });
-        assert!(event.is_some());
-        assert_eq!(command.playback_event(), event);
-    }
-    assert_eq!(
-        HostForceFeedbackCommand::Upload { effect }.playback_event(),
-        None
-    );
-    assert_eq!(
-        HostForceFeedbackCommand::Erase { effect_id: 3 }.playback_event(),
-        None
-    );
+    assert_ff_playback(&effects.records, [played, stopped], effect);
     let expected = [
         HostForceFeedbackCommand::Play {
             effect,
@@ -223,6 +231,26 @@ fn hid_rig<D: HidDriver>(
         record,
     )
 }
+fn assert_hid_payload<C>(
+    record: &crate::host_output::HostOutputEntry<C>,
+    report_id: u8,
+    payload: &[u8],
+    wire: &[u8],
+) {
+    let HostOutputKind::Accepted(HostOutputCommand::Hid { report, .. }) = &record.kind
+    else {
+        panic!("expected accepted native report");
+    };
+    assert_eq!(
+        report.decode_payload(|id, payload| Some((id, payload.to_vec()))),
+        Some((Some(report_id), payload.to_vec()))
+    );
+    assert!(
+        matches!(&record.kind, HostOutputKind::Accepted(HostOutputCommand::Hid { report, .. })
+        if report.wire() == wire && report.submission == HostHidSubmission::SetReport)
+    );
+}
+
 fn hid_family<D: HidDriver>(
     driver: D,
     target: RealizationTarget,
@@ -250,19 +278,7 @@ fn hid_family<D: HidDriver>(
     session.service_hid().unwrap();
     let first = session.read_host_output(initial, 1).unwrap();
     assert_eq!(first.counters.accepted_commands, 1);
-    let HostOutputKind::Accepted(HostOutputCommand::Hid { report, .. }) =
-        &first.records[0].kind
-    else {
-        panic!("expected accepted native report");
-    };
-    assert_eq!(
-        report.decode_payload(|id, payload| Some((id, payload.to_vec()))),
-        Some((Some(report_id), payload.to_vec()))
-    );
-    assert!(
-        matches!(&first.records[0].kind, HostOutputKind::Accepted(HostOutputCommand::Hid { report, .. })
-        if report.wire() == wire && report.submission == HostHidSubmission::SetReport)
-    );
+    assert_hid_payload(&first.records[0], report_id, payload, &wire);
     session.service_hid().unwrap();
     assert!(
         session
@@ -743,8 +759,7 @@ fn switch_journal_motor_words_match_output_observations() {
         });
     session.drain(&mut |_| {}).unwrap();
     let read = session.read_host_output(cursor, 1).unwrap();
-    let HostOutputKind::Accepted(HostOutputCommand::Hid { command, .. }) =
-        &read.records[0].kind
+    let HostOutputKind::Accepted(HostOutputCommand::Hid { command, .. }) = &read.records[0].kind
     else {
         panic!("expected accepted Switch Pro handshake");
     };
