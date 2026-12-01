@@ -60,4 +60,3 @@ Add deterministic tests for delayed enumeration, unrelated hotplug, tester dismi
 ## Where the original tooling went
 
 The run's Python runner, capture adapter, Rust probe and persistent pointer helper lived in a temporary scratch directory on the test host and were never committed. The GitHub comments linked above are the durable record of the results. The replacement harness, with screenshot-synced stimulus, a focus guard, a paused root hand-off and per-row records, is planned under `scripts/steam-e2e/`.
-
