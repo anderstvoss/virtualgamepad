@@ -529,7 +529,8 @@
         },
         "enum.HostForceFeedbackCommand.html": {
           "declarations": [
-            "#[non_exhaustive]pub enum HostForceFeedbackCommand { Upload { effect: RumbleEffect, }, Play { effect: RumbleEffect, repetitions: u32, }, Stop { effect: RumbleEffect, }, Erase { effect_id: u32, }, }"
+            "#[non_exhaustive]pub enum HostForceFeedbackCommand { Upload { effect: RumbleEffect, }, Play { effect: RumbleEffect, repetitions: u32, }, Stop { effect: RumbleEffect, }, Erase { effect_id: u32, }, }",
+            "pub fn playback_event(&self) -> Option<ForceFeedbackEvent>"
           ],
           "traits": [
             "impl Clone for HostForceFeedbackCommand",
@@ -982,7 +983,8 @@
         },
         "enum.SwitchProHostCommand.html": {
           "declarations": [
-            "#[non_exhaustive]pub enum SwitchProHostCommand { UsbHandshake { command: u8, }, Rumble(SwitchProRumble), Subcommand { rumble: SwitchProRumble, operation: SwitchProHostSubcommand, }, }"
+            "#[non_exhaustive]pub enum SwitchProHostCommand { UsbHandshake { command: u8, }, Rumble(SwitchProRumble), Subcommand { rumble: SwitchProRumble, operation: SwitchProHostSubcommand, }, }",
+            "pub fn rumble(&self) -> Option<SwitchProRumble>"
           ],
           "traits": [
             "impl Clone for SwitchProHostCommand",
@@ -1873,7 +1875,8 @@
         },
         "struct.DualSenseHostCommand.html": {
           "declarations": [
-            "#[non_exhaustive]pub struct DualSenseHostCommand {Show 19 fields pub valid_flag0: u8, pub valid_flag1: u8, pub valid_flag2: u8, pub right_motor: Option<u8>, pub left_motor: Option<u8>, pub right_trigger_effect: [u8; 11], pub left_trigger_effect: [u8; 11], pub mute_button_led: Option<DualSenseMuteLed>, pub microphone_muted: Option<bool>, pub audio_path: Option<DualSenseAudioPath>, pub speaker_volume: Option<u8>, pub microphone_volume: Option<u8>, pub speaker_preamp: Option<u8>, pub led_brightness: u8, pub lightbar_setup: Option<u8>, pub release_leds: Option<bool>, pub player_leds: Option<u8>, pub player_led_instant: Option<bool>, pub lightbar_rgb: Option<[u8; 3]>, }"
+            "#[non_exhaustive]pub struct DualSenseHostCommand {Show 19 fields pub valid_flag0: u8, pub valid_flag1: u8, pub valid_flag2: u8, pub right_motor: Option<u8>, pub left_motor: Option<u8>, pub right_trigger_effect: [u8; 11], pub left_trigger_effect: [u8; 11], pub mute_button_led: Option<DualSenseMuteLed>, pub microphone_muted: Option<bool>, pub audio_path: Option<DualSenseAudioPath>, pub speaker_volume: Option<u8>, pub microphone_volume: Option<u8>, pub speaker_preamp: Option<u8>, pub led_brightness: u8, pub lightbar_setup: Option<u8>, pub release_leds: Option<bool>, pub player_leds: Option<u8>, pub player_led_instant: Option<bool>, pub lightbar_rgb: Option<[u8; 3]>, }",
+            "pub fn trigger_effects( &self, ) -> (DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate)"
           ],
           "traits": [
             "impl Clone for DualSenseHostCommand",
@@ -2437,7 +2440,8 @@
         "struct.HostHidReport.html": {
           "declarations": [
             "pub struct HostHidReport { pub submission: HostHidSubmission, pub report_type: ReportType, pub report_id: Option<u8>, /* private fields */ }",
-            "pub fn wire(&self) -> &[u8] \u24d8"
+            "pub fn wire(&self) -> &[u8] ⓘ",
+            "pub fn decode_payload<T>( &self, decoder: fn(Option<u8>, &[u8]) -> Option<T>, ) -> Option<T>"
           ],
           "traits": [
             "impl Clone for HostHidReport",
@@ -3536,7 +3540,7 @@
             "pub fn import(bytes: Vec<u8>) -> Result<WiiEepromImage, ControlError>",
             "pub fn with_extension_calibration( self, calibration: WiiExtensionCalibration, ) -> WiiEepromImage",
             "pub fn extension_calibration(&self) -> &WiiExtensionCalibration",
-            "pub fn bytes(&self) -> &[u8] \u24d8"
+            "pub fn bytes(&self) -> &[u8] ⓘ"
           ],
           "traits": [
             "impl Clone for WiiEepromImage",
@@ -4756,7 +4760,8 @@
         },
         "enum.HostForceFeedbackCommand.html": {
           "declarations": [
-            "#[non_exhaustive]pub enum HostForceFeedbackCommand { Upload { effect: RumbleEffect, }, Play { effect: RumbleEffect, repetitions: u32, }, Stop { effect: RumbleEffect, }, Erase { effect_id: u32, }, }"
+            "#[non_exhaustive]pub enum HostForceFeedbackCommand { Upload { effect: RumbleEffect, }, Play { effect: RumbleEffect, repetitions: u32, }, Stop { effect: RumbleEffect, }, Erase { effect_id: u32, }, }",
+            "pub fn playback_event(&self) -> Option<ForceFeedbackEvent>"
           ],
           "traits": [
             "impl Clone for HostForceFeedbackCommand",
@@ -5209,7 +5214,8 @@
         },
         "enum.SwitchProHostCommand.html": {
           "declarations": [
-            "#[non_exhaustive]pub enum SwitchProHostCommand { UsbHandshake { command: u8, }, Rumble(SwitchProRumble), Subcommand { rumble: SwitchProRumble, operation: SwitchProHostSubcommand, }, }"
+            "#[non_exhaustive]pub enum SwitchProHostCommand { UsbHandshake { command: u8, }, Rumble(SwitchProRumble), Subcommand { rumble: SwitchProRumble, operation: SwitchProHostSubcommand, }, }",
+            "pub fn rumble(&self) -> Option<SwitchProRumble>"
           ],
           "traits": [
             "impl Clone for SwitchProHostCommand",
@@ -6100,7 +6106,8 @@
         },
         "struct.DualSenseHostCommand.html": {
           "declarations": [
-            "#[non_exhaustive]pub struct DualSenseHostCommand {Show 19 fields pub valid_flag0: u8, pub valid_flag1: u8, pub valid_flag2: u8, pub right_motor: Option<u8>, pub left_motor: Option<u8>, pub right_trigger_effect: [u8; 11], pub left_trigger_effect: [u8; 11], pub mute_button_led: Option<DualSenseMuteLed>, pub microphone_muted: Option<bool>, pub audio_path: Option<DualSenseAudioPath>, pub speaker_volume: Option<u8>, pub microphone_volume: Option<u8>, pub speaker_preamp: Option<u8>, pub led_brightness: u8, pub lightbar_setup: Option<u8>, pub release_leds: Option<bool>, pub player_leds: Option<u8>, pub player_led_instant: Option<bool>, pub lightbar_rgb: Option<[u8; 3]>, }"
+            "#[non_exhaustive]pub struct DualSenseHostCommand {Show 19 fields pub valid_flag0: u8, pub valid_flag1: u8, pub valid_flag2: u8, pub right_motor: Option<u8>, pub left_motor: Option<u8>, pub right_trigger_effect: [u8; 11], pub left_trigger_effect: [u8; 11], pub mute_button_led: Option<DualSenseMuteLed>, pub microphone_muted: Option<bool>, pub audio_path: Option<DualSenseAudioPath>, pub speaker_volume: Option<u8>, pub microphone_volume: Option<u8>, pub speaker_preamp: Option<u8>, pub led_brightness: u8, pub lightbar_setup: Option<u8>, pub release_leds: Option<bool>, pub player_leds: Option<u8>, pub player_led_instant: Option<bool>, pub lightbar_rgb: Option<[u8; 3]>, }",
+            "pub fn trigger_effects( &self, ) -> (DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate)"
           ],
           "traits": [
             "impl Clone for DualSenseHostCommand",
@@ -6664,7 +6671,8 @@
         "struct.HostHidReport.html": {
           "declarations": [
             "pub struct HostHidReport { pub submission: HostHidSubmission, pub report_type: ReportType, pub report_id: Option<u8>, /* private fields */ }",
-            "pub fn wire(&self) -> &[u8] \u24d8"
+            "pub fn wire(&self) -> &[u8] ⓘ",
+            "pub fn decode_payload<T>( &self, decoder: fn(Option<u8>, &[u8]) -> Option<T>, ) -> Option<T>"
           ],
           "traits": [
             "impl Clone for HostHidReport",
@@ -7763,7 +7771,7 @@
             "pub fn import(bytes: Vec<u8>) -> Result<WiiEepromImage, ControlError>",
             "pub fn with_extension_calibration( self, calibration: WiiExtensionCalibration, ) -> WiiEepromImage",
             "pub fn extension_calibration(&self) -> &WiiExtensionCalibration",
-            "pub fn bytes(&self) -> &[u8] \u24d8"
+            "pub fn bytes(&self) -> &[u8] ⓘ"
           ],
           "traits": [
             "impl Clone for WiiEepromImage",
