@@ -2440,7 +2440,7 @@
         "struct.HostHidReport.html": {
           "declarations": [
             "pub struct HostHidReport { pub submission: HostHidSubmission, pub report_type: ReportType, pub report_id: Option<u8>, /* private fields */ }",
-            "pub fn wire(&self) -> &[u8] ⓘ",
+            "pub fn wire(&self) -> &[u8] \u24d8",
             "pub fn decode_payload<T>( &self, decoder: fn(Option<u8>, &[u8]) -> Option<T>, ) -> Option<T>"
           ],
           "traits": [
@@ -3540,7 +3540,7 @@
             "pub fn import(bytes: Vec<u8>) -> Result<WiiEepromImage, ControlError>",
             "pub fn with_extension_calibration( self, calibration: WiiExtensionCalibration, ) -> WiiEepromImage",
             "pub fn extension_calibration(&self) -> &WiiExtensionCalibration",
-            "pub fn bytes(&self) -> &[u8] ⓘ"
+            "pub fn bytes(&self) -> &[u8] \u24d8"
           ],
           "traits": [
             "impl Clone for WiiEepromImage",
@@ -6671,7 +6671,7 @@
         "struct.HostHidReport.html": {
           "declarations": [
             "pub struct HostHidReport { pub submission: HostHidSubmission, pub report_type: ReportType, pub report_id: Option<u8>, /* private fields */ }",
-            "pub fn wire(&self) -> &[u8] ⓘ",
+            "pub fn wire(&self) -> &[u8] \u24d8",
             "pub fn decode_payload<T>( &self, decoder: fn(Option<u8>, &[u8]) -> Option<T>, ) -> Option<T>"
           ],
           "traits": [
@@ -7771,7 +7771,7 @@
             "pub fn import(bytes: Vec<u8>) -> Result<WiiEepromImage, ControlError>",
             "pub fn with_extension_calibration( self, calibration: WiiExtensionCalibration, ) -> WiiEepromImage",
             "pub fn extension_calibration(&self) -> &WiiExtensionCalibration",
-            "pub fn bytes(&self) -> &[u8] ⓘ"
+            "pub fn bytes(&self) -> &[u8] \u24d8"
           ],
           "traits": [
             "impl Clone for WiiEepromImage",
