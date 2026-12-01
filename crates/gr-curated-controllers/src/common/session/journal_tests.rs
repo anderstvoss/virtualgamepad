@@ -230,6 +230,15 @@ fn hid_family<D: HidDriver>(
     session.service_hid().unwrap();
     let first = session.read_host_output(initial, 1).unwrap();
     assert_eq!(first.counters.accepted_commands, 1);
+    let HostOutputKind::Accepted(HostOutputCommand::Hid { report, .. }) =
+        &first.records[0].kind
+    else {
+        panic!("expected accepted native report");
+    };
+    assert_eq!(
+        report.decode_payload(|id, payload| Some((id, payload.to_vec()))),
+        Some((Some(report_id), payload.to_vec()))
+    );
     assert!(
         matches!(&first.records[0].kind, HostOutputKind::Accepted(HostOutputCommand::Hid { report, .. })
         if report.wire() == wire && report.submission == HostHidSubmission::SetReport)
@@ -573,4 +582,204 @@ fn terminal_failure_preserves_proven_acceptance_and_marks_uncertain_tail() {
     );
     assert!(failed.terminal.unwrap().potentially_incomplete);
     assert_eq!(io.lock().unwrap().destroys, 1);
+}
+
+#[test]
+fn dualsense_journal_trigger_updates_match_usb_observations() {
+    use crate::dualsense::{DualSenseHidOutput, decode_dualsense_hid_output};
+
+    let (mut session, io) = hid_rig(
+        DualSenseDefinition::default(),
+        RealizationTarget::LINUX_UHID_USB,
+        [true; 3],
+    );
+    session.drain(&mut |_| {}).unwrap();
+    let start = session.host_output_cursor().unwrap();
+    let mut cursor = session.read_host_output(start, 32).unwrap().next_cursor;
+    let modes = [
+        [0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0x25, 3, 0, 7, 0, 0, 0, 0, 0, 0, 0],
+        [0x21, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0x26, 1, 0, 0, 0, 0, 0, 0, 0, 255, 0],
+        [0xfe, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+    ];
+    for (index, right) in modes.into_iter().enumerate() {
+        let left = modes[(index + 1) % modes.len()];
+        for flags in [0, 4, 8, 12] {
+            for (motor_flag, flag2, motors) in [
+                (1, 0, [0, 0]),
+                (1, 0, [255, 255]),
+                (1, 0, [255, 0]),
+                (0, 4, [0, 255]),
+                (0, 0, [255, 255]),
+            ] {
+                let mut payload = vec![0; 62];
+                payload[0] = flags | motor_flag;
+                payload[2..4].copy_from_slice(&motors);
+                payload[10..21].copy_from_slice(&right);
+                payload[21..32].copy_from_slice(&left);
+                payload[38] = flag2;
+                io.lock()
+                    .unwrap()
+                    .events
+                    .push_back(RawReverseEvent::HidOutput {
+                        report_id: Some(2),
+                        bytes: payload,
+                    });
+                let mut output = None;
+                session
+                    .drain(&mut |event| {
+                        if let RawReverseEvent::HidOutput { report_id, bytes } = event {
+                            output = Some(decode_dualsense_hid_output(report_id, bytes));
+                        }
+                    })
+                    .unwrap();
+                let output = output.expect("USB output observation");
+                let read = session.read_host_output(cursor, 1).unwrap();
+                let HostOutputKind::Accepted(HostOutputCommand::Hid { command, .. }) =
+                    &read.records[0].kind
+                else {
+                    panic!("expected accepted DualSense output");
+                };
+                assert_eq!(Some(command.trigger_effects()), output.trigger_effects());
+                let DualSenseHidOutput::UsbOutput {
+                    right_motor,
+                    left_motor,
+                    ..
+                } = output
+                else {
+                    panic!("expected decoded DualSense output");
+                };
+                assert_eq!(
+                    (command.right_motor, command.left_motor),
+                    (right_motor, left_motor)
+                );
+                cursor = read.next_cursor;
+            }
+        }
+    }
+}
+
+#[test]
+fn switch_journal_motor_words_match_output_observations() {
+    use crate::switch_pro::{SwitchProHostCommand, SwitchProOutputEvent};
+
+    let (mut session, io) = hid_rig(
+        SwitchProDefinition::default(),
+        RealizationTarget::LINUX_UHID_USB,
+        [true, true, false],
+    );
+    session.drain(&mut |_| {}).unwrap();
+    let start = session.host_output_cursor().unwrap();
+    let mut cursor = session.read_host_output(start, 32).unwrap().next_cursor;
+    let stop = [0, 1, 0x40, 0x40];
+    let maximum = [0, 255, 0xc0, 0x7f];
+    for (left, right) in [
+        (stop, stop),
+        (maximum, maximum),
+        (maximum, stop),
+        (stop, maximum),
+        ([0; 4], [0; 4]),
+    ] {
+        let mut payload = vec![0; 63];
+        payload[0] = 7;
+        payload[1..5].copy_from_slice(&left);
+        payload[5..9].copy_from_slice(&right);
+        io.lock()
+            .unwrap()
+            .events
+            .push_back(RawReverseEvent::HidOutput {
+                report_id: Some(0x10),
+                bytes: payload,
+            });
+        let mut output = None;
+        session
+            .drain(&mut |event| {
+                if matches!(&event, RawReverseEvent::HidOutput { .. }) {
+                    output = SwitchProOutputEvent::from(event).rumble();
+                }
+            })
+            .unwrap();
+        let read = session.read_host_output(cursor, 1).unwrap();
+        let HostOutputKind::Accepted(HostOutputCommand::Hid { command, .. }) =
+            &read.records[0].kind
+        else {
+            panic!("expected accepted Switch Pro output");
+        };
+        assert!(output.is_some());
+        assert_eq!(command.rumble(), output);
+        assert_eq!(
+            command.rumble().map(|rumble| rumble.decode()),
+            output.map(|rumble| rumble.decode())
+        );
+        cursor = read.next_cursor;
+    }
+    io.lock()
+        .unwrap()
+        .events
+        .push_back(RawReverseEvent::HidOutput {
+            report_id: Some(0x80),
+            bytes: vec![1],
+        });
+    session.drain(&mut |_| {}).unwrap();
+    let read = session.read_host_output(cursor, 1).unwrap();
+    let HostOutputKind::Accepted(HostOutputCommand::Hid { command, .. }) =
+        &read.records[0].kind
+    else {
+        panic!("expected accepted Switch Pro handshake");
+    };
+    assert!(matches!(command, SwitchProHostCommand::UsbHandshake { .. }));
+    assert_eq!(command.rumble(), None);
+}
+
+#[test]
+fn series_journal_already_carries_native_four_motor_decode() {
+    use crate::xbox_series::{XboxSeriesBluetoothRumble, XboxSeriesDefinition};
+
+    let (mut session, io) = hid_rig(
+        XboxSeriesDefinition::default(),
+        RealizationTarget::LINUX_UHID_BLUETOOTH,
+        [true, true, false],
+    );
+    session.drain(&mut |_| {}).unwrap();
+    let start = session.host_output_cursor().unwrap();
+    let mut cursor = session.read_host_output(start, 16).unwrap().next_cursor;
+    for (mask, motors) in [
+        (15, [0; 4]),
+        (15, [100; 4]),
+        (8, [100, 0, 0, 0]),
+        (4, [0, 100, 0, 0]),
+        (2, [0, 0, 100, 0]),
+        (1, [0, 0, 0, 100]),
+        (0, [100; 4]),
+    ] {
+        let [left, right, strong, weak] = motors;
+        io.lock()
+            .unwrap()
+            .events
+            .push_back(RawReverseEvent::HidOutput {
+                report_id: Some(3),
+                bytes: vec![mask, left, right, strong, weak, 255, 3, 2],
+            });
+        let mut output = None;
+        session
+            .drain(&mut |event| {
+                if let RawReverseEvent::HidOutput { report_id, bytes } = event {
+                    output = XboxSeriesBluetoothRumble::decode(report_id, &bytes);
+                }
+            })
+            .unwrap();
+        let read = session.read_host_output(cursor, 1).unwrap();
+        let HostOutputKind::Accepted(HostOutputCommand::Hid { command, report }) =
+            &read.records[0].kind
+        else {
+            panic!("expected accepted Xbox Series output");
+        };
+        assert_eq!(Some(*command), output);
+        assert_eq!(
+            report.decode_payload(XboxSeriesBluetoothRumble::decode),
+            output
+        );
+        cursor = read.next_cursor;
+    }
 }
