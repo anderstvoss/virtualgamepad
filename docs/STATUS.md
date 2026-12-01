@@ -38,8 +38,6 @@ an API freeze do not promote a cell.
 - Linux SDL Wii MotionPlus gyro events were not observed in the tested SDL
   3.2.10 path; kernel MotionPlus gyro delivery was observed separately
   ([#244](https://github.com/anderstvoss/virtualgamepad/issues/244), [W5 evidence](WII_REMOTE.md#w5-gyro-consumer-boundary)).
-- DualShock 4's typed USB HID output event omits a decoded blink field; retained
-  `host_outputs()` carries the blink bytes ([#287](https://github.com/anderstvoss/virtualgamepad/issues/287)).
 - Steam acceptance is deferred (#144). Broader GUI review is deferred (#126).
 
 ## Next release

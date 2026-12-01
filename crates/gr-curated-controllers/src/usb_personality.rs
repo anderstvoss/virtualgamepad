@@ -25,7 +25,7 @@ macro_rules! retained_protocol {
 }
 retained_protocol!(dualsense::DualSenseUsbProtocol, DualSense);
 retained_protocol!(
-    crate::common::SnapshotProtocol<dualshock4::DualShock4SessionState, crate::retained::DualShock4OutputState>,
+    crate::common::SnapshotProtocol<dualshock4::DualShock4SessionState, crate::retained::DualShock4OutputState, dualshock4::DualShock4HostCommand>,
     DualShock4
 );
 retained_protocol!(

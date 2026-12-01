@@ -41,6 +41,15 @@ For the D9 host conclusions, exact udev rule inventory, installation modes and
 future setup checks, see the
 [host setup handoff](plans/pre-controller-buildout/HOST_SETUP_HANDOFF.md).
 
+## Linux SDL mapping gaps
+
+With SDL 3.5.0 (`e33401c68`), the DualShock 4 USB and Bluetooth UHID evdev
+version `0x8120` falls back to older rows that interpret the right trigger as
+right-stick Y. A first-generation `054c:05c4` hardware capture on both
+transports is pending before changing the version. The bare Wii Remote
+Bluetooth HIDAPI driver exposes the D-pad as joystick buttons, while SDL's
+gamepad mapping expects hat 0. Both gaps are visible in the integrated sweep.
+
 ## Active Sony touch acceptance isolation
 
 Active DualSense/DS4 touch acceptance requires the optional input-lab udev

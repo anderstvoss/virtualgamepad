@@ -1,4 +1,6 @@
 //! Linux observations use each creation's public association, never a global first device.
+mod sdl_sweep;
+
 use crate::Backend;
 use serde_json::{Value, json};
 use std::{
@@ -90,7 +92,6 @@ pub struct Session {
     controller: Controller,
     physical_paths: Vec<String>,
     usb_attachment: Option<UsbAttachment>,
-    nodes: BTreeSet<PathBuf>,
     consumers: Vec<File>,
     service: crate::PeerService,
     created: Instant,
@@ -196,45 +197,6 @@ fn matching_nodes(
     }
     Ok(result)
 }
-fn open_consumer(node: &Path, wait_for_udev: bool) -> std::io::Result<File> {
-    open_consumer_diagnostics(node, wait_for_udev).map(|(file, _)| file)
-}
-fn open_consumer_diagnostics(node: &Path, wait_for_udev: bool) -> std::io::Result<(File, Value)> {
-    let mut attempts = 0u64;
-    let mut permission_denied = 0u64;
-    let deadline = Instant::now() + Duration::from_secs(2);
-    retry_consumer_open(
-        || {
-            attempts += 1;
-            let result = OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NONBLOCK)
-                .open(node);
-            if result
-                .as_ref()
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
-            {
-                permission_denied += 1;
-            }
-            result
-        },
-        || {
-            if !wait_for_udev || Instant::now() >= deadline {
-                return false;
-            }
-            // Sysfs enumeration may precede the session's evdev ACL.
-            thread::sleep(Duration::from_millis(1));
-            true
-        },
-    )
-    .map(|file| {
-        (
-            file,
-            json!({"attempts": attempts, "permission_denied": permission_denied}),
-        )
-    })
-}
-
 fn retry_consumer_open<T>(
     mut open: impl FnMut() -> std::io::Result<T>,
     mut wait: impl FnMut() -> bool,
@@ -465,7 +427,8 @@ fn sdl_failure_diagnostic(record: &Value, elapsed: u64, node_present: bool) -> S
         "last_event":record["failure_detail"]["last_event"],
         "expected_event":record["failure_detail"]["expected_event"],
         "elapsed_since_creation_ns":elapsed,"node_present":node_present,
-        "control_masks":record["observations"]["controls"]})
+        "control_masks":record["observations"]["controls"],
+        "probe_error":record["error"],"sensors":record["sensors"]})
     .to_string()
 }
 
@@ -523,6 +486,7 @@ fn wait_child(
                     .map_err(|error| error.to_string())?;
                 series.commit().map_err(|error| error.to_string())
             }
+            (controller, Some(sample)) => sdl_sweep::drive(controller, sample),
             _ => Ok(()),
         });
         if let Err(error) = result {
@@ -593,51 +557,325 @@ fn usb_timing_consumer(nodes: &BTreeSet<PathBuf>) -> Option<&PathBuf> {
     probe_node(nodes, false)
 }
 
-fn open_session_consumers(s: &mut Session) -> Result<Value, String> {
-    if s.nodes.is_empty() {
-        return Err("no owned node observed".into());
+fn is_wii_core(node: &Path) -> bool {
+    evdev_capabilities(node)
+        .is_some_and(|capabilities| capabilities["name"] == "Nintendo Wii Remote")
+}
+
+const CONSUMER_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn service_waiting_peers(peers: &mut [&mut Session]) {
+    for peer in peers {
+        peer.service.service(|| peer.controller.service());
     }
-    let series = matches!(&s.controller, Controller::XboxSeries(_));
+}
+
+fn session_nodes(s: &Session) -> Result<BTreeSet<PathBuf>, std::io::Error> {
+    matching_nodes(&s.physical_paths, s.usb_attachment.as_ref(), true)
+        .map_err(std::io::Error::other)
+}
+
+fn open_session_consumers(s: &mut Session, peers: &mut [&mut Session]) -> Result<Value, String> {
+    let started = Instant::now();
+    let deadline = started + CONSUMER_TIMEOUT;
     let series_bt = matches!(&s.controller, Controller::XboxSeries(c)
                     if c.surface().target() == RealizationId::LINUX_UHID_BLUETOOTH);
-    let mut access = Vec::new();
+    let raw_only_ready = matches!(&s.controller, Controller::Steam(c)
+                    if c.surface().target() == RealizationId::LINUX_UHID_USB);
+    let bluetooth_timing = is_bluetooth_timing_family(&s.controller);
+    let wii = matches!(s.controller, Controller::Wii(_));
+    let needs_primary = bluetooth_timing || wii || s.usb_attachment.is_some();
+    let evdev_only = needs_primary || series_bt;
+    let mut attempts = 0_u64;
+    let mut permission_denied = 0_u64;
+    let mut first_open = None;
     s.phases
         .insert("consumer_open_attempt_ns", elapsed_ns(s.created));
-    let bluetooth_timing = is_bluetooth_timing_family(&s.controller);
-    let selected = if bluetooth_timing {
-        timing_joystick(&s.nodes, is_udev_joystick)
-    } else {
-        s.usb_attachment
-            .as_ref()
-            .and_then(|_| usb_timing_consumer(&s.nodes))
-    };
-    let nodes = s.nodes.iter().filter(|node| {
-        if bluetooth_timing || s.usb_attachment.is_some() {
-            Some(*node) == selected
-        } else {
-            !series_bt || node.starts_with("/dev/input")
-        }
-    });
-    for node in nodes {
-        let (file, diagnostic) = open_consumer_diagnostics(node, series || selected.is_some())
-            .map_err(|e| e.to_string())?;
-        access.push(diagnostic);
-        s.phases
-            .entry("consumer_first_open_ns")
-            .or_insert_with(|| elapsed_ns(s.created));
-        s.consumers.push(file);
+    let consumers = retry_consumer_open(
+        || {
+            service_waiting_peers(peers);
+            s.controller.service().map_err(std::io::Error::other)?;
+            let nodes = session_nodes(s)?;
+            let selected = if bluetooth_timing {
+                timing_joystick(&nodes, is_udev_joystick)
+            } else if wii {
+                // Wii sensor and IR opens can synchronously request HID I/O.
+                // The runner services this device on the thread doing the open.
+                timing_joystick(&nodes, is_wii_core)
+            } else if s.usb_attachment.is_some() {
+                usb_timing_consumer(&nodes)
+            } else {
+                None
+            };
+            if (!raw_only_ready && probe_node(&nodes, false).is_none())
+                || ((series_bt || raw_only_ready) && probe_node(&nodes, true).is_none())
+            {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            let candidates = nodes.iter().filter(|node| {
+                if needs_primary {
+                    Some(*node) == selected
+                } else {
+                    !series_bt || node.starts_with("/dev/input")
+                }
+            });
+            attempts += 1;
+            let opened = open_inventory(candidates, |node| {
+                let file = open_owned_consumer(node)?;
+                first_open.get_or_insert_with(|| elapsed_ns(s.created));
+                Ok(file)
+            });
+            if opened
+                .as_ref()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+            {
+                permission_denied += 1;
+            }
+            let opened = opened?;
+            if session_nodes(s)? != nodes {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            Ok(opened)
+        },
+        || {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(1));
+            true
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    if let Some(first_open) = first_open {
+        s.phases.insert("consumer_first_open_ns", first_open);
     }
-    if s.consumers.is_empty() {
-        return Err("no owned consumer node opened".into());
-    }
-    let consumer = if selected.is_some() || series_bt {
+    s.consumers = consumers;
+    let consumer = if evdev_only {
         "harness evdev"
     } else {
         "harness evdev/hidraw"
     };
-    Ok(
-        json!({"consumer":consumer,"nodes_opened":s.consumers.len(),"access":access,"phases_since_create_ns":s.phases}),
+    Ok(json!({
+        "consumer": consumer,
+        "nodes_opened": s.consumers.len(),
+        "access": [{"attempts": attempts, "permission_denied": permission_denied}],
+        "readiness_wait_ns": elapsed_ns(started),
+        "phases_since_create_ns": s.phases
+    }))
+}
+
+fn open_inventory<T, N>(
+    candidates: impl Iterator<Item = N>,
+    open: impl FnMut(N) -> std::io::Result<T>,
+) -> std::io::Result<Vec<T>> {
+    let opened = candidates.map(open).collect::<std::io::Result<Vec<_>>>()?;
+    if opened.is_empty() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    Ok(opened)
+}
+
+fn open_owned_consumer(node: &Path) -> std::io::Result<File> {
+    let class = if node.starts_with("/dev/input") {
+        "input"
+    } else {
+        "hidraw"
+    };
+    let name = node.file_name().ok_or(std::io::ErrorKind::NotFound)?;
+    let entry = Path::new("/sys/class").join(class).join(name);
+    let before = entry.canonicalize()?;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(node)?;
+    let dev = file.metadata()?.rdev();
+    let device_number = format!("{}:{}", libc::major(dev), libc::minor(dev));
+    if entry.canonicalize()? != before
+        || fs::read_to_string(entry.join("dev"))?.trim() != device_number
+    {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    Ok(file)
+}
+
+#[derive(Clone, Copy)]
+enum SdlNode {
+    EvdevJoystick,
+    WiiCore,
+    Hidraw,
+}
+
+fn sdl_node(
+    nodes: &BTreeSet<PathBuf>,
+    backend: SdlNode,
+    is_joystick: impl Fn(&Path) -> bool,
+    is_wii_core: impl Fn(&Path) -> bool,
+) -> Option<&PathBuf> {
+    let mut selected = nodes.iter().filter(|node| {
+        let evdev = node.starts_with("/dev/input");
+        match backend {
+            SdlNode::EvdevJoystick => evdev && is_joystick(node),
+            SdlNode::WiiCore => evdev && is_wii_core(node),
+            SdlNode::Hidraw => !evdev,
+        }
+    });
+    let node = selected.next()?;
+    selected.next().is_none().then_some(node)
+}
+
+fn wait_for_sdl_node(
+    s: &mut Session,
+    peers: &mut [&mut Session],
+    backend: SdlNode,
+) -> Result<PathBuf, String> {
+    let deadline = Instant::now() + CONSUMER_TIMEOUT;
+    retry_consumer_open(
+        || {
+            service_waiting_peers(peers);
+            s.controller.service().map_err(std::io::Error::other)?;
+            let nodes = session_nodes(s)?;
+            let node =
+                sdl_node(&nodes, backend, is_udev_joystick, is_wii_core).ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "no unique owned node for requested SDL backend",
+                    )
+                })?;
+            drop(open_owned_consumer(node)?);
+            if !session_nodes(s)?.contains(node) {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            Ok(node.clone())
+        },
+        || {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(1));
+            true
+        },
     )
+    .map_err(|error| format!("SDL node readiness: {error}"))
+}
+
+fn observe_sdl(root: &Path, s: &mut Session, peers: &mut [&mut Session]) -> Result<Value, String> {
+    let steam_hid = matches!(&s.controller, Controller::Steam(c)
+        if c.surface().target() == RealizationId::LINUX_UHID_USB);
+    let series = matches!(&s.controller, Controller::XboxSeries(_));
+    let series_hidapi = matches!(&s.controller, Controller::XboxSeries(c)
+        if c.surface().target() == RealizationId::LINUX_UHID_BLUETOOTH)
+        && xbox_hidapi();
+    let wii_hid = matches!(&s.controller, Controller::Wii(c)
+        if c.surface().target() == RealizationId::LINUX_UHID_BLUETOOTH);
+    let backend = if steam_hid || series_hidapi || wii_hid {
+        SdlNode::Hidraw
+    } else if matches!(&s.controller, Controller::Wii(_)) {
+        SdlNode::WiiCore
+    } else {
+        SdlNode::EvdevJoystick
+    };
+    let node = wait_for_sdl_node(s, peers, backend)?;
+    let (capture, file) = Capture::create().map_err(|e| e.to_string())?;
+    if series_hidapi && bound_driver(&node).as_deref() != Some("microsoft") {
+        return Err("Xbox HIDAPI acceptance requires stock microsoft binding".into());
+    }
+    let mut command = Command::new("bash");
+    let sweep = sdl_sweep::profile(&s.controller);
+    command
+        .arg(root.join("scripts/run-sdl3-gamepad-probe.sh"))
+        .arg(&node)
+        .arg(if steam_hid || series || sweep.is_some() {
+            "1800"
+        } else {
+            "100"
+        });
+    if let Some(profile) = sweep {
+        command.arg(profile);
+    }
+    command.env(
+        "SDL_JOYSTICK_HIDAPI",
+        if matches!(backend, SdlNode::Hidraw) {
+            "1"
+        } else {
+            "0"
+        },
+    );
+    if wii_hid {
+        command
+            .env("SDL_JOYSTICK_HIDAPI_WII", "1")
+            .env("SDL_HIDAPI_ENUMERATE_ONLY_CONTROLLERS", "0");
+    }
+    if series {
+        command
+            .arg(if series_hidapi {
+                "--gamepad-trigger-rumble-script"
+            } else {
+                "--gamepad-rumble-script"
+            })
+            .arg("--reopen");
+        command.env("SDL_JOYSTICK_HIDAPI", if series_hidapi { "1" } else { "0" });
+    }
+    let mut child = command
+        .stdout(Stdio::from(file))
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let status = wait_child(&mut child, &mut s.controller, peers, &capture.0);
+    let text = fs::read_to_string(&capture.0).map_err(|e| e.to_string())?;
+    let record = text.lines().filter_map(|line|serde_json::from_str::<Value>(line).ok()).find(|r|r["consumer"]=="SDL").unwrap_or_else(||json!({"failure_detail":{"step":"probe-process/no-final-record","last_event":null,"expected_event":"SDL final observation"}}));
+    if steam_hid && status.is_err() {
+        return Err(format!("SDL probe failed: {}", record["error"]));
+    }
+    let feedback = status
+        .map_err(|_| sdl_failure_diagnostic(&record, elapsed_ns(s.created), node.exists()))?;
+    if record["observations"]["opened"]["value"] != true {
+        return Err(sdl_failure_diagnostic(
+            &record,
+            elapsed_ns(s.created),
+            node.exists(),
+        ));
+    }
+    let mut result = json!({"consumer":"SDL","timestamp_scope":"probe completion upper bound; discovery may occur earlier","observation":record});
+    if series {
+        record_series_sdl(&mut result, series_hidapi, &node, &feedback, &text)?;
+    }
+
+    Ok(result)
+}
+
+fn record_series_sdl(
+    result: &mut Value,
+    series_hidapi: bool,
+    node: &Path,
+    feedback: &XboxProbeFeedback,
+    text: &str,
+) -> Result<(), String> {
+    if series_hidapi && !independent_trigger_reports(&feedback.reports) {
+        return Err("independent Xbox trigger command reports not received".into());
+    }
+    result["hid_output_reports"] = json!(feedback.reports);
+    result["bound_driver_after"] = json!(bound_driver(node));
+    result["trigger_submissions"] = json!(
+        text.lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|r| r["record_type"] == "trigger_rumble_submission")
+            .collect::<Vec<_>>()
+    );
+    if series_hidapi && bound_driver(node).as_deref() != Some("microsoft") {
+        return Err("Xbox binding changed during HIDAPI acceptance".into());
+    }
+    result["accepted_evdev_rumble"] = feedback.evdev.map_or(Value::Null, |playback| {
+        json!({
+            "strong":playback.strong, "weak":playback.weak, "repetitions":playback.repetitions
+        })
+    });
+    result["accepted_bluetooth_rumble"] = feedback.bluetooth.map_or(Value::Null, |effect| {
+        json!({
+            "mask":effect.motor_mask, "strong":effect.strong, "weak":effect.weak,
+            "left_trigger":effect.left_trigger, "right_trigger":effect.right_trigger
+        })
+    });
+    Ok(())
 }
 
 impl Backend for Linux {
@@ -677,7 +915,6 @@ impl Backend for Linux {
             controller,
             physical_paths,
             usb_attachment,
-            nodes: BTreeSet::new(),
             consumers: Vec::new(),
             service: crate::PeerService::default(),
             created,
@@ -696,7 +933,7 @@ impl Backend for Linux {
                 let deadline=Instant::now()+Duration::from_secs(2);
                 loop {
                     for peer in peers.iter_mut() { peer.service.service(|| peer.controller.service()); }
-                    let nodes=matching_nodes(&s.physical_paths, s.usb_attachment.as_ref(), bluetooth_timing)?;
+                    let nodes=matching_nodes(&s.physical_paths, s.usb_attachment.as_ref(), bluetooth_timing || stage == "node_gone")?;
                     let usb_attached = s.usb_attachment.as_ref().map(UsbAttachment::is_attached)
                         .transpose().map_err(|error| error.kind().to_string())?;
                     let usb_ready = usb_attached.is_none() || probe_node(&nodes, false).is_some();
@@ -715,8 +952,7 @@ impl Backend for Linux {
                         || timing_joystick(&nodes, is_udev_joystick).is_some();
                     if stage=="node_present" && !nodes.is_empty() && series_ready && usb_ready && bluetooth_ready
                         && (!steam_hid || nodes.iter().any(|p| !p.starts_with("/dev/input"))) {
-                        s.nodes=nodes;
-                        return Ok(json!({"poll_interval_ns":1_000_000,"phases_since_create_ns":s.phases,"devices":s.nodes.iter().map(|p| {
+                        return Ok(json!({"poll_interval_ns":1_000_000,"phases_since_create_ns":s.phases,"devices":nodes.iter().map(|p| {
                             let driver = bound_driver(p);
                             let mut device = json!({"path":p,"bound_driver":driver,"driver_reason":if driver.is_none(){Some("no bound driver observed")}else{None}});
                             if let Some(capabilities) = matches!(&s.controller, Controller::Steam(_) | Controller::XboxSeries(_))
@@ -732,63 +968,10 @@ impl Backend for Linux {
                     thread::sleep(Duration::from_millis(1));
                 }
             }
-            "consumer_open"=>open_session_consumers(s),
+            "consumer_open"=>open_session_consumers(s, peers),
             "first_neutral"=>Err("no validated consumer neutral-report oracle for this family; API commit is not consumer delivery".into()),
-            "sdl_ready"=>{
-                if !self.sdl{return Err("SDL probe not requested".into());}
-                let steam_hid = matches!(&s.controller, Controller::Steam(c)
-                    if c.surface().target() == RealizationId::LINUX_UHID_USB);
-                let series = matches!(&s.controller, Controller::XboxSeries(_));
-                let series_hidapi = matches!(&s.controller, Controller::XboxSeries(c)
-                    if c.surface().target() == RealizationId::LINUX_UHID_BLUETOOTH) && xbox_hidapi();
-                let node=if bluetooth_timing { timing_joystick(&s.nodes, is_udev_joystick) }
-                    else { probe_node(&s.nodes, steam_hid || series_hidapi) }
-                    .ok_or("no owned node for requested SDL backend")?;
-                let (capture, file) = Capture::create().map_err(|e|e.to_string())?;
-                if series_hidapi && bound_driver(node).as_deref() != Some("microsoft") {
-                    return Err("Xbox HIDAPI acceptance requires stock microsoft binding".into());
-                }
-                // Discovery precedes udev access; wait for this owned raw node only.
-                if series_hidapi { drop(open_consumer(node, true).map_err(|e| e.to_string())?); }
-                let mut command = Command::new("bash");
-                command.arg(self.root.join("scripts/run-sdl3-gamepad-probe.sh"))
-                    .arg(node).arg(if steam_hid || series { "1800" } else { "100" });
-                if bluetooth_timing { command.env("SDL_JOYSTICK_HIDAPI", "0"); }
-                if series {
-                    command.arg(if series_hidapi { "--gamepad-trigger-rumble-script" } else { "--gamepad-rumble-script" }).arg("--reopen");
-                    command.env("SDL_JOYSTICK_HIDAPI", if series_hidapi { "1" } else { "0" });
-                }
-                let mut child = command.stdout(Stdio::from(file)).stderr(Stdio::null())
-                    .spawn().map_err(|e|e.to_string())?;
-                let status = wait_child(&mut child, &mut s.controller, peers, &capture.0);
-                let text = fs::read_to_string(&capture.0).map_err(|e|e.to_string())?;
-                let record = text.lines().filter_map(|line|serde_json::from_str::<Value>(line).ok()).find(|r|r["consumer"]=="SDL").unwrap_or_else(||json!({"failure_detail":{"step":"probe-process/no-final-record","last_event":null,"expected_event":"SDL final observation"}}));
-                if steam_hid && status.is_err() {
-                    return Err(format!("SDL probe failed: {}", record["error"]));
-                }
-                let feedback = status.map_err(|_| sdl_failure_diagnostic(&record, elapsed_ns(s.created), node.exists()))?;
-                if record["observations"]["opened"]["value"] != true { return Err(sdl_failure_diagnostic(&record, elapsed_ns(s.created), node.exists())); }
-                let mut result = json!({"consumer":"SDL","timestamp_scope":"probe completion upper bound; discovery may occur earlier","observation":record});
-                if series {
-                    if series_hidapi && !independent_trigger_reports(&feedback.reports) {
-                        return Err("independent Xbox trigger command reports not received".into());
-                    }
-                    result["hid_output_reports"] = json!(feedback.reports);
-                    result["bound_driver_after"] = json!(bound_driver(node));
-                    result["trigger_submissions"] = json!(text.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).filter(|r| r["record_type"] == "trigger_rumble_submission").collect::<Vec<_>>());
-                    if series_hidapi && bound_driver(node).as_deref() != Some("microsoft") {
-                        return Err("Xbox binding changed during HIDAPI acceptance".into());
-                    }
-                    result["accepted_evdev_rumble"] = feedback.evdev.map_or(Value::Null, |playback| json!({
-                        "strong":playback.strong, "weak":playback.weak, "repetitions":playback.repetitions
-                    }));
-                    result["accepted_bluetooth_rumble"] = feedback.bluetooth.map_or(Value::Null, |effect| json!({
-                        "mask":effect.motor_mask, "strong":effect.strong, "weak":effect.weak,
-                        "left_trigger":effect.left_trigger, "right_trigger":effect.right_trigger
-                    }));
-                }
-                Ok(result)
-            }
+            "sdl_ready" if self.sdl => observe_sdl(&self.root, s, peers),
+            "sdl_ready" => Err("SDL probe not requested".into()),
             _=>Err("unknown stage".into()),
         }
     }
@@ -940,6 +1123,58 @@ mod tests {
     }
 
     #[test]
+    fn consumer_wait_retries_discovery_and_drops_partial_open_before_retry() {
+        use std::{cell::Cell, io::ErrorKind, rc::Rc};
+
+        struct Open(Rc<Cell<usize>>);
+        impl Drop for Open {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+
+        let dropped = Rc::new(Cell::new(0));
+        let next = Cell::new(0);
+        let files = super::retry_consumer_open(
+            || {
+                let attempt = next.get();
+                let nodes: &[u8] = if attempt == 0 { &[] } else { &[1, 2] };
+                super::open_inventory(nodes.iter().copied(), |node| {
+                    if attempt == 1 && node == 2 {
+                        return Err(ErrorKind::PermissionDenied.into());
+                    }
+                    Ok(Open(Rc::clone(&dropped)))
+                })
+            },
+            || {
+                assert_eq!(dropped.get(), next.get());
+                next.set(next.get() + 1);
+                next.get() < 3
+            },
+        )
+        .unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(next.get(), 2);
+        drop(files);
+        assert_eq!(dropped.get(), 3);
+    }
+
+    #[test]
+    fn wii_open_waits_for_core_excluding_synchronous_sensor_companions() {
+        use std::{collections::BTreeSet, path::PathBuf};
+
+        let raw = PathBuf::from("/dev/hidraw1");
+        let accelerometer = PathBuf::from("/dev/input/event10");
+        let ir = PathBuf::from("/dev/input/event11");
+        let core = PathBuf::from("/dev/input/event18");
+        let mut nodes = BTreeSet::from([raw, accelerometer, ir]);
+        let is_core = |node: &std::path::Path| node == core;
+        assert_eq!(super::timing_joystick(&nodes, is_core), None);
+        nodes.insert(core.clone());
+        assert_eq!(super::timing_joystick(&nodes, is_core), Some(&core));
+    }
+
+    #[test]
     fn series_enumeration_waits_for_input_after_hidraw_and_both_for_bluetooth() {
         use std::{collections::BTreeSet, path::PathBuf};
         let input = PathBuf::from("/dev/input/event999");
@@ -970,6 +1205,40 @@ mod tests {
                 assert_eq!(super::probe_node(&nodes, hidraw), nodes.get(expected));
             }
         }
+    }
+
+    #[test]
+    fn sdl_waits_for_tagged_joystick_and_selects_wii_backend_explicitly() {
+        use super::SdlNode;
+        use std::{collections::BTreeSet, path::PathBuf};
+
+        let raw = PathBuf::from("/dev/hidraw999");
+        let companion = PathBuf::from("/dev/input/event9");
+        let gamepad = PathBuf::from("/dev/input/event10");
+        let early = BTreeSet::from([raw.clone(), companion.clone()]);
+        let settled = BTreeSet::from([raw.clone(), companion, gamepad.clone()]);
+        let is_pad = |path: &std::path::Path| path == gamepad;
+        let no_tag = |_: &std::path::Path| false;
+        assert_eq!(
+            super::sdl_node(&early, SdlNode::EvdevJoystick, is_pad, no_tag),
+            None
+        );
+        assert_eq!(
+            super::sdl_node(&settled, SdlNode::EvdevJoystick, is_pad, no_tag),
+            Some(&gamepad)
+        );
+        assert_eq!(
+            super::sdl_node(&settled, SdlNode::WiiCore, no_tag, is_pad),
+            Some(&gamepad)
+        );
+        assert_eq!(
+            super::sdl_node(&settled, SdlNode::Hidraw, no_tag, no_tag),
+            Some(&raw)
+        );
+        assert_eq!(
+            super::sdl_node(&settled, SdlNode::EvdevJoystick, |_| true, no_tag),
+            None
+        );
     }
 
     #[test]

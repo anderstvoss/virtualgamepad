@@ -10,6 +10,7 @@ struct Record {
     sent: Vec<ProviderFrame>,
     events: std::collections::VecDeque<RawReverseEvent>,
     closed: usize,
+    drain_error: Option<ProviderError>,
     #[cfg(unix)]
     wake: Option<(
         Arc<std::os::unix::net::UnixStream>,
@@ -42,7 +43,11 @@ impl NativeProviderSession for Fake {
         &mut self,
         out: &mut dyn ProviderReverseEventSink,
     ) -> Result<(), ProviderError> {
-        if let Some(event) = self.0.lock().unwrap().events.pop_front() {
+        let mut record = self.0.lock().unwrap();
+        if let Some(error) = record.drain_error.take() {
+            return Err(error);
+        }
+        if let Some(event) = record.events.pop_front() {
             out.push(ProviderReverseEvent {
                 session: RealizationSessionId(7),
                 sequence: 1,
@@ -1118,4 +1123,243 @@ fn battery_metadata_survives_inputs_attachment_neutralization_and_resource_resol
         Some(&image)
     );
     assert_eq!(fake.0.lock().unwrap().closed, 1);
+}
+
+#[test]
+fn close_drain_replies_to_hotplug_and_battery_commands_before_destroy() {
+    use crate::common::uhid_drain::State;
+    use std::{cell::Cell, time::Duration};
+
+    let (mut controller, fake) = create(WiiEepromImage::default());
+    controller
+        .attach(WiiExtension::Nunchuk(WiiNunchukInputs::default()), true)
+        .unwrap();
+    let now = Cell::new(Duration::ZERO);
+    let mut next = 0;
+    let mut commands = [
+        (0, 0x15, vec![0]),
+        (20, 0x16, write(0x52, 0xf0, &[0x55])),
+        (40, 0x16, write(0x52, 0xfb, &[0])),
+        (60, 0x16, write(0x53, 0xf0, &[0x55])),
+        (80, 0x16, write(0x53, 0xfb, &[0])),
+        (100, 0x17, vec![4, 0xa6, 0, 0xfa, 0, 6]),
+        (120, 0x17, vec![4, 0xa4, 0, 0xfa, 0, 6]),
+        (210, 0x15, vec![0]),
+    ]
+    .into_iter()
+    .peekable();
+    controller.drain_commands(
+        || State::Quiet,
+        || now.get(),
+        |wait| {
+            now.set(now.get() + wait);
+            if commands
+                .peek()
+                .is_some_and(|(ms, ..)| Duration::from_millis(*ms) <= now.get())
+            {
+                let (_, id, bytes) = commands.next().unwrap();
+                next += 1;
+                output(&fake, id, &bytes);
+            }
+        },
+    );
+    assert_eq!(next, 8);
+    assert_eq!(now.get(), Duration::from_millis(310));
+    let record = fake.0.lock().unwrap();
+    assert_eq!(record.closed, 0);
+    assert!(record.events.is_empty());
+    let acks: Vec<_> = record
+        .sent
+        .iter()
+        .filter_map(|frame| match frame {
+            ProviderFrame::HidInput {
+                report_id: Some(0x22),
+                bytes,
+            } => Some(&bytes[2..]),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(acks, [[0x16, 0]; 4]);
+    let reads: Vec<_> = record
+        .sent
+        .iter()
+        .filter_map(|frame| match frame {
+            ProviderFrame::HidInput {
+                report_id: Some(0x21),
+                bytes,
+            } => Some(&bytes[2..5]),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reads, [[0x50, 0, 0xfa], [0x50, 0, 0xfa]]);
+    let statuses = record
+        .sent
+        .iter()
+        .filter(|frame| matches!(frame, ProviderFrame::HidInput { report_id: Some(0x20), bytes } if bytes[2] & 2 != 0))
+        .count();
+    assert!(statuses >= 2);
+    drop(record);
+
+    controller.close();
+    controller.close();
+    assert!(controller.diagnostics().last_error.is_none());
+    drop(controller);
+    assert_eq!(fake.0.lock().unwrap().closed, 1);
+}
+
+#[test]
+fn close_drain_quiet_or_terminal_device_completes_without_pending_io() {
+    use crate::common::uhid_drain::State;
+    use std::{cell::Cell, time::Duration};
+
+    for (state, expected) in [
+        (State::Quiet, Duration::from_millis(100)),
+        (State::Complete, Duration::ZERO),
+    ] {
+        let (mut controller, fake) = create(WiiEepromImage::default());
+        let now = Cell::new(Duration::ZERO);
+        controller.drain_commands(|| state, || now.get(), |wait| now.set(now.get() + wait));
+        assert_eq!(now.get(), expected);
+        assert!(controller.diagnostics().last_error.is_none());
+        drop(controller);
+        assert_eq!(fake.0.lock().unwrap().closed, 1);
+    }
+}
+
+#[test]
+fn close_drain_retains_timeout_or_service_failure_and_destroys_once() {
+    use crate::common::uhid_drain::{LIMIT, State};
+    use std::{cell::Cell, time::Duration};
+
+    for fail in [false, true] {
+        let (mut controller, fake) = create(WiiEepromImage::default());
+        if fail {
+            fake.0.lock().unwrap().drain_error = Some(ProviderError::Closed);
+        }
+        let now = Cell::new(Duration::ZERO);
+        controller.drain_commands(
+            || State::Quiet,
+            || now.get(),
+            |wait| {
+                now.set(now.get() + wait);
+                output(&fake, 0x15, &[0]);
+            },
+        );
+        controller.close();
+        controller.close();
+        let diagnostics = controller.diagnostics();
+        let error = diagnostics.last_error.as_deref().unwrap();
+        if fail {
+            assert_eq!(now.get(), Duration::ZERO);
+            assert!(error.contains("Wii UHID command drain failed"));
+        } else {
+            assert_eq!(now.get(), LIMIT);
+            assert_eq!(error, "Wii UHID command drain timed out before destroy");
+        }
+        drop(controller);
+        assert_eq!(fake.0.lock().unwrap().closed, 1);
+    }
+}
+
+#[test]
+fn wii_hid_journal_preserves_mixed_packets_and_terminal_history() {
+    use crate::host_output::{
+        HostHidPartialRejection, HostOutputCommand, HostOutputDiagnostic, HostOutputKind,
+        HostOutputReadError, StreamCloseReason,
+    };
+    let (mut controller, fake) = create(WiiEepromImage::default());
+    let initial = controller.host_output_cursor().unwrap();
+    let mut memory_write = vec![0; 22];
+    memory_write[..7].copy_from_slice(&[0x16, 1, 0, 0xff, 0xff, 1, 0x42]);
+    let speaker = [&[0x18, 1][..], &[0x42; 20]].concat();
+    for (id, wire) in [
+        (0x16, memory_write.clone()),
+        (0x18, speaker.clone()),
+        (0x11, vec![0x11]),
+    ] {
+        fake.0
+            .lock()
+            .unwrap()
+            .events
+            .push_back(RawReverseEvent::HidSetReportRequest {
+                request_id: u32::from(id),
+                report_id: id,
+                report_type: 1,
+                bytes: wire,
+            });
+        controller.service(&mut |_| {}).unwrap();
+    }
+    controller.service(&mut |_| {}).unwrap();
+    let read = controller.read_host_output(initial, 5).unwrap();
+    assert_eq!(read.counters.accepted_commands, 2);
+    assert_eq!(read.records.len(), 5);
+    for (index, expected, reason) in [
+        (
+            0,
+            memory_write,
+            HostHidPartialRejection::WiiMemoryWrite { result: 8 },
+        ),
+        (
+            2,
+            speaker,
+            HostHidPartialRejection::WiiSpeakerDataUnsupported,
+        ),
+    ] {
+        assert_eq!(
+            read.records[index + 1].position.sequence,
+            read.records[index].position.sequence + 1
+        );
+        assert!(matches!(&read.records[index].kind,
+            HostOutputKind::Accepted(HostOutputCommand::Hid { command: WiiRemoteHostCommand { rumble: true, operation: WiiRemoteHostOperation::Rumble }, report })
+            if report.wire() == expected));
+        assert!(matches!(&read.records[index + 1].kind,
+            HostOutputKind::Diagnostic(HostOutputDiagnostic::HidPartRejected { report, rejection })
+            if report.wire() == expected && *rejection == reason));
+    }
+    assert!(matches!(
+        read.records[4].kind,
+        HostOutputKind::Diagnostic(HostOutputDiagnostic::HidRejected { .. })
+    ));
+    {
+        let record = fake.0.lock().unwrap();
+        for (id, status) in [(0x16, 0), (0x18, 0), (0x11, -22)] {
+            assert!(record.sent.contains(&ProviderFrame::HidSetReportReply {
+                request_id: id,
+                status
+            }));
+        }
+        assert!(record.sent.iter().any(|frame| matches!(frame, ProviderFrame::HidInput { report_id: Some(0x22), bytes } if bytes[2..] == [0x16, 8])));
+    }
+    for _ in 0..256 {
+        fake.0
+            .lock()
+            .unwrap()
+            .events
+            .push_back(RawReverseEvent::HidOutput {
+                report_id: Some(0x10),
+                bytes: vec![1],
+            });
+        controller.service(&mut |_| {}).unwrap();
+    }
+    let gap = controller.read_host_output(read.next_cursor, 1).unwrap();
+    assert_eq!(gap.counters.accepted_commands, 258);
+    assert_eq!(gap.counters.unstored_positions, 0);
+    let lost = gap.gap.unwrap();
+    assert_eq!(lost.first_missing, read.next_cursor.next_sequence);
+    assert_eq!(lost.first_available, gap.oldest_available);
+    assert_eq!(gap.counters.evicted_records, gap.oldest_available - 1);
+    controller.close();
+    controller.close();
+    let replay = controller.read_host_output(gap.next_cursor, 1).unwrap();
+    assert_eq!(replay.records[0].position.sequence, lost.first_available);
+    assert_eq!(
+        replay.terminal.unwrap().reason,
+        StreamCloseReason::OrderlyClose
+    );
+    assert_eq!(fake.0.lock().unwrap().closed, 1);
+    let (new_controller, _) = create(WiiEepromImage::default());
+    assert!(matches!(
+        new_controller.read_host_output(initial, 1),
+        Err(HostOutputReadError::EpochMismatch { .. })
+    ));
 }

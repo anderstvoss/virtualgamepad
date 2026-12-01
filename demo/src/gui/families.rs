@@ -410,6 +410,14 @@ impl Controller {
                             right_motor,
                             left_motor,
                             lightbar_rgb,
+                            blink,
+                            ..
+                        }
+                        | DualShock4HidOutput::BluetoothOutput {
+                            right_motor,
+                            left_motor,
+                            lightbar_rgb,
+                            blink,
                             ..
                         },
                     ) = &event
@@ -420,6 +428,7 @@ impl Controller {
                             *lightbar_rgb,
                             None,
                         );
+                        indicators.apply_ds4_blink(*blink);
                     }
                     if let virtualgamepad::DualShock4OutputEvent::ForceFeedback(event) = event {
                         indicators.apply_force_feedback(event);

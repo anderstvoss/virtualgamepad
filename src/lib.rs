@@ -121,6 +121,20 @@ pub use gr_audio_contract::{
     AudioAccess, AudioChannel, AudioError, AudioExposure, AudioOptions, PcmFormat, SampleDirection,
 };
 
+pub use gr_curated_controllers::dualsense::DualSenseHostCommand;
+pub use gr_curated_controllers::dualshock4::DualShock4HostCommand;
+pub use gr_curated_controllers::host_output::{
+    HostForceFeedbackCommand, HostHidPartialRejection, HostHidReport, HostHidSubmission,
+    HostOutputCommand, HostOutputCursor, HostOutputDiagnostic, HostOutputEntry, HostOutputKind,
+    HostOutputPosition, HostOutputRead, HostOutputReadError, JournalCounters, SequenceGap,
+    StreamCloseReason, StreamEpoch, StreamTerminal,
+};
+pub use gr_curated_controllers::switch_pro::{SwitchProHostCommand, SwitchProHostSubcommand};
+pub use gr_curated_controllers::wii_remote::{WiiRemoteHostCommand, WiiRemoteHostOperation};
+pub use gr_hid::{
+    Lifecycle as HostHidLifecycle, ReplyError as HostHidError, ReportType as HostHidReportType,
+};
+
 pub use gr_curated_controllers::retained::{
     DualSenseOutputState, DualShock4OutputState, RumblePlayback, SwitchProOutputState,
     Xbox360OutputState,

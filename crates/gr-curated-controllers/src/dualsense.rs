@@ -834,14 +834,18 @@ static USB_RESTRICTIONS: [TargetRestriction; 2] = [
         reason: "the USB composite protocol is research-backed until external PC acceptance testing",
     },
 ];
-static USBIP_RESTRICTIONS: [TargetRestriction; 1] = [TargetRestriction {
-    feature: "controller-matching audio",
-    reason: "functional UAC2 emulation is not the reference DualSense UAC1 topology; physical comparison remains pending",
-}];
-static RETAINED_DUMMY: [TargetRestriction; 3] = [
+static USBIP_RESTRICTIONS: [TargetRestriction; 2] = [
+    TargetRestriction {
+        feature: "controller-matching audio",
+        reason: "functional UAC2 emulation is not the reference DualSense UAC1 topology; physical comparison remains pending",
+    },
+    common::USBIP_JOURNAL_RESTRICTION,
+];
+static RETAINED_DUMMY: [TargetRestriction; 4] = [
     USB_RESTRICTIONS[0],
     USB_RESTRICTIONS[1],
     crate::retained::DUMMY_RESTRICTION,
+    common::DUMMY_JOURNAL_RESTRICTION,
 ];
 static USB_SURFACE: DualSenseSurface = DualSenseSurface {
     common: gr_controller_contract::construction::ControllerSurfaceSpec {
@@ -1732,6 +1736,81 @@ pub(crate) fn decode_dualsense_hid_output(
     }
     DualSenseHidOutput::Unknown { report_id, raw }
 }
+/// Validated common effects from a USB or Bluetooth `DualSense` output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DualSenseHostCommand {
+    pub valid_flag0: u8,
+    pub valid_flag1: u8,
+    pub valid_flag2: u8,
+    pub right_motor: Option<u8>,
+    pub left_motor: Option<u8>,
+    pub right_trigger_effect: [u8; 11],
+    pub left_trigger_effect: [u8; 11],
+    pub mute_button_led: Option<DualSenseMuteLed>,
+    pub microphone_muted: Option<bool>,
+    pub audio_path: Option<DualSenseAudioPath>,
+    pub speaker_volume: Option<u8>,
+    pub microphone_volume: Option<u8>,
+    pub speaker_preamp: Option<u8>,
+    pub led_brightness: u8,
+    pub lightbar_setup: Option<u8>,
+    pub release_leds: Option<bool>,
+    pub player_leds: Option<u8>,
+    pub player_led_instant: Option<bool>,
+    pub lightbar_rgb: Option<[u8; 3]>,
+}
+impl DualSenseHostCommand {
+    fn decode(report: &gr_hid::Report) -> Self {
+        let DualSenseHidOutput::UsbOutput {
+            valid_flag0,
+            valid_flag1,
+            valid_flag2,
+            right_motor,
+            left_motor,
+            right_trigger_effect,
+            left_trigger_effect,
+            mute_button_led,
+            microphone_muted,
+            audio_path,
+            speaker_volume,
+            microphone_volume,
+            speaker_preamp,
+            led_brightness,
+            lightbar_setup,
+            release_leds,
+            player_leds,
+            player_led_instant,
+            lightbar_rgb,
+            ..
+        } = decode_dualsense_hid_output(report.id(), report.payload().to_vec())
+        else {
+            unreachable!("accepted DualSense common output")
+        };
+        Self {
+            valid_flag0,
+            valid_flag1,
+            valid_flag2,
+            right_motor,
+            left_motor,
+            right_trigger_effect,
+            left_trigger_effect,
+            mute_button_led,
+            microphone_muted,
+            audio_path,
+            speaker_volume,
+            microphone_volume,
+            speaker_preamp,
+            led_brightness,
+            lightbar_setup,
+            release_leds,
+            player_leds,
+            player_led_instant,
+            lightbar_rgb,
+        }
+    }
+}
+
 pub struct DualSenseController(
     common::ControllerSession<DualSenseDefinition>,
     DualSenseDeviceData,
@@ -1753,6 +1832,8 @@ impl DualSenseController {
     pub fn host_outputs(&self) -> Result<crate::retained::DualSenseOutputState, ControlError> {
         self.0.retained_outputs()
     }
+
+    crate::host_output::journal_reads!(0, DualSenseHostCommand);
 
     /// Whether the HID readiness descriptor should also be watched for writability.
     #[must_use]
@@ -2120,7 +2201,8 @@ fn hid_realization(_session: RealizationSessionId) -> NativeControllerRealizatio
         identity: NativeDeviceIdentity {
             vendor_id: 0x054c,
             product_id: 0x0ce6,
-            version: 0x0110,
+            // hid-playstation adds 0x8000. SDL's USB evdev mapping keys on 0x8111.
+            version: 0x0111,
         },
         descriptor: USB_DESCRIPTOR.to_vec(),
         numbered_input_reports: true,
@@ -2139,7 +2221,8 @@ fn bluetooth_realization(_session: RealizationSessionId) -> NativeControllerReal
         identity: NativeDeviceIdentity {
             vendor_id: 0x054c,
             product_id: 0x0ce6,
-            version: 0x0110,
+            // hid-playstation adds 0x8000. SDL's Bluetooth evdev mapping keys on 0x8100.
+            version: 0x0100,
         },
         descriptor: bluetooth::DESCRIPTOR.to_vec(),
         numbered_input_reports: true,
@@ -2445,6 +2528,20 @@ impl crate::registry::ControllerFamily for DualSenseDefinition {
             USBIP_RESTRICTIONS[0],
             &[RealizationTarget::LINUX_USBIP_USB_AUDIO],
         ),
+        crate::registry::FamilyOperation {
+            name: "dummy_hcd host output journal",
+            ..crate::registry::refusal(
+                common::DUMMY_JOURNAL_RESTRICTION,
+                &[RealizationTarget::LINUX_DUMMY_HCD_USB_HID],
+            )
+        },
+        crate::registry::FamilyOperation {
+            name: "USB/IP host output journal",
+            ..crate::registry::refusal(
+                common::USBIP_JOURNAL_RESTRICTION,
+                &[RealizationTarget::LINUX_USBIP_USB_AUDIO],
+            )
+        },
     ];
     fn topology() -> &'static InputTopology {
         &INPUT_TOPOLOGY_WITH_MOTION
@@ -3520,7 +3617,7 @@ mod tests {
         assert!(realization.numbered_feature_reports);
         assert_eq!(realization.descriptor.len(), 273);
         assert_eq!(realization.device_name, "DualSense Wireless Controller");
-        assert_eq!(realization.identity.version, 0x0110);
+        assert_eq!(realization.identity.version, 0x0111);
         assert!(
             realization
                 .descriptor
@@ -3560,6 +3657,18 @@ mod tests {
         assert_eq!(&firmware[24..28], &1_u32.to_le_bytes());
         assert_eq!(&firmware[28..32], &1_u32.to_le_bytes());
         assert_eq!(&firmware[44..46], &0x0224_u16.to_le_bytes());
+    }
+
+    #[test]
+    fn bluetooth_uhid_identity_uses_the_bluetooth_version() {
+        let NativeControllerRealization::Uhid(realization) =
+            bluetooth_realization(RealizationSessionId(1))
+        else {
+            panic!("DualSense Bluetooth HID realization");
+        };
+        assert_eq!(realization.target, RealizationTarget::LINUX_UHID_BLUETOOTH);
+        assert_eq!(realization.bus_type, 5);
+        assert_eq!(realization.identity.version, 0x0100);
     }
 
     #[test]

@@ -618,7 +618,8 @@ fn evdev_rig<D: HidDriver>(driver: D) -> (ControllerSession<D>, Arc<Mutex<Record
         prepared,
     )
     .unwrap();
-    (ControllerSession::native(runtime), record)
+    let journal = ControllerSession::<D>::native_journal(RealizationTarget::LINUX_UINPUT).unwrap();
+    (ControllerSession::native(runtime, journal), record)
 }
 fn rumble(id: i16) -> gr_realization_api::ForceFeedbackEffect {
     gr_realization_api::ForceFeedbackEffect::Rumble(gr_realization_api::RumbleEffect {
@@ -2229,3 +2230,6 @@ fn required_protocol_conversion_refuses_workers_and_cleans_up_once() {
         assert_eq!(record.lock().unwrap().closes, 1);
     }
 }
+
+#[path = "session/journal_tests.rs"]
+mod journal_tests;

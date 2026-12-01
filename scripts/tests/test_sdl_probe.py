@@ -154,6 +154,22 @@ class ProbeIntegration(unittest.TestCase):
             self.assertIn('axis_endpoints_missing', detail['expected_event'])
             self.assertNotIn('path', json.dumps(detail))
 
+    def test_wii_failure_reports_only_advertised_core_buttons(self):
+        result, record = self.run_probe('wii-core', '--wii-core-script')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(record['failure_detail']['expected_event'], {
+            'down_missing': 0x7800, 'up_missing': 0x7800,
+            'axis_missing': 0, 'axis_endpoints_missing': 0, 'neutral_observed': True,
+        })
+
+    def test_full_sweep_failure_does_not_require_an_extra_mapped_button(self):
+        result, record = self.run_probe('extra-mapped-button', '--gamepad-script')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(record['failure_detail']['expected_event'], {
+            'down_missing': 0x7fff, 'up_missing': 0x7fff,
+            'axis_missing': 0x3f, 'axis_endpoints_missing': 0x3f, 'neutral_observed': True,
+        })
+
     def test_series_sweep_unblocks_producer_without_claiming_initial_neutral(self):
         result, record = self.run_probe('initial-not-neutral', '--gamepad-rumble-script')
         ready = [json.loads(line) for line in result.stdout.splitlines()

@@ -4,6 +4,7 @@ use super::{
     RawReverseEvent, RealizationSessionId, common, dualsense_feature_responses_with_data,
     dualsense_hid_input_report,
 };
+use crate::host_output::{HostHidSubmission, HostOutputDiagnostic, Journal};
 use gr_hid::{
     Command, Delivery, Error, Lifecycle, Protocol, Reply, ReplyError, Report, ReportType,
     RequestKind,
@@ -15,6 +16,7 @@ pub(crate) struct DualSenseUsbProtocol<
     R: crate::retained::OutputState = crate::retained::DualSenseOutputState,
 > {
     retained: R,
+    journal: Option<Journal<super::DualSenseHostCommand>>,
     features: BTreeMap<NativeHidReportKey, Vec<u8>>,
     sequence: u8,
     next_input: u64,
@@ -36,6 +38,7 @@ impl DualSenseUsbProtocol {
         Self {
             features: dualsense_feature_responses_with_data(identity, data),
             retained: crate::retained::DualSenseOutputState::default(),
+            journal: None,
             sequence: 1,
             next_input: 0,
             active: true,
@@ -73,6 +76,39 @@ impl<R: crate::retained::OutputState> DualSenseUsbProtocol<R> {
             return Err(ReplyError::Invalid);
         }
         Ok(())
+    }
+    fn process_output(
+        &mut self,
+        submission: HostHidSubmission,
+        report: &Report,
+    ) -> (Result<Report, ReplyError>, bool) {
+        let normalized = if self.bluetooth {
+            super::bluetooth::normalized_output(report)
+        } else {
+            Self::accept_output(report).map(|()| report.clone())
+        };
+        let mut retained_failure = false;
+        let result = normalized.and_then(|normalized| {
+            crate::retained::OutputState::apply(&mut self.retained, &normalized)
+                .inspect_err(|_| retained_failure = true)?;
+            if self.bluetooth {
+                self.enhanced = true;
+            }
+            Ok(normalized)
+        });
+        if let Some(journal) = &self.journal {
+            match &result {
+                Ok(normalized) => journal.hid_accepted(
+                    submission,
+                    report,
+                    super::DualSenseHostCommand::decode(normalized),
+                    crate::retained::OutputState::revision(&self.retained),
+                    None,
+                ),
+                Err(error) => journal.hid_rejected(submission, report, *error),
+            }
+        }
+        (result, retained_failure)
     }
     fn decode(report: &Report) -> RawReverseEvent {
         RawReverseEvent::HidOutput {
@@ -167,44 +203,22 @@ impl<R: crate::retained::OutputState> Protocol for DualSenseUsbProtocol<R> {
             }
             RequestKind::Get { .. } => (Reply::Get(Err(ReplyError::Unsupported)), None),
             RequestKind::Set(report) => {
-                let normalized = if self.bluetooth {
-                    super::bluetooth::normalized_output(report)
-                } else {
-                    Self::accept_output(report).map(|()| report.clone())
-                };
-                match normalized.and_then(|normalized| {
-                    crate::retained::OutputState::apply(&mut self.retained, &normalized)?;
-                    Ok(normalized)
-                }) {
-                    Ok(normalized) => {
-                        if self.bluetooth {
-                            self.enhanced = true;
-                        }
-                        (Reply::Set(Ok(())), Some(Self::decode(&normalized)))
-                    }
+                match self.process_output(HostHidSubmission::SetReport, report).0 {
+                    Ok(normalized) => (Reply::Set(Ok(())), Some(Self::decode(&normalized))),
                     Err(error) => (Reply::Set(Err(error)), None),
                 }
             }
         }
     }
     fn output(&mut self, report: Report, _: u64) -> Result<Option<Self::Output>, Error> {
-        // Interrupt output has no acknowledgement. Drop malformed Bluetooth
-        // CRCs without closing the runtime or changing retained output.
-        if self.bluetooth {
-            let Ok(normalized) = super::bluetooth::normalized_output(&report) else {
-                return Ok(None);
-            };
-            crate::retained::OutputState::apply(&mut self.retained, &normalized)
-                .map_err(|_| Error::InvalidState)?;
-            self.enhanced = true;
-            return Ok(Some(Self::decode(&normalized)));
+        let (result, retained_failure) = self.process_output(HostHidSubmission::Output, &report);
+        match result {
+            Ok(normalized) => Ok(Some(Self::decode(&normalized))),
+            Err(_) if retained_failure => Err(Error::InvalidState),
+            Err(_) if self.bluetooth => Ok(None),
+            // Preserve the USB compatibility observation for invalid reports.
+            Err(_) => Ok(Some(Self::decode(&report))),
         }
-        // Keep the USB path's existing unknown-output observation policy.
-        if Self::accept_output(&report).is_ok() {
-            crate::retained::OutputState::apply(&mut self.retained, &report)
-                .map_err(|_| Error::InvalidState)?;
-        }
-        Ok(Some(Self::decode(&report)))
     }
     fn lifecycle(&mut self, event: Lifecycle, now: u64) -> Option<Self::Output> {
         match event {
@@ -221,12 +235,32 @@ impl<R: crate::retained::OutputState> Protocol for DualSenseUsbProtocol<R> {
             Lifecycle::Open | Lifecycle::Close => {}
         }
 
+        if let Some(journal) = &self.journal {
+            journal.diagnostic(HostOutputDiagnostic::HidLifecycle(event));
+        }
         Some(RawReverseEvent::HidLifecycle(event))
     }
     fn delivered(&mut self, _: &Command, _: Delivery) {}
 }
 
 impl common::HidDriver for DualSenseDefinition {
+    type HostCommand = crate::dualsense::DualSenseHostCommand;
+    const JOURNAL_LIMITS: Option<crate::host_output::FamilyJournalLimits> =
+        Some(crate::host_output::FamilyJournalLimits {
+            records: 128,
+            bytes: 16384,
+            record_bytes: 160,
+            batch: 32,
+            hid_wire_bytes: 78,
+        });
+
+    fn attach_journal(
+        protocol: &mut Self::Hid,
+        journal: crate::host_output::Journal<Self::HostCommand>,
+    ) {
+        protocol.journal = Some(journal);
+    }
+
     fn transition_inputs(previous: &Self::State, next: &mut Self::State) {
         next.transition_inputs(previous);
     }
@@ -377,6 +411,150 @@ mod tests {
         assert_eq!(protocol.retained, accepted);
         assert!(protocol.output(bad, 2).unwrap().is_none());
         assert_eq!(protocol.retained, accepted);
+    }
+
+    fn typed_output(event: Option<RawReverseEvent>) -> crate::dualsense::DualSenseHidOutput {
+        let Some(RawReverseEvent::HidOutput {
+            report_id: Some(2),
+            bytes,
+        }) = event
+        else {
+            panic!("expected normalized report 2");
+        };
+        // Same decoder used by DualSenseController::service for HID output.
+        crate::dualsense::decode_dualsense_hid_output(Some(2), bytes)
+    }
+
+    fn assert_typed_motor_and_led_fields(
+        output: &crate::dualsense::DualSenseHidOutput,
+        common: &[u8; 47],
+    ) {
+        use crate::dualsense::{DualSenseHidOutput, DualSenseMuteLed};
+
+        let DualSenseHidOutput::UsbOutput {
+            raw,
+            right_motor,
+            left_motor,
+            mute_button_led,
+            led_brightness,
+            lightbar_setup,
+            release_leds,
+            player_leds,
+            player_led_instant,
+            lightbar_rgb,
+            ..
+        } = output
+        else {
+            panic!("expected typed common output");
+        };
+        let (flag0, flag1, flag2) = (common[0], common[1], common[38]);
+        let vibration = flag0 & 0x01 != 0 || flag2 & 0x04 != 0;
+        assert_eq!(raw.as_slice(), common.as_slice());
+        assert_eq!(*right_motor, vibration.then_some(0x33));
+        assert_eq!(*left_motor, vibration.then_some(0x44));
+        assert_eq!(
+            *mute_button_led,
+            (flag1 & 1 != 0).then_some(DualSenseMuteLed::Pulse)
+        );
+        assert_eq!(*led_brightness, 0xa5);
+        assert_eq!(*lightbar_setup, (flag2 & 2 != 0).then_some(2));
+        assert_eq!(*release_leds, (flag1 & 8 != 0).then_some(true));
+        assert_eq!(*player_leds, (flag1 & 0x10 != 0).then_some(0x15));
+        assert_eq!(*player_led_instant, (flag1 & 0x10 != 0).then_some(true));
+        assert_eq!(*lightbar_rgb, (flag1 & 4 != 0).then_some([10, 20, 30]));
+    }
+
+    fn assert_bluetooth_typed_output_matches_usb(header: &[u8]) {
+        use crate::dualsense::{DualSenseTriggerEffect, DualSenseTriggerEffectUpdate, bluetooth};
+
+        let identity = [0x02, 1, 2, 3, 4, 5];
+        let mut bt = DualSenseUsbProtocol::new_bluetooth(identity, None);
+        let mut usb = DualSenseUsbProtocol::new(identity);
+        let right_raw = [0x25, 0x03, 0, 7, 0, 0, 0, 0, 0, 0, 0];
+        let left_raw = [0x06, 15, 63, 128, 0, 0, 0, 0, 0, 0, 0];
+
+        // Both sides independently valid or absent, legacy and v2 vibration,
+        // and nonzero motor/LED bytes even when their validity bits are clear.
+        for (flag0, flag1, flag2) in [
+            (0x0d, 0x1d, 0x02),
+            (0x04, 0, 0x04),
+            (0x08, 0x1d, 0),
+            (0, 0, 0),
+        ] {
+            let mut common = [0; 47];
+            common[..4].copy_from_slice(&[flag0, flag1, 0x33, 0x44]);
+            common[8] = 2;
+            common[10..21].copy_from_slice(&right_raw);
+            common[21..32].copy_from_slice(&left_raw);
+            common[38] = flag2;
+            common[41..47].copy_from_slice(&[2, 0xa5, 0x35, 10, 20, 30]);
+
+            let usb_report = Report::new(ReportType::Output, Some(2), common.to_vec()).unwrap();
+            let mut wire = [0; bluetooth::ENHANCED_LENGTH];
+            wire[..header.len()].copy_from_slice(header);
+            wire[header.len()..header.len() + common.len()].copy_from_slice(&common);
+            bluetooth::sign(bluetooth::OUTPUT_SEED, &mut wire);
+            let bt_report = Report::from_wire(ReportType::Output, true, &wire).unwrap();
+
+            let expected = typed_output(usb.output(usb_report.clone(), 0).unwrap());
+            let actual = typed_output(bt.output(bt_report.clone(), 0).unwrap());
+            assert_eq!(actual, expected);
+            assert_eq!(bt.retained, usb.retained);
+
+            let right_valid = flag0 & 0x04 != 0;
+            let left_valid = flag0 & 0x08 != 0;
+            assert_eq!(
+                actual.trigger_effects(),
+                Some((
+                    DualSenseTriggerEffectUpdate {
+                        valid: right_valid,
+                        raw: right_raw,
+                        effect: right_valid.then_some(DualSenseTriggerEffect::Weapon {
+                            start_zone: 0,
+                            end_zone: 1,
+                            strength: 8,
+                        }),
+                    },
+                    DualSenseTriggerEffectUpdate {
+                        valid: left_valid,
+                        raw: left_raw,
+                        effect: left_valid.then_some(DualSenseTriggerEffect::Unknown {
+                            mode: 0x06,
+                            raw: left_raw,
+                        }),
+                    },
+                ))
+            );
+            assert_typed_motor_and_led_fields(&actual, &common);
+
+            let (usb_reply, usb_event) = usb.request(&RequestKind::Set(usb_report), 1);
+            let (bt_reply, bt_event) = bt.request(&RequestKind::Set(bt_report), 1);
+            assert_eq!(usb_reply, Reply::Set(Ok(())));
+            assert_eq!(bt_reply, usb_reply);
+            assert_eq!(typed_output(usb_event), actual);
+            assert_eq!(typed_output(bt_event), actual);
+            assert_eq!(bt.retained, usb.retained);
+
+            let accepted = bt.retained.clone();
+            wire[header.len() + 44] ^= 1; // Change RGB without re-signing.
+            let bad = Report::from_wire(ReportType::Output, true, &wire).unwrap();
+            assert!(bt.output(bad.clone(), 2).unwrap().is_none());
+            assert_eq!(bt.retained, accepted);
+            let (reply, event) = bt.request(&RequestKind::Set(bad), 3);
+            assert_eq!(reply, Reply::Set(Err(ReplyError::Invalid)));
+            assert!(event.is_none());
+            assert_eq!(bt.retained, accepted);
+        }
+    }
+
+    #[test]
+    fn bluetooth_linux_typed_output_matches_usb() {
+        assert_bluetooth_typed_output_matches_usb(&[0x31, 0x00, 0x10]);
+    }
+
+    #[test]
+    fn bluetooth_sdl_typed_output_matches_usb() {
+        assert_bluetooth_typed_output_matches_usb(&[0x31, 0x02]);
     }
 
     #[test]

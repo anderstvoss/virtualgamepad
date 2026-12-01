@@ -327,6 +327,12 @@ impl<P: Protocol, T: Transport> Runtime<P, T> {
     pub fn readiness(&self) -> Option<Readiness> {
         (!self.closed).then(|| self.transport.readiness())
     }
+    /// Whether a required report reply has yet to be submitted.
+    #[must_use]
+    pub const fn has_pending_reply(&self) -> bool {
+        self.reply.is_some()
+    }
+
     #[must_use]
     pub fn wants_write(&self) -> bool {
         !self.closed && (self.reply.is_some() || !self.pending.is_empty())

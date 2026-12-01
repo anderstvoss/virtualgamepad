@@ -19,6 +19,8 @@ int main(int argc, char **argv) {
     uint64_t duration = 0;
     unsigned control_case = 0;
     bool control_script = probe_control_case(profile, &control_case);
+    bool wii_motion = strcmp(profile, "--wii-motion-script") == 0;
+    bool wii_script = wii_motion || strcmp(profile, "--wii-core-script") == 0;
     uint64_t matching_since = 0;
     uint32_t final_buttons = 0;
     int final_hat = -1;
@@ -30,6 +32,7 @@ int main(int argc, char **argv) {
     bool trigger_left = false, trigger_right = false, trigger_left_sent = false, trigger_right_sent = false;
     bool rumble_script = trigger_script || strcmp(profile, "--gamepad-rumble-script") == 0;
     bool gamepad_script = rumble_script || (strcmp(profile, "--gamepad-script") == 0);
+    bool full_sweep = require_script || motion_script || gamepad_script;
     bool require_motion = require_script || motion_script || (strcmp(profile, "--require-motion") == 0);
     bool initialized = false, passed = false, connected = false;
     const char *backend = NULL;
@@ -53,8 +56,10 @@ int main(int argc, char **argv) {
     Uint64 started = 0, elapsed = 0;
     unsigned button_down = 0, button_up = 0, axis_events = 0, touch_events = 0;
     unsigned down_mask = 0, up_mask = 0, axis_mask = 0;
+    unsigned expected_buttons = full_sweep ? 0x7fff : 0;
+    unsigned expected_axes = full_sweep ? 0x3f : 0;
     ProbeAxis axes[6] = {0};
-    if (!args_valid || (strcmp(profile, "diagnostic") != 0 && !require_motion && !gamepad_script && !control_script) || !argv[1][0] || !probe_duration(argv[2], &duration)) goto done;
+    if (!args_valid || (strcmp(profile, "diagnostic") != 0 && !require_motion && !gamepad_script && !control_script && !wii_script) || !argv[1][0] || !probe_duration(argv[2], &duration)) goto done;
     if (SDL_GAMEPAD_BUTTON_COUNT > 32) { error = "probe button mask capacity exceeded"; goto done; }
     step = "initialization";
     if (!SDL_Init(SDL_INIT_GAMEPAD | SDL_INIT_SENSOR)) { error = "SDL initialization failed"; goto done; }
@@ -86,6 +91,10 @@ int main(int argc, char **argv) {
                             SDL_GetGamepadPathForID(selected), vendor, product);
 #endif
     for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b) available_buttons[b] = SDL_GamepadHasButton(gamepad, (SDL_GamepadButton)b);
+    if (wii_script) {
+        for (unsigned button = 0; button < 15; ++button)
+            if (available_buttons[button]) expected_buttons |= 1u << button;
+    }
     for (int a = 0; a < SDL_GAMEPAD_AXIS_COUNT; ++a) available_axes[a] = SDL_GamepadHasAxis(gamepad, (SDL_GamepadAxis)a);
     SDL_PropertiesID properties = SDL_GetGamepadProperties(gamepad);
     rumble_cap = SDL_GetBooleanProperty(properties, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
@@ -175,7 +184,7 @@ int main(int argc, char **argv) {
         // Sony exact-state modes still need their initial neutral stream.
         // Sony HIDAPI drivers compare against a zero-filled previous packet;
         // applying Up (hat 0) before neutral (hat 8) has arrived loses that edge.
-        if ((control_script || gamepad_script || strcmp(profile, "diagnostic") == 0) && !mapping_ready && probe_control_ready(SDL_GetTicks() - started, gamepad_script || neutral)) {
+        if ((control_script || gamepad_script || motion_script || wii_script || strcmp(profile, "diagnostic") == 0) && !mapping_ready && probe_control_ready(SDL_GetTicks() - started, gamepad_script || motion_script || wii_script || neutral)) {
             printf("{\"schema_version\":2,\"record_type\":\"mapping_ready\",\"settle_ms\":100,\"initial_neutral_observed\":%s}\n", neutral ? "true" : "false");
             fflush(stdout);
             mapping_ready = true;
@@ -191,16 +200,23 @@ int main(int argc, char **argv) {
         passed = false; error = "exact control state did not remain stable for 50 ms";
     }
     for (int index = 0; index < 2 && !control_script; ++index) {
-        if ((require_motion && !sensors[index].present) ||
+        if (((require_motion || (wii_motion && index == 1)) && !sensors[index].present) ||
             (sensors[index].present && (!sensors[index].enabled || sensors[index].invalid || sensors[index].distinct < 10))) {
             passed = false;
             error = "required sensor observations missing, invalid or nonmonotonic";
         }
     }
+    if (wii_script) {
+        /* The bare Remote has no sticks, triggers, or MotionPlus gyro. */
+        if (!neutral_observed || !expected_buttons || (down_mask & up_mask & expected_buttons) != expected_buttons) {
+            passed = false;
+            error = "required Wii core button sweep missing";
+        }
+    }
     if (trigger_script && (!trigger_left || !trigger_right)) { passed = false; error = "required independent trigger submissions missing"; }
-    if (require_script || motion_script || gamepad_script) {
+    if (full_sweep) {
         step = "controls-and-output";
-        bool controls = neutral_observed && (down_mask & 0x7fff) == 0x7fff && (up_mask & 0x7fff) == 0x7fff && axis_mask == 0x3f && (!require_script || touch_events > 10);
+        bool controls = neutral_observed && (down_mask & up_mask & expected_buttons) == expected_buttons && axis_mask == expected_axes && (!require_script || touch_events > 10);
         for (unsigned axis = 0; axis < 6; ++axis)
             controls = controls && probe_axis_swept(&axes[axis], axis >= 4);
         if (!controls || (require_script && (!rumble || !led)) || (rumble_script && !rumble)) { passed = false; error = "required control sweep or output submission missing"; }
@@ -229,11 +245,15 @@ int main(int argc, char **argv) {
     unsigned endpoint_missing = 0;
     for (unsigned axis = 0; axis < 6; ++axis)
         if (!probe_axis_swept(&axes[axis], axis >= 4)) endpoint_missing |= 1u << axis;
-    unsigned expected_buttons = available_buttons[15] ? 0xffff : 0x7fff;
+    // Outside the sweep profiles, retain the general observation masks.
+    if (!full_sweep && !wii_script) {
+        expected_buttons = available_buttons[15] ? 0xffff : 0x7fff;
+        expected_axes = 0x3f;
+    }
     printf(",\"failure_detail\":{\"step\":"); probe_json_string(passed ? "complete" : step);
     printf(",\"last_event\":{\"type\":%u,\"code\":%u,\"value\":%d},\"expected_event\":{\"down_missing\":%u,\"up_missing\":%u,\"axis_missing\":%u,\"axis_endpoints_missing\":%u,\"neutral_observed\":%s}}",
            last_type, last_code, last_value, expected_buttons & ~down_mask,
-           expected_buttons & ~up_mask, 0x3f & ~axis_mask, endpoint_missing,
+           expected_buttons & ~up_mask, expected_axes & ~axis_mask, expected_axes & endpoint_missing,
            neutral_observed ? "true" : "false");
     printf(",\"enumerated_joysticks\":%d,\"exact_joystick_matches\":%d", joystick_count, joystick_matches);
     printf(",\"consumer_revision\":"); probe_json_string(SDL_GetRevision());

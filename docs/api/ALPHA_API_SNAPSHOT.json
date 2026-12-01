@@ -410,7 +410,7 @@
         },
         "enum.DualShock4HidOutput.html": {
           "declarations": [
-            "#[non_exhaustive]pub enum DualShock4HidOutput { UsbOutput { raw: Vec<u8>, right_motor: u8, left_motor: u8, lightbar_rgb: Option<[u8; 3]>, }, BluetoothOutput { raw: Vec<u8>, right_motor: u8, left_motor: u8, lightbar_rgb: Option<[u8; 3]>, blink: Option<[u8; 2]>, }, Unknown { report_id: Option<u8>, raw: Vec<u8>, }, }"
+            "#[non_exhaustive]pub enum DualShock4HidOutput { UsbOutput { raw: Vec<u8>, right_motor: u8, left_motor: u8, lightbar_rgb: Option<[u8; 3]>, blink: Option<[u8; 2]>, }, BluetoothOutput { raw: Vec<u8>, right_motor: u8, left_motor: u8, lightbar_rgb: Option<[u8; 3]>, blink: Option<[u8; 2]>, }, Unknown { report_id: Option<u8>, raw: Vec<u8>, }, }"
           ],
           "traits": [
             "impl Clone for DualShock4HidOutput",
@@ -527,6 +527,108 @@
             "impl UnwindSafe for ForceFeedbackEvent"
           ]
         },
+        "enum.HostForceFeedbackCommand.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum HostForceFeedbackCommand { Upload { effect: RumbleEffect, }, Play { effect: RumbleEffect, repetitions: u32, }, Stop { effect: RumbleEffect, }, Erase { effect_id: u32, }, }"
+          ],
+          "traits": [
+            "impl Clone for HostForceFeedbackCommand",
+            "impl Copy for HostForceFeedbackCommand",
+            "impl Debug for HostForceFeedbackCommand",
+            "impl Eq for HostForceFeedbackCommand",
+            "impl PartialEq for HostForceFeedbackCommand",
+            "impl RefUnwindSafe for HostForceFeedbackCommand",
+            "impl Send for HostForceFeedbackCommand",
+            "impl Sync for HostForceFeedbackCommand",
+            "impl Unpin for HostForceFeedbackCommand",
+            "impl UnwindSafe for HostForceFeedbackCommand"
+          ]
+        },
+        "enum.HostHidError.html": {
+          "declarations": [
+            "pub enum HostHidError { Busy, Unsupported, Invalid, }"
+          ],
+          "traits": [
+            "impl Clone for ReplyError",
+            "impl Copy for ReplyError",
+            "impl Debug for ReplyError",
+            "impl Eq for ReplyError",
+            "impl PartialEq for ReplyError",
+            "impl RefUnwindSafe for ReplyError",
+            "impl Send for ReplyError",
+            "impl Sync for ReplyError",
+            "impl Unpin for ReplyError",
+            "impl UnwindSafe for ReplyError"
+          ]
+        },
+        "enum.HostHidLifecycle.html": {
+          "declarations": [
+            "pub enum HostHidLifecycle { Start { numbered_input: bool, numbered_output: bool, numbered_feature: bool, }, Stop, Open, Close, }"
+          ],
+          "traits": [
+            "impl Clone for Lifecycle",
+            "impl Copy for Lifecycle",
+            "impl Debug for Lifecycle",
+            "impl Eq for Lifecycle",
+            "impl PartialEq for Lifecycle",
+            "impl RefUnwindSafe for Lifecycle",
+            "impl Send for Lifecycle",
+            "impl Sync for Lifecycle",
+            "impl Unpin for Lifecycle",
+            "impl UnwindSafe for Lifecycle"
+          ]
+        },
+        "enum.HostHidPartialRejection.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum HostHidPartialRejection { SwitchSubcommand { subcommand: u8, error: ReplyError, }, WiiSpeakerDataUnsupported, WiiMemoryWrite { result: u8, }, WiiMemoryRead { result: Option<u8>, }, }"
+          ],
+          "traits": [
+            "impl Clone for HostHidPartialRejection",
+            "impl Copy for HostHidPartialRejection",
+            "impl Debug for HostHidPartialRejection",
+            "impl Eq for HostHidPartialRejection",
+            "impl PartialEq for HostHidPartialRejection",
+            "impl RefUnwindSafe for HostHidPartialRejection",
+            "impl Send for HostHidPartialRejection",
+            "impl Sync for HostHidPartialRejection",
+            "impl Unpin for HostHidPartialRejection",
+            "impl UnwindSafe for HostHidPartialRejection"
+          ]
+        },
+        "enum.HostHidReportType.html": {
+          "declarations": [
+            "pub enum HostHidReportType { Input, Output, Feature, Other(u8), }"
+          ],
+          "traits": [
+            "impl Clone for ReportType",
+            "impl Copy for ReportType",
+            "impl Debug for ReportType",
+            "impl Eq for ReportType",
+            "impl PartialEq for ReportType",
+            "impl RefUnwindSafe for ReportType",
+            "impl Send for ReportType",
+            "impl Sync for ReportType",
+            "impl Unpin for ReportType",
+            "impl UnwindSafe for ReportType"
+          ]
+        },
+        "enum.HostHidSubmission.html": {
+          "declarations": [
+            "pub enum HostHidSubmission { Output, SetReport, }"
+          ],
+          "traits": [
+            "impl Clone for HostHidSubmission",
+            "impl Copy for HostHidSubmission",
+            "impl Debug for HostHidSubmission",
+            "impl Eq for HostHidSubmission",
+            "impl PartialEq for HostHidSubmission",
+            "impl RefUnwindSafe for HostHidSubmission",
+            "impl Send for HostHidSubmission",
+            "impl Sync for HostHidSubmission",
+            "impl Unpin for HostHidSubmission",
+            "impl UnwindSafe for HostHidSubmission"
+          ]
+        },
         "enum.HostLifecycle.html": {
           "declarations": [
             "#[non_exhaustive]pub enum HostLifecycle { Started, Stopped, Opened, Closed, }"
@@ -542,6 +644,71 @@
             "impl Sync for HostLifecycle",
             "impl Unpin for HostLifecycle",
             "impl UnwindSafe for HostLifecycle"
+          ]
+        },
+        "enum.HostOutputCommand.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum HostOutputCommand<C> { Hid { command: C, report: HostHidReport, }, ForceFeedback(HostForceFeedbackCommand), }"
+          ],
+          "traits": [
+            "impl<C> Clone for HostOutputCommand<C>where C: Clone,",
+            "impl<C> Debug for HostOutputCommand<C>where C: Debug,",
+            "impl<C> Eq for HostOutputCommand<C>where C: Eq,",
+            "impl<C> PartialEq for HostOutputCommand<C>where C: PartialEq,",
+            "impl<C> RefUnwindSafe for HostOutputCommand<C>where C: RefUnwindSafe,",
+            "impl<C> Send for HostOutputCommand<C>where C: Send,",
+            "impl<C> Sync for HostOutputCommand<C>where C: Sync,",
+            "impl<C> Unpin for HostOutputCommand<C>where C: Unpin,",
+            "impl<C> UnwindSafe for HostOutputCommand<C>where C: UnwindSafe,"
+          ]
+        },
+        "enum.HostOutputDiagnostic.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum HostOutputDiagnostic { HidLifecycle(Lifecycle), HidRejected { submission: HostHidSubmission, report_type: ReportType, report_id: Option<u8>, wire_len: usize, report: Option<HostHidReport>, error: ReplyError, }, HidPartRejected { report: HostHidReport, rejection: HostHidPartialRejection, }, ForceFeedbackRejected(ForceFeedbackEvent), ForceFeedbackInvalidPlayback { effect_id: u16, value: i32, }, }"
+          ],
+          "traits": [
+            "impl Clone for HostOutputDiagnostic",
+            "impl Debug for HostOutputDiagnostic",
+            "impl Eq for HostOutputDiagnostic",
+            "impl PartialEq for HostOutputDiagnostic",
+            "impl RefUnwindSafe for HostOutputDiagnostic",
+            "impl Send for HostOutputDiagnostic",
+            "impl Sync for HostOutputDiagnostic",
+            "impl Unpin for HostOutputDiagnostic",
+            "impl UnwindSafe for HostOutputDiagnostic"
+          ]
+        },
+        "enum.HostOutputKind.html": {
+          "declarations": [
+            "pub enum HostOutputKind<C, D> { Accepted(C), Diagnostic(D), }"
+          ],
+          "traits": [
+            "impl<C, D> Clone for HostOutputKind<C, D>where C: Clone, D: Clone,",
+            "impl<C, D> Debug for HostOutputKind<C, D>where C: Debug, D: Debug,",
+            "impl<C, D> Eq for HostOutputKind<C, D>where C: Eq, D: Eq,",
+            "impl<C, D> PartialEq for HostOutputKind<C, D>where C: PartialEq, D: PartialEq,",
+            "impl<C, D> RefUnwindSafe for HostOutputKind<C, D>where C: RefUnwindSafe, D: RefUnwindSafe,",
+            "impl<C, D> Send for HostOutputKind<C, D>where C: Send, D: Send,",
+            "impl<C, D> Sync for HostOutputKind<C, D>where C: Sync, D: Sync,",
+            "impl<C, D> Unpin for HostOutputKind<C, D>where C: Unpin, D: Unpin,",
+            "impl<C, D> UnwindSafe for HostOutputKind<C, D>where C: UnwindSafe, D: UnwindSafe,"
+          ]
+        },
+        "enum.HostOutputReadError.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum HostOutputReadError { Unsupported(RealizationId), EpochMismatch { expected: StreamEpoch, found: StreamEpoch, }, InvalidCursor, FutureCursor { requested: u64, next_sequence: u64, }, InvalidBatch { requested: usize, maximum: usize, }, }"
+          ],
+          "traits": [
+            "impl Clone for HostOutputReadError",
+            "impl Copy for HostOutputReadError",
+            "impl Debug for HostOutputReadError",
+            "impl Eq for HostOutputReadError",
+            "impl PartialEq for HostOutputReadError",
+            "impl RefUnwindSafe for HostOutputReadError",
+            "impl Send for HostOutputReadError",
+            "impl Sync for HostOutputReadError",
+            "impl Unpin for HostOutputReadError",
+            "impl UnwindSafe for HostOutputReadError"
           ]
         },
         "enum.InputKind.html": {
@@ -761,6 +928,23 @@
             "impl UnwindSafe for SteamController2026StreamPacket"
           ]
         },
+        "enum.StreamCloseReason.html": {
+          "declarations": [
+            "pub enum StreamCloseReason { OrderlyClose, ProtocolReset, UncertainDelivery, ProviderFailure, Recreated, SequenceExhausted, }"
+          ],
+          "traits": [
+            "impl Clone for StreamCloseReason",
+            "impl Copy for StreamCloseReason",
+            "impl Debug for StreamCloseReason",
+            "impl Eq for StreamCloseReason",
+            "impl PartialEq for StreamCloseReason",
+            "impl RefUnwindSafe for StreamCloseReason",
+            "impl Send for StreamCloseReason",
+            "impl Sync for StreamCloseReason",
+            "impl Unpin for StreamCloseReason",
+            "impl UnwindSafe for StreamCloseReason"
+          ]
+        },
         "enum.SwitchProBatteryLevel.html": {
           "declarations": [
             "pub enum SwitchProBatteryLevel { Empty, Critical, Low, Medium, Full, }"
@@ -794,6 +978,40 @@
             "impl Sync for SwitchProControl",
             "impl Unpin for SwitchProControl",
             "impl UnwindSafe for SwitchProControl"
+          ]
+        },
+        "enum.SwitchProHostCommand.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum SwitchProHostCommand { UsbHandshake { command: u8, }, Rumble(SwitchProRumble), Subcommand { rumble: SwitchProRumble, operation: SwitchProHostSubcommand, }, }"
+          ],
+          "traits": [
+            "impl Clone for SwitchProHostCommand",
+            "impl Copy for SwitchProHostCommand",
+            "impl Debug for SwitchProHostCommand",
+            "impl Eq for SwitchProHostCommand",
+            "impl PartialEq for SwitchProHostCommand",
+            "impl RefUnwindSafe for SwitchProHostCommand",
+            "impl Send for SwitchProHostCommand",
+            "impl Sync for SwitchProHostCommand",
+            "impl Unpin for SwitchProHostCommand",
+            "impl UnwindSafe for SwitchProHostCommand"
+          ]
+        },
+        "enum.SwitchProHostSubcommand.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum SwitchProHostSubcommand { DeviceInfo, ReportMode { mode: u8, }, TriggerElapsed, SpiRead { address: u32, length: u8, }, UsbMcuConfiguration, PlayerLights { mask: u8, }, HomeLight(SwitchProHomeLight), Imu { enabled: bool, }, Vibration { enabled: bool, }, }"
+          ],
+          "traits": [
+            "impl Clone for SwitchProHostSubcommand",
+            "impl Copy for SwitchProHostSubcommand",
+            "impl Debug for SwitchProHostSubcommand",
+            "impl Eq for SwitchProHostSubcommand",
+            "impl PartialEq for SwitchProHostSubcommand",
+            "impl RefUnwindSafe for SwitchProHostSubcommand",
+            "impl Send for SwitchProHostSubcommand",
+            "impl Sync for SwitchProHostSubcommand",
+            "impl Unpin for SwitchProHostSubcommand",
+            "impl UnwindSafe for SwitchProHostSubcommand"
           ]
         },
         "enum.SwitchProOutputEvent.html": {
@@ -914,6 +1132,23 @@
             "impl Sync for WiiRemoteButton",
             "impl Unpin for WiiRemoteButton",
             "impl UnwindSafe for WiiRemoteButton"
+          ]
+        },
+        "enum.WiiRemoteHostOperation.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum WiiRemoteHostOperation { Rumble, PlayerLeds { leds: [bool; 4], }, ReportMode { mode: u8, continuous: bool, }, Infrared { channel: u8, enabled: bool, }, SpeakerEnable { enabled: bool, }, SpeakerMute { muted: bool, }, RequestStatus, MemoryWrite { space: u8, slave: u8, address: u16, length: u8, }, MemoryRead { space: u8, slave: u8, address: u16, length: u16, }, }"
+          ],
+          "traits": [
+            "impl Clone for WiiRemoteHostOperation",
+            "impl Copy for WiiRemoteHostOperation",
+            "impl Debug for WiiRemoteHostOperation",
+            "impl Eq for WiiRemoteHostOperation",
+            "impl PartialEq for WiiRemoteHostOperation",
+            "impl RefUnwindSafe for WiiRemoteHostOperation",
+            "impl Send for WiiRemoteHostOperation",
+            "impl Sync for WiiRemoteHostOperation",
+            "impl Unpin for WiiRemoteHostOperation",
+            "impl UnwindSafe for WiiRemoteHostOperation"
           ]
         },
         "enum.WiiRemoteOutputEvent.html": {
@@ -1580,6 +1815,8 @@
             "pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut DualSenseInputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>",
             "pub fn set_inputs(&mut self, state: DualSenseInputs) -> Result<(), ControlError>",
             "pub fn host_outputs(&self) -> Result<DualSenseOutputState, ControlError>",
+            "pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>",
+            "pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<DualSenseHostCommand>, HostOutputReadError>",
             "pub fn surface(&self) -> &'static DualSenseSurface",
             "pub fn is_dirty(&self) -> bool",
             "pub fn set_digital( &mut self, update: DigitalControlUpdate, ) -> Result<(), ControlError>",
@@ -1632,6 +1869,23 @@
             "impl Sync for DualSenseDeviceData",
             "impl Unpin for DualSenseDeviceData",
             "impl UnwindSafe for DualSenseDeviceData"
+          ]
+        },
+        "struct.DualSenseHostCommand.html": {
+          "declarations": [
+            "#[non_exhaustive]pub struct DualSenseHostCommand {Show 19 fields pub valid_flag0: u8, pub valid_flag1: u8, pub valid_flag2: u8, pub right_motor: Option<u8>, pub left_motor: Option<u8>, pub right_trigger_effect: [u8; 11], pub left_trigger_effect: [u8; 11], pub mute_button_led: Option<DualSenseMuteLed>, pub microphone_muted: Option<bool>, pub audio_path: Option<DualSenseAudioPath>, pub speaker_volume: Option<u8>, pub microphone_volume: Option<u8>, pub speaker_preamp: Option<u8>, pub led_brightness: u8, pub lightbar_setup: Option<u8>, pub release_leds: Option<bool>, pub player_leds: Option<u8>, pub player_led_instant: Option<bool>, pub lightbar_rgb: Option<[u8; 3]>, }"
+          ],
+          "traits": [
+            "impl Clone for DualSenseHostCommand",
+            "impl Copy for DualSenseHostCommand",
+            "impl Debug for DualSenseHostCommand",
+            "impl Eq for DualSenseHostCommand",
+            "impl PartialEq for DualSenseHostCommand",
+            "impl RefUnwindSafe for DualSenseHostCommand",
+            "impl Send for DualSenseHostCommand",
+            "impl Sync for DualSenseHostCommand",
+            "impl Unpin for DualSenseHostCommand",
+            "impl UnwindSafe for DualSenseHostCommand"
           ]
         },
         "struct.DualSenseIdentity.html": {
@@ -1868,6 +2122,8 @@
             "pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut DualShock4Inputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>",
             "pub fn set_inputs( &mut self, state: DualShock4Inputs, ) -> Result<(), ControlError>",
             "pub fn host_outputs(&self) -> Result<DualShock4OutputState, ControlError>",
+            "pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>",
+            "pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<DualShock4HostCommand>, HostOutputReadError>",
             "pub fn is_dirty(&self) -> bool",
             "pub fn surface(&self) -> &'static DualShock4Surface",
             "pub fn set_digital( &mut self, u: DigitalControlUpdate, ) -> Result<(), ControlError>",
@@ -1917,6 +2173,23 @@
             "impl Sync for DualShock4DeviceData",
             "impl Unpin for DualShock4DeviceData",
             "impl UnwindSafe for DualShock4DeviceData"
+          ]
+        },
+        "struct.DualShock4HostCommand.html": {
+          "declarations": [
+            "#[non_exhaustive]pub struct DualShock4HostCommand { pub valid_flags: u8, pub motors: Option<[u8; 2]>, pub lightbar_rgb: Option<[u8; 3]>, pub blink: Option<[u8; 2]>, }"
+          ],
+          "traits": [
+            "impl Clone for DualShock4HostCommand",
+            "impl Copy for DualShock4HostCommand",
+            "impl Debug for DualShock4HostCommand",
+            "impl Eq for DualShock4HostCommand",
+            "impl PartialEq for DualShock4HostCommand",
+            "impl RefUnwindSafe for DualShock4HostCommand",
+            "impl Send for DualShock4HostCommand",
+            "impl Sync for DualShock4HostCommand",
+            "impl Unpin for DualShock4HostCommand",
+            "impl UnwindSafe for DualShock4HostCommand"
           ]
         },
         "struct.DualShock4Identity.html": {
@@ -2161,6 +2434,89 @@
             "impl UnwindSafe for FaceButtonInput"
           ]
         },
+        "struct.HostHidReport.html": {
+          "declarations": [
+            "pub struct HostHidReport { pub submission: HostHidSubmission, pub report_type: ReportType, pub report_id: Option<u8>, /* private fields */ }",
+            "pub fn wire(&self) -> &[u8] \u24d8"
+          ],
+          "traits": [
+            "impl Clone for HostHidReport",
+            "impl Debug for HostHidReport",
+            "impl Eq for HostHidReport",
+            "impl PartialEq for HostHidReport",
+            "impl RefUnwindSafe for HostHidReport",
+            "impl Send for HostHidReport",
+            "impl Sync for HostHidReport",
+            "impl Unpin for HostHidReport",
+            "impl UnwindSafe for HostHidReport"
+          ]
+        },
+        "struct.HostOutputCursor.html": {
+          "declarations": [
+            "pub struct HostOutputCursor { pub epoch: StreamEpoch, pub next_sequence: u64, }"
+          ],
+          "traits": [
+            "impl Clone for HostOutputCursor",
+            "impl Copy for HostOutputCursor",
+            "impl Debug for HostOutputCursor",
+            "impl Eq for HostOutputCursor",
+            "impl PartialEq for HostOutputCursor",
+            "impl RefUnwindSafe for HostOutputCursor",
+            "impl Send for HostOutputCursor",
+            "impl Sync for HostOutputCursor",
+            "impl Unpin for HostOutputCursor",
+            "impl UnwindSafe for HostOutputCursor"
+          ]
+        },
+        "struct.HostOutputEntry.html": {
+          "declarations": [
+            "pub struct HostOutputEntry<C> { pub position: HostOutputPosition, pub kind: HostOutputKind<HostOutputCommand<C>, HostOutputDiagnostic>, pub retained_revision_after: Option<u64>, }"
+          ],
+          "traits": [
+            "impl<C> Clone for HostOutputEntry<C>where C: Clone,",
+            "impl<C> Debug for HostOutputEntry<C>where C: Debug,",
+            "impl<C> Eq for HostOutputEntry<C>where C: Eq,",
+            "impl<C> PartialEq for HostOutputEntry<C>where C: PartialEq,",
+            "impl<C> RefUnwindSafe for HostOutputEntry<C>where C: RefUnwindSafe,",
+            "impl<C> Send for HostOutputEntry<C>where C: Send,",
+            "impl<C> Sync for HostOutputEntry<C>where C: Sync,",
+            "impl<C> Unpin for HostOutputEntry<C>where C: Unpin,",
+            "impl<C> UnwindSafe for HostOutputEntry<C>where C: UnwindSafe,"
+          ]
+        },
+        "struct.HostOutputPosition.html": {
+          "declarations": [
+            "pub struct HostOutputPosition { pub epoch: StreamEpoch, pub sequence: u64, }"
+          ],
+          "traits": [
+            "impl Clone for HostOutputPosition",
+            "impl Copy for HostOutputPosition",
+            "impl Debug for HostOutputPosition",
+            "impl Eq for HostOutputPosition",
+            "impl PartialEq for HostOutputPosition",
+            "impl RefUnwindSafe for HostOutputPosition",
+            "impl Send for HostOutputPosition",
+            "impl Sync for HostOutputPosition",
+            "impl Unpin for HostOutputPosition",
+            "impl UnwindSafe for HostOutputPosition"
+          ]
+        },
+        "struct.HostOutputRead.html": {
+          "declarations": [
+            "pub struct HostOutputRead<C> { pub gap: Option<SequenceGap>, pub records: Vec<HostOutputEntry<C>>, pub next_cursor: HostOutputCursor, pub oldest_available: u64, pub next_sequence: u64, pub high_water: Option<u64>, pub terminal: Option<StreamTerminal>, pub counters: JournalCounters, }"
+          ],
+          "traits": [
+            "impl<C> Clone for HostOutputRead<C>where C: Clone,",
+            "impl<C> Debug for HostOutputRead<C>where C: Debug,",
+            "impl<C> Eq for HostOutputRead<C>where C: Eq,",
+            "impl<C> PartialEq for HostOutputRead<C>where C: PartialEq,",
+            "impl<C> RefUnwindSafe for HostOutputRead<C>where C: RefUnwindSafe,",
+            "impl<C> Send for HostOutputRead<C>where C: Send,",
+            "impl<C> Sync for HostOutputRead<C>where C: Sync,",
+            "impl<C> Unpin for HostOutputRead<C>where C: Unpin,",
+            "impl<C> UnwindSafe for HostOutputRead<C>where C: UnwindSafe,"
+          ]
+        },
         "struct.InputAxisRange.html": {
           "declarations": [
             "pub struct InputAxisRange { pub minimum: i32, pub maximum: i32, pub neutral: i32, }",
@@ -2244,6 +2600,24 @@
             "impl Sync for InputTopology",
             "impl Unpin for InputTopology",
             "impl UnwindSafe for InputTopology"
+          ]
+        },
+        "struct.JournalCounters.html": {
+          "declarations": [
+            "pub struct JournalCounters { pub evicted_records: u64, pub unstored_positions: u64, pub accepted_commands: u64, }"
+          ],
+          "traits": [
+            "impl Clone for JournalCounters",
+            "impl Copy for JournalCounters",
+            "impl Debug for JournalCounters",
+            "impl Default for JournalCounters",
+            "impl Eq for JournalCounters",
+            "impl PartialEq for JournalCounters",
+            "impl RefUnwindSafe for JournalCounters",
+            "impl Send for JournalCounters",
+            "impl Sync for JournalCounters",
+            "impl Unpin for JournalCounters",
+            "impl UnwindSafe for JournalCounters"
           ]
         },
         "struct.MotionInput.html": {
@@ -2418,6 +2792,23 @@
             "impl Sync for RumblePlayback",
             "impl Unpin for RumblePlayback",
             "impl UnwindSafe for RumblePlayback"
+          ]
+        },
+        "struct.SequenceGap.html": {
+          "declarations": [
+            "pub struct SequenceGap { pub first_missing: u64, pub first_available: u64, }"
+          ],
+          "traits": [
+            "impl Clone for SequenceGap",
+            "impl Copy for SequenceGap",
+            "impl Debug for SequenceGap",
+            "impl Eq for SequenceGap",
+            "impl PartialEq for SequenceGap",
+            "impl RefUnwindSafe for SequenceGap",
+            "impl Send for SequenceGap",
+            "impl Sync for SequenceGap",
+            "impl Unpin for SequenceGap",
+            "impl UnwindSafe for SequenceGap"
           ]
         },
         "struct.SteamController2026Controller.html": {
@@ -2635,6 +3026,41 @@
             "impl UnwindSafe for StickInput"
           ]
         },
+        "struct.StreamEpoch.html": {
+          "declarations": [
+            "pub struct StreamEpoch(/* private fields */);"
+          ],
+          "traits": [
+            "impl Clone for StreamEpoch",
+            "impl Copy for StreamEpoch",
+            "impl Debug for StreamEpoch",
+            "impl Eq for StreamEpoch",
+            "impl Hash for StreamEpoch",
+            "impl PartialEq for StreamEpoch",
+            "impl RefUnwindSafe for StreamEpoch",
+            "impl Send for StreamEpoch",
+            "impl Sync for StreamEpoch",
+            "impl Unpin for StreamEpoch",
+            "impl UnwindSafe for StreamEpoch"
+          ]
+        },
+        "struct.StreamTerminal.html": {
+          "declarations": [
+            "pub struct StreamTerminal { pub reason: StreamCloseReason, pub high_water: Option<u64>, pub potentially_incomplete: bool, }"
+          ],
+          "traits": [
+            "impl Clone for StreamTerminal",
+            "impl Copy for StreamTerminal",
+            "impl Debug for StreamTerminal",
+            "impl Eq for StreamTerminal",
+            "impl PartialEq for StreamTerminal",
+            "impl RefUnwindSafe for StreamTerminal",
+            "impl Send for StreamTerminal",
+            "impl Sync for StreamTerminal",
+            "impl Unpin for StreamTerminal",
+            "impl UnwindSafe for StreamTerminal"
+          ]
+        },
         "struct.SwitchProAxis.html": {
           "declarations": [
             "pub struct SwitchProAxis(/* private fields */);",
@@ -2689,6 +3115,8 @@
             "pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut SwitchProInputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>",
             "pub fn set_inputs(&mut self, state: SwitchProInputs) -> Result<(), ControlError>",
             "pub fn host_outputs(&self) -> Result<SwitchProOutputState, ControlError>",
+            "pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>",
+            "pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<SwitchProHostCommand>, HostOutputReadError>",
             "pub fn is_dirty(&self) -> bool",
             "pub fn surface(&self) -> &'static SwitchProSurface",
             "pub fn set_digital( &mut self, u: DigitalControlUpdate, ) -> Result<(), ControlError>",
@@ -3233,6 +3661,8 @@
             "pub fn status(&self) -> WiiRemoteStatus",
             "pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut WiiRemoteInputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>",
             "pub fn host_outputs(&self) -> Result<WiiRemoteOutputs, ControlError>",
+            "pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>",
+            "pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<WiiRemoteHostCommand>, HostOutputReadError>",
             "pub fn surface(&self) -> &'static ControllerSurface",
             "pub fn wants_write(&self) -> bool",
             "pub fn next_service_in(&self) -> Option<Duration>",
@@ -3261,6 +3691,23 @@
             "impl !UnwindSafe for WiiRemoteController",
             "impl Send for WiiRemoteController",
             "impl Unpin for WiiRemoteController"
+          ]
+        },
+        "struct.WiiRemoteHostCommand.html": {
+          "declarations": [
+            "#[non_exhaustive]pub struct WiiRemoteHostCommand { pub rumble: bool, pub operation: WiiRemoteHostOperation, }"
+          ],
+          "traits": [
+            "impl Clone for WiiRemoteHostCommand",
+            "impl Copy for WiiRemoteHostCommand",
+            "impl Debug for WiiRemoteHostCommand",
+            "impl Eq for WiiRemoteHostCommand",
+            "impl PartialEq for WiiRemoteHostCommand",
+            "impl RefUnwindSafe for WiiRemoteHostCommand",
+            "impl Send for WiiRemoteHostCommand",
+            "impl Sync for WiiRemoteHostCommand",
+            "impl Unpin for WiiRemoteHostCommand",
+            "impl UnwindSafe for WiiRemoteHostCommand"
           ]
         },
         "struct.WiiRemoteIdentity.html": {
@@ -3432,6 +3879,8 @@
             "pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut Xbox360Inputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>",
             "pub fn set_inputs(&mut self, state: Xbox360Inputs) -> Result<(), ControlError>",
             "pub fn host_outputs(&self) -> Result<Xbox360OutputState, ControlError>",
+            "pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>",
+            "pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<Infallible>, HostOutputReadError>",
             "pub fn surface(&self) -> &'static Xbox360Surface",
             "pub fn is_dirty(&self) -> bool",
             "pub fn set_digital( &mut self, update: DigitalControlUpdate, ) -> Result<(), ControlError>",
@@ -3618,6 +4067,8 @@
             "pub fn status(&self) -> XboxSeriesStatus",
             "pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut XboxSeriesInputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>",
             "pub fn host_outputs(&self) -> Result<XboxSeriesOutputState, ControlError>",
+            "pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>",
+            "pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<XboxSeriesBluetoothRumble>, HostOutputReadError>",
             "pub fn surface(&self) -> &'static ControllerSurface",
             "pub fn wants_write(&self) -> bool",
             "pub fn next_service_in(&self) -> Option<Duration>",
@@ -4186,7 +4637,7 @@
         },
         "enum.DualShock4HidOutput.html": {
           "declarations": [
-            "#[non_exhaustive]pub enum DualShock4HidOutput { UsbOutput { raw: Vec<u8>, right_motor: u8, left_motor: u8, lightbar_rgb: Option<[u8; 3]>, }, BluetoothOutput { raw: Vec<u8>, right_motor: u8, left_motor: u8, lightbar_rgb: Option<[u8; 3]>, blink: Option<[u8; 2]>, }, Unknown { report_id: Option<u8>, raw: Vec<u8>, }, }"
+            "#[non_exhaustive]pub enum DualShock4HidOutput { UsbOutput { raw: Vec<u8>, right_motor: u8, left_motor: u8, lightbar_rgb: Option<[u8; 3]>, blink: Option<[u8; 2]>, }, BluetoothOutput { raw: Vec<u8>, right_motor: u8, left_motor: u8, lightbar_rgb: Option<[u8; 3]>, blink: Option<[u8; 2]>, }, Unknown { report_id: Option<u8>, raw: Vec<u8>, }, }"
           ],
           "traits": [
             "impl Clone for DualShock4HidOutput",
@@ -4303,6 +4754,108 @@
             "impl UnwindSafe for ForceFeedbackEvent"
           ]
         },
+        "enum.HostForceFeedbackCommand.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum HostForceFeedbackCommand { Upload { effect: RumbleEffect, }, Play { effect: RumbleEffect, repetitions: u32, }, Stop { effect: RumbleEffect, }, Erase { effect_id: u32, }, }"
+          ],
+          "traits": [
+            "impl Clone for HostForceFeedbackCommand",
+            "impl Copy for HostForceFeedbackCommand",
+            "impl Debug for HostForceFeedbackCommand",
+            "impl Eq for HostForceFeedbackCommand",
+            "impl PartialEq for HostForceFeedbackCommand",
+            "impl RefUnwindSafe for HostForceFeedbackCommand",
+            "impl Send for HostForceFeedbackCommand",
+            "impl Sync for HostForceFeedbackCommand",
+            "impl Unpin for HostForceFeedbackCommand",
+            "impl UnwindSafe for HostForceFeedbackCommand"
+          ]
+        },
+        "enum.HostHidError.html": {
+          "declarations": [
+            "pub enum HostHidError { Busy, Unsupported, Invalid, }"
+          ],
+          "traits": [
+            "impl Clone for ReplyError",
+            "impl Copy for ReplyError",
+            "impl Debug for ReplyError",
+            "impl Eq for ReplyError",
+            "impl PartialEq for ReplyError",
+            "impl RefUnwindSafe for ReplyError",
+            "impl Send for ReplyError",
+            "impl Sync for ReplyError",
+            "impl Unpin for ReplyError",
+            "impl UnwindSafe for ReplyError"
+          ]
+        },
+        "enum.HostHidLifecycle.html": {
+          "declarations": [
+            "pub enum HostHidLifecycle { Start { numbered_input: bool, numbered_output: bool, numbered_feature: bool, }, Stop, Open, Close, }"
+          ],
+          "traits": [
+            "impl Clone for Lifecycle",
+            "impl Copy for Lifecycle",
+            "impl Debug for Lifecycle",
+            "impl Eq for Lifecycle",
+            "impl PartialEq for Lifecycle",
+            "impl RefUnwindSafe for Lifecycle",
+            "impl Send for Lifecycle",
+            "impl Sync for Lifecycle",
+            "impl Unpin for Lifecycle",
+            "impl UnwindSafe for Lifecycle"
+          ]
+        },
+        "enum.HostHidPartialRejection.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum HostHidPartialRejection { SwitchSubcommand { subcommand: u8, error: ReplyError, }, WiiSpeakerDataUnsupported, WiiMemoryWrite { result: u8, }, WiiMemoryRead { result: Option<u8>, }, }"
+          ],
+          "traits": [
+            "impl Clone for HostHidPartialRejection",
+            "impl Copy for HostHidPartialRejection",
+            "impl Debug for HostHidPartialRejection",
+            "impl Eq for HostHidPartialRejection",
+            "impl PartialEq for HostHidPartialRejection",
+            "impl RefUnwindSafe for HostHidPartialRejection",
+            "impl Send for HostHidPartialRejection",
+            "impl Sync for HostHidPartialRejection",
+            "impl Unpin for HostHidPartialRejection",
+            "impl UnwindSafe for HostHidPartialRejection"
+          ]
+        },
+        "enum.HostHidReportType.html": {
+          "declarations": [
+            "pub enum HostHidReportType { Input, Output, Feature, Other(u8), }"
+          ],
+          "traits": [
+            "impl Clone for ReportType",
+            "impl Copy for ReportType",
+            "impl Debug for ReportType",
+            "impl Eq for ReportType",
+            "impl PartialEq for ReportType",
+            "impl RefUnwindSafe for ReportType",
+            "impl Send for ReportType",
+            "impl Sync for ReportType",
+            "impl Unpin for ReportType",
+            "impl UnwindSafe for ReportType"
+          ]
+        },
+        "enum.HostHidSubmission.html": {
+          "declarations": [
+            "pub enum HostHidSubmission { Output, SetReport, }"
+          ],
+          "traits": [
+            "impl Clone for HostHidSubmission",
+            "impl Copy for HostHidSubmission",
+            "impl Debug for HostHidSubmission",
+            "impl Eq for HostHidSubmission",
+            "impl PartialEq for HostHidSubmission",
+            "impl RefUnwindSafe for HostHidSubmission",
+            "impl Send for HostHidSubmission",
+            "impl Sync for HostHidSubmission",
+            "impl Unpin for HostHidSubmission",
+            "impl UnwindSafe for HostHidSubmission"
+          ]
+        },
         "enum.HostLifecycle.html": {
           "declarations": [
             "#[non_exhaustive]pub enum HostLifecycle { Started, Stopped, Opened, Closed, }"
@@ -4318,6 +4871,71 @@
             "impl Sync for HostLifecycle",
             "impl Unpin for HostLifecycle",
             "impl UnwindSafe for HostLifecycle"
+          ]
+        },
+        "enum.HostOutputCommand.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum HostOutputCommand<C> { Hid { command: C, report: HostHidReport, }, ForceFeedback(HostForceFeedbackCommand), }"
+          ],
+          "traits": [
+            "impl<C> Clone for HostOutputCommand<C>where C: Clone,",
+            "impl<C> Debug for HostOutputCommand<C>where C: Debug,",
+            "impl<C> Eq for HostOutputCommand<C>where C: Eq,",
+            "impl<C> PartialEq for HostOutputCommand<C>where C: PartialEq,",
+            "impl<C> RefUnwindSafe for HostOutputCommand<C>where C: RefUnwindSafe,",
+            "impl<C> Send for HostOutputCommand<C>where C: Send,",
+            "impl<C> Sync for HostOutputCommand<C>where C: Sync,",
+            "impl<C> Unpin for HostOutputCommand<C>where C: Unpin,",
+            "impl<C> UnwindSafe for HostOutputCommand<C>where C: UnwindSafe,"
+          ]
+        },
+        "enum.HostOutputDiagnostic.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum HostOutputDiagnostic { HidLifecycle(Lifecycle), HidRejected { submission: HostHidSubmission, report_type: ReportType, report_id: Option<u8>, wire_len: usize, report: Option<HostHidReport>, error: ReplyError, }, HidPartRejected { report: HostHidReport, rejection: HostHidPartialRejection, }, ForceFeedbackRejected(ForceFeedbackEvent), ForceFeedbackInvalidPlayback { effect_id: u16, value: i32, }, }"
+          ],
+          "traits": [
+            "impl Clone for HostOutputDiagnostic",
+            "impl Debug for HostOutputDiagnostic",
+            "impl Eq for HostOutputDiagnostic",
+            "impl PartialEq for HostOutputDiagnostic",
+            "impl RefUnwindSafe for HostOutputDiagnostic",
+            "impl Send for HostOutputDiagnostic",
+            "impl Sync for HostOutputDiagnostic",
+            "impl Unpin for HostOutputDiagnostic",
+            "impl UnwindSafe for HostOutputDiagnostic"
+          ]
+        },
+        "enum.HostOutputKind.html": {
+          "declarations": [
+            "pub enum HostOutputKind<C, D> { Accepted(C), Diagnostic(D), }"
+          ],
+          "traits": [
+            "impl<C, D> Clone for HostOutputKind<C, D>where C: Clone, D: Clone,",
+            "impl<C, D> Debug for HostOutputKind<C, D>where C: Debug, D: Debug,",
+            "impl<C, D> Eq for HostOutputKind<C, D>where C: Eq, D: Eq,",
+            "impl<C, D> PartialEq for HostOutputKind<C, D>where C: PartialEq, D: PartialEq,",
+            "impl<C, D> RefUnwindSafe for HostOutputKind<C, D>where C: RefUnwindSafe, D: RefUnwindSafe,",
+            "impl<C, D> Send for HostOutputKind<C, D>where C: Send, D: Send,",
+            "impl<C, D> Sync for HostOutputKind<C, D>where C: Sync, D: Sync,",
+            "impl<C, D> Unpin for HostOutputKind<C, D>where C: Unpin, D: Unpin,",
+            "impl<C, D> UnwindSafe for HostOutputKind<C, D>where C: UnwindSafe, D: UnwindSafe,"
+          ]
+        },
+        "enum.HostOutputReadError.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum HostOutputReadError { Unsupported(RealizationId), EpochMismatch { expected: StreamEpoch, found: StreamEpoch, }, InvalidCursor, FutureCursor { requested: u64, next_sequence: u64, }, InvalidBatch { requested: usize, maximum: usize, }, }"
+          ],
+          "traits": [
+            "impl Clone for HostOutputReadError",
+            "impl Copy for HostOutputReadError",
+            "impl Debug for HostOutputReadError",
+            "impl Eq for HostOutputReadError",
+            "impl PartialEq for HostOutputReadError",
+            "impl RefUnwindSafe for HostOutputReadError",
+            "impl Send for HostOutputReadError",
+            "impl Sync for HostOutputReadError",
+            "impl Unpin for HostOutputReadError",
+            "impl UnwindSafe for HostOutputReadError"
           ]
         },
         "enum.InputKind.html": {
@@ -4537,6 +5155,23 @@
             "impl UnwindSafe for SteamController2026StreamPacket"
           ]
         },
+        "enum.StreamCloseReason.html": {
+          "declarations": [
+            "pub enum StreamCloseReason { OrderlyClose, ProtocolReset, UncertainDelivery, ProviderFailure, Recreated, SequenceExhausted, }"
+          ],
+          "traits": [
+            "impl Clone for StreamCloseReason",
+            "impl Copy for StreamCloseReason",
+            "impl Debug for StreamCloseReason",
+            "impl Eq for StreamCloseReason",
+            "impl PartialEq for StreamCloseReason",
+            "impl RefUnwindSafe for StreamCloseReason",
+            "impl Send for StreamCloseReason",
+            "impl Sync for StreamCloseReason",
+            "impl Unpin for StreamCloseReason",
+            "impl UnwindSafe for StreamCloseReason"
+          ]
+        },
         "enum.SwitchProBatteryLevel.html": {
           "declarations": [
             "pub enum SwitchProBatteryLevel { Empty, Critical, Low, Medium, Full, }"
@@ -4570,6 +5205,40 @@
             "impl Sync for SwitchProControl",
             "impl Unpin for SwitchProControl",
             "impl UnwindSafe for SwitchProControl"
+          ]
+        },
+        "enum.SwitchProHostCommand.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum SwitchProHostCommand { UsbHandshake { command: u8, }, Rumble(SwitchProRumble), Subcommand { rumble: SwitchProRumble, operation: SwitchProHostSubcommand, }, }"
+          ],
+          "traits": [
+            "impl Clone for SwitchProHostCommand",
+            "impl Copy for SwitchProHostCommand",
+            "impl Debug for SwitchProHostCommand",
+            "impl Eq for SwitchProHostCommand",
+            "impl PartialEq for SwitchProHostCommand",
+            "impl RefUnwindSafe for SwitchProHostCommand",
+            "impl Send for SwitchProHostCommand",
+            "impl Sync for SwitchProHostCommand",
+            "impl Unpin for SwitchProHostCommand",
+            "impl UnwindSafe for SwitchProHostCommand"
+          ]
+        },
+        "enum.SwitchProHostSubcommand.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum SwitchProHostSubcommand { DeviceInfo, ReportMode { mode: u8, }, TriggerElapsed, SpiRead { address: u32, length: u8, }, UsbMcuConfiguration, PlayerLights { mask: u8, }, HomeLight(SwitchProHomeLight), Imu { enabled: bool, }, Vibration { enabled: bool, }, }"
+          ],
+          "traits": [
+            "impl Clone for SwitchProHostSubcommand",
+            "impl Copy for SwitchProHostSubcommand",
+            "impl Debug for SwitchProHostSubcommand",
+            "impl Eq for SwitchProHostSubcommand",
+            "impl PartialEq for SwitchProHostSubcommand",
+            "impl RefUnwindSafe for SwitchProHostSubcommand",
+            "impl Send for SwitchProHostSubcommand",
+            "impl Sync for SwitchProHostSubcommand",
+            "impl Unpin for SwitchProHostSubcommand",
+            "impl UnwindSafe for SwitchProHostSubcommand"
           ]
         },
         "enum.SwitchProOutputEvent.html": {
@@ -4690,6 +5359,23 @@
             "impl Sync for WiiRemoteButton",
             "impl Unpin for WiiRemoteButton",
             "impl UnwindSafe for WiiRemoteButton"
+          ]
+        },
+        "enum.WiiRemoteHostOperation.html": {
+          "declarations": [
+            "#[non_exhaustive]pub enum WiiRemoteHostOperation { Rumble, PlayerLeds { leds: [bool; 4], }, ReportMode { mode: u8, continuous: bool, }, Infrared { channel: u8, enabled: bool, }, SpeakerEnable { enabled: bool, }, SpeakerMute { muted: bool, }, RequestStatus, MemoryWrite { space: u8, slave: u8, address: u16, length: u8, }, MemoryRead { space: u8, slave: u8, address: u16, length: u16, }, }"
+          ],
+          "traits": [
+            "impl Clone for WiiRemoteHostOperation",
+            "impl Copy for WiiRemoteHostOperation",
+            "impl Debug for WiiRemoteHostOperation",
+            "impl Eq for WiiRemoteHostOperation",
+            "impl PartialEq for WiiRemoteHostOperation",
+            "impl RefUnwindSafe for WiiRemoteHostOperation",
+            "impl Send for WiiRemoteHostOperation",
+            "impl Sync for WiiRemoteHostOperation",
+            "impl Unpin for WiiRemoteHostOperation",
+            "impl UnwindSafe for WiiRemoteHostOperation"
           ]
         },
         "enum.WiiRemoteOutputEvent.html": {
@@ -5356,6 +6042,8 @@
             "pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut DualSenseInputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>",
             "pub fn set_inputs(&mut self, state: DualSenseInputs) -> Result<(), ControlError>",
             "pub fn host_outputs(&self) -> Result<DualSenseOutputState, ControlError>",
+            "pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>",
+            "pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<DualSenseHostCommand>, HostOutputReadError>",
             "pub fn surface(&self) -> &'static DualSenseSurface",
             "pub fn is_dirty(&self) -> bool",
             "pub fn set_digital( &mut self, update: DigitalControlUpdate, ) -> Result<(), ControlError>",
@@ -5408,6 +6096,23 @@
             "impl Sync for DualSenseDeviceData",
             "impl Unpin for DualSenseDeviceData",
             "impl UnwindSafe for DualSenseDeviceData"
+          ]
+        },
+        "struct.DualSenseHostCommand.html": {
+          "declarations": [
+            "#[non_exhaustive]pub struct DualSenseHostCommand {Show 19 fields pub valid_flag0: u8, pub valid_flag1: u8, pub valid_flag2: u8, pub right_motor: Option<u8>, pub left_motor: Option<u8>, pub right_trigger_effect: [u8; 11], pub left_trigger_effect: [u8; 11], pub mute_button_led: Option<DualSenseMuteLed>, pub microphone_muted: Option<bool>, pub audio_path: Option<DualSenseAudioPath>, pub speaker_volume: Option<u8>, pub microphone_volume: Option<u8>, pub speaker_preamp: Option<u8>, pub led_brightness: u8, pub lightbar_setup: Option<u8>, pub release_leds: Option<bool>, pub player_leds: Option<u8>, pub player_led_instant: Option<bool>, pub lightbar_rgb: Option<[u8; 3]>, }"
+          ],
+          "traits": [
+            "impl Clone for DualSenseHostCommand",
+            "impl Copy for DualSenseHostCommand",
+            "impl Debug for DualSenseHostCommand",
+            "impl Eq for DualSenseHostCommand",
+            "impl PartialEq for DualSenseHostCommand",
+            "impl RefUnwindSafe for DualSenseHostCommand",
+            "impl Send for DualSenseHostCommand",
+            "impl Sync for DualSenseHostCommand",
+            "impl Unpin for DualSenseHostCommand",
+            "impl UnwindSafe for DualSenseHostCommand"
           ]
         },
         "struct.DualSenseIdentity.html": {
@@ -5644,6 +6349,8 @@
             "pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut DualShock4Inputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>",
             "pub fn set_inputs( &mut self, state: DualShock4Inputs, ) -> Result<(), ControlError>",
             "pub fn host_outputs(&self) -> Result<DualShock4OutputState, ControlError>",
+            "pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>",
+            "pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<DualShock4HostCommand>, HostOutputReadError>",
             "pub fn is_dirty(&self) -> bool",
             "pub fn surface(&self) -> &'static DualShock4Surface",
             "pub fn set_digital( &mut self, u: DigitalControlUpdate, ) -> Result<(), ControlError>",
@@ -5693,6 +6400,23 @@
             "impl Sync for DualShock4DeviceData",
             "impl Unpin for DualShock4DeviceData",
             "impl UnwindSafe for DualShock4DeviceData"
+          ]
+        },
+        "struct.DualShock4HostCommand.html": {
+          "declarations": [
+            "#[non_exhaustive]pub struct DualShock4HostCommand { pub valid_flags: u8, pub motors: Option<[u8; 2]>, pub lightbar_rgb: Option<[u8; 3]>, pub blink: Option<[u8; 2]>, }"
+          ],
+          "traits": [
+            "impl Clone for DualShock4HostCommand",
+            "impl Copy for DualShock4HostCommand",
+            "impl Debug for DualShock4HostCommand",
+            "impl Eq for DualShock4HostCommand",
+            "impl PartialEq for DualShock4HostCommand",
+            "impl RefUnwindSafe for DualShock4HostCommand",
+            "impl Send for DualShock4HostCommand",
+            "impl Sync for DualShock4HostCommand",
+            "impl Unpin for DualShock4HostCommand",
+            "impl UnwindSafe for DualShock4HostCommand"
           ]
         },
         "struct.DualShock4Identity.html": {
@@ -5937,6 +6661,89 @@
             "impl UnwindSafe for FaceButtonInput"
           ]
         },
+        "struct.HostHidReport.html": {
+          "declarations": [
+            "pub struct HostHidReport { pub submission: HostHidSubmission, pub report_type: ReportType, pub report_id: Option<u8>, /* private fields */ }",
+            "pub fn wire(&self) -> &[u8] \u24d8"
+          ],
+          "traits": [
+            "impl Clone for HostHidReport",
+            "impl Debug for HostHidReport",
+            "impl Eq for HostHidReport",
+            "impl PartialEq for HostHidReport",
+            "impl RefUnwindSafe for HostHidReport",
+            "impl Send for HostHidReport",
+            "impl Sync for HostHidReport",
+            "impl Unpin for HostHidReport",
+            "impl UnwindSafe for HostHidReport"
+          ]
+        },
+        "struct.HostOutputCursor.html": {
+          "declarations": [
+            "pub struct HostOutputCursor { pub epoch: StreamEpoch, pub next_sequence: u64, }"
+          ],
+          "traits": [
+            "impl Clone for HostOutputCursor",
+            "impl Copy for HostOutputCursor",
+            "impl Debug for HostOutputCursor",
+            "impl Eq for HostOutputCursor",
+            "impl PartialEq for HostOutputCursor",
+            "impl RefUnwindSafe for HostOutputCursor",
+            "impl Send for HostOutputCursor",
+            "impl Sync for HostOutputCursor",
+            "impl Unpin for HostOutputCursor",
+            "impl UnwindSafe for HostOutputCursor"
+          ]
+        },
+        "struct.HostOutputEntry.html": {
+          "declarations": [
+            "pub struct HostOutputEntry<C> { pub position: HostOutputPosition, pub kind: HostOutputKind<HostOutputCommand<C>, HostOutputDiagnostic>, pub retained_revision_after: Option<u64>, }"
+          ],
+          "traits": [
+            "impl<C> Clone for HostOutputEntry<C>where C: Clone,",
+            "impl<C> Debug for HostOutputEntry<C>where C: Debug,",
+            "impl<C> Eq for HostOutputEntry<C>where C: Eq,",
+            "impl<C> PartialEq for HostOutputEntry<C>where C: PartialEq,",
+            "impl<C> RefUnwindSafe for HostOutputEntry<C>where C: RefUnwindSafe,",
+            "impl<C> Send for HostOutputEntry<C>where C: Send,",
+            "impl<C> Sync for HostOutputEntry<C>where C: Sync,",
+            "impl<C> Unpin for HostOutputEntry<C>where C: Unpin,",
+            "impl<C> UnwindSafe for HostOutputEntry<C>where C: UnwindSafe,"
+          ]
+        },
+        "struct.HostOutputPosition.html": {
+          "declarations": [
+            "pub struct HostOutputPosition { pub epoch: StreamEpoch, pub sequence: u64, }"
+          ],
+          "traits": [
+            "impl Clone for HostOutputPosition",
+            "impl Copy for HostOutputPosition",
+            "impl Debug for HostOutputPosition",
+            "impl Eq for HostOutputPosition",
+            "impl PartialEq for HostOutputPosition",
+            "impl RefUnwindSafe for HostOutputPosition",
+            "impl Send for HostOutputPosition",
+            "impl Sync for HostOutputPosition",
+            "impl Unpin for HostOutputPosition",
+            "impl UnwindSafe for HostOutputPosition"
+          ]
+        },
+        "struct.HostOutputRead.html": {
+          "declarations": [
+            "pub struct HostOutputRead<C> { pub gap: Option<SequenceGap>, pub records: Vec<HostOutputEntry<C>>, pub next_cursor: HostOutputCursor, pub oldest_available: u64, pub next_sequence: u64, pub high_water: Option<u64>, pub terminal: Option<StreamTerminal>, pub counters: JournalCounters, }"
+          ],
+          "traits": [
+            "impl<C> Clone for HostOutputRead<C>where C: Clone,",
+            "impl<C> Debug for HostOutputRead<C>where C: Debug,",
+            "impl<C> Eq for HostOutputRead<C>where C: Eq,",
+            "impl<C> PartialEq for HostOutputRead<C>where C: PartialEq,",
+            "impl<C> RefUnwindSafe for HostOutputRead<C>where C: RefUnwindSafe,",
+            "impl<C> Send for HostOutputRead<C>where C: Send,",
+            "impl<C> Sync for HostOutputRead<C>where C: Sync,",
+            "impl<C> Unpin for HostOutputRead<C>where C: Unpin,",
+            "impl<C> UnwindSafe for HostOutputRead<C>where C: UnwindSafe,"
+          ]
+        },
         "struct.InputAxisRange.html": {
           "declarations": [
             "pub struct InputAxisRange { pub minimum: i32, pub maximum: i32, pub neutral: i32, }",
@@ -6020,6 +6827,24 @@
             "impl Sync for InputTopology",
             "impl Unpin for InputTopology",
             "impl UnwindSafe for InputTopology"
+          ]
+        },
+        "struct.JournalCounters.html": {
+          "declarations": [
+            "pub struct JournalCounters { pub evicted_records: u64, pub unstored_positions: u64, pub accepted_commands: u64, }"
+          ],
+          "traits": [
+            "impl Clone for JournalCounters",
+            "impl Copy for JournalCounters",
+            "impl Debug for JournalCounters",
+            "impl Default for JournalCounters",
+            "impl Eq for JournalCounters",
+            "impl PartialEq for JournalCounters",
+            "impl RefUnwindSafe for JournalCounters",
+            "impl Send for JournalCounters",
+            "impl Sync for JournalCounters",
+            "impl Unpin for JournalCounters",
+            "impl UnwindSafe for JournalCounters"
           ]
         },
         "struct.MotionInput.html": {
@@ -6194,6 +7019,23 @@
             "impl Sync for RumblePlayback",
             "impl Unpin for RumblePlayback",
             "impl UnwindSafe for RumblePlayback"
+          ]
+        },
+        "struct.SequenceGap.html": {
+          "declarations": [
+            "pub struct SequenceGap { pub first_missing: u64, pub first_available: u64, }"
+          ],
+          "traits": [
+            "impl Clone for SequenceGap",
+            "impl Copy for SequenceGap",
+            "impl Debug for SequenceGap",
+            "impl Eq for SequenceGap",
+            "impl PartialEq for SequenceGap",
+            "impl RefUnwindSafe for SequenceGap",
+            "impl Send for SequenceGap",
+            "impl Sync for SequenceGap",
+            "impl Unpin for SequenceGap",
+            "impl UnwindSafe for SequenceGap"
           ]
         },
         "struct.SteamController2026Controller.html": {
@@ -6411,6 +7253,41 @@
             "impl UnwindSafe for StickInput"
           ]
         },
+        "struct.StreamEpoch.html": {
+          "declarations": [
+            "pub struct StreamEpoch(/* private fields */);"
+          ],
+          "traits": [
+            "impl Clone for StreamEpoch",
+            "impl Copy for StreamEpoch",
+            "impl Debug for StreamEpoch",
+            "impl Eq for StreamEpoch",
+            "impl Hash for StreamEpoch",
+            "impl PartialEq for StreamEpoch",
+            "impl RefUnwindSafe for StreamEpoch",
+            "impl Send for StreamEpoch",
+            "impl Sync for StreamEpoch",
+            "impl Unpin for StreamEpoch",
+            "impl UnwindSafe for StreamEpoch"
+          ]
+        },
+        "struct.StreamTerminal.html": {
+          "declarations": [
+            "pub struct StreamTerminal { pub reason: StreamCloseReason, pub high_water: Option<u64>, pub potentially_incomplete: bool, }"
+          ],
+          "traits": [
+            "impl Clone for StreamTerminal",
+            "impl Copy for StreamTerminal",
+            "impl Debug for StreamTerminal",
+            "impl Eq for StreamTerminal",
+            "impl PartialEq for StreamTerminal",
+            "impl RefUnwindSafe for StreamTerminal",
+            "impl Send for StreamTerminal",
+            "impl Sync for StreamTerminal",
+            "impl Unpin for StreamTerminal",
+            "impl UnwindSafe for StreamTerminal"
+          ]
+        },
         "struct.SwitchProAxis.html": {
           "declarations": [
             "pub struct SwitchProAxis(/* private fields */);",
@@ -6465,6 +7342,8 @@
             "pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut SwitchProInputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>",
             "pub fn set_inputs(&mut self, state: SwitchProInputs) -> Result<(), ControlError>",
             "pub fn host_outputs(&self) -> Result<SwitchProOutputState, ControlError>",
+            "pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>",
+            "pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<SwitchProHostCommand>, HostOutputReadError>",
             "pub fn is_dirty(&self) -> bool",
             "pub fn surface(&self) -> &'static SwitchProSurface",
             "pub fn set_digital( &mut self, u: DigitalControlUpdate, ) -> Result<(), ControlError>",
@@ -7009,6 +7888,8 @@
             "pub fn status(&self) -> WiiRemoteStatus",
             "pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut WiiRemoteInputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>",
             "pub fn host_outputs(&self) -> Result<WiiRemoteOutputs, ControlError>",
+            "pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>",
+            "pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<WiiRemoteHostCommand>, HostOutputReadError>",
             "pub fn surface(&self) -> &'static ControllerSurface",
             "pub fn wants_write(&self) -> bool",
             "pub fn next_service_in(&self) -> Option<Duration>",
@@ -7037,6 +7918,23 @@
             "impl !UnwindSafe for WiiRemoteController",
             "impl Send for WiiRemoteController",
             "impl Unpin for WiiRemoteController"
+          ]
+        },
+        "struct.WiiRemoteHostCommand.html": {
+          "declarations": [
+            "#[non_exhaustive]pub struct WiiRemoteHostCommand { pub rumble: bool, pub operation: WiiRemoteHostOperation, }"
+          ],
+          "traits": [
+            "impl Clone for WiiRemoteHostCommand",
+            "impl Copy for WiiRemoteHostCommand",
+            "impl Debug for WiiRemoteHostCommand",
+            "impl Eq for WiiRemoteHostCommand",
+            "impl PartialEq for WiiRemoteHostCommand",
+            "impl RefUnwindSafe for WiiRemoteHostCommand",
+            "impl Send for WiiRemoteHostCommand",
+            "impl Sync for WiiRemoteHostCommand",
+            "impl Unpin for WiiRemoteHostCommand",
+            "impl UnwindSafe for WiiRemoteHostCommand"
           ]
         },
         "struct.WiiRemoteIdentity.html": {
@@ -7208,6 +8106,8 @@
             "pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut Xbox360Inputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>",
             "pub fn set_inputs(&mut self, state: Xbox360Inputs) -> Result<(), ControlError>",
             "pub fn host_outputs(&self) -> Result<Xbox360OutputState, ControlError>",
+            "pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>",
+            "pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<Infallible>, HostOutputReadError>",
             "pub fn surface(&self) -> &'static Xbox360Surface",
             "pub fn is_dirty(&self) -> bool",
             "pub fn set_digital( &mut self, update: DigitalControlUpdate, ) -> Result<(), ControlError>",
@@ -7394,6 +8294,8 @@
             "pub fn status(&self) -> XboxSeriesStatus",
             "pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut XboxSeriesInputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>",
             "pub fn host_outputs(&self) -> Result<XboxSeriesOutputState, ControlError>",
+            "pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>",
+            "pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<XboxSeriesBluetoothRumble>, HostOutputReadError>",
             "pub fn surface(&self) -> &'static ControllerSurface",
             "pub fn wants_write(&self) -> bool",
             "pub fn next_service_in(&self) -> Option<Duration>",
