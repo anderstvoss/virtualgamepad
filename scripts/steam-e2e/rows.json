@@ -1,0 +1,8 @@
+[
+  {"id": "smoke","family": "xbox-series","realization": "uinput","names": ["Xbox Series Controller","Xbox Series X Controller"],"profile": "normal","expected_creation": "created","stimulus": "individual"},
+  {"id": "gate-a","family": "xbox-series","realization": "bluetooth","driver": "microsoft","input_lab": true,"audit_drops": true,"names": ["Xbox Series X Controller"],"profile": "input-lab","expected_creation": "created","stimulus": "individual"},
+  {"id": "gate-b","family": "xbox-series","realization": "bluetooth","driver": "xpadneo","audit_drops": true,"names": ["Xbox 360 Controller"],"profile": "normal","expected_creation": "created","stimulus": "individual"},
+  {"id": "dualsense-bt","family": "dualsense","realization": "bluetooth","driver": "playstation","names": ["DualSense Wireless Controller"],"profile": "normal","expected_creation": "created","stimulus": "individual"},
+  {"id": "switch-pro-bt","family": "switch-pro","realization": "bluetooth","driver": "nintendo","names": ["Nintendo Switch Pro Controller"],"profile": "normal","expected_creation": "created","stimulus": "individual"},
+  {"id": "wii-uinput","family": "wii-remote","realization": "uinput","names": ["Nintendo Wii Remote"],"profile": "normal","expected_creation": "created","stimulus": "native-wii"}
+]
