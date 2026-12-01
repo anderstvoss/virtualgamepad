@@ -803,3 +803,68 @@ fn series_journal_already_carries_native_four_motor_decode() {
         cursor = read.next_cursor;
     }
 }
+
+#[test]
+fn ds4_journal_preserves_both_validity_bytes_and_motor_order() {
+    use crate::dualshock4::{DualShock4HidOutput, DualShock4OutputEvent};
+
+    let (mut session, io) = hid_rig(
+        DualShock4Definition::default(),
+        RealizationTarget::LINUX_UHID_USB,
+        [true; 3],
+    );
+    session.drain(&mut |_| {}).unwrap();
+    let start = session.host_output_cursor().unwrap();
+    let mut cursor = session.read_host_output(start, 32).unwrap().next_cursor;
+    for (flags, strong, weak) in [
+        (1, 0, 0),
+        (1, 255, 255),
+        (1, 255, 0),
+        (1, 0, 255),
+        (2, 255, 255),
+    ] {
+        let mut payload = vec![0; 31];
+        payload[0] = flags;
+        payload[1] = 0x12;
+        payload[3] = weak;
+        payload[4] = strong;
+        io.lock()
+            .unwrap()
+            .events
+            .push_back(RawReverseEvent::HidOutput {
+                report_id: Some(5),
+                bytes: payload,
+            });
+        let mut output = None;
+        session
+            .drain(&mut |event| {
+                if let DualShock4OutputEvent::HidOutput(DualShock4HidOutput::UsbOutput {
+                    raw,
+                    right_motor,
+                    left_motor,
+                    ..
+                }) = DualShock4OutputEvent::from(event)
+                {
+                    output = Some((raw, right_motor, left_motor));
+                }
+            })
+            .unwrap();
+        let (raw, right_motor, left_motor) = output.expect("USB output observation");
+        let read = session.read_host_output(cursor, 1).unwrap();
+        let HostOutputKind::Accepted(HostOutputCommand::Hid { command, report }) =
+            &read.records[0].kind
+        else {
+            panic!("expected accepted DualShock 4 output");
+        };
+        assert_eq!(command.valid_flags, raw[0]);
+        assert_eq!(
+            command.motors,
+            (flags & 1 != 0).then_some([left_motor, right_motor])
+        );
+        assert_eq!(
+            report.decode_payload(|id, payload| Some((id, payload.to_vec()))),
+            Some((Some(5), raw))
+        );
+        cursor = read.next_cursor;
+    }
+}
