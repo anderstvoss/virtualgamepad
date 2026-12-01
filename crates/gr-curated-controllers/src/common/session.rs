@@ -546,19 +546,18 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
         let (events, error) = match runtime.service(now) {
             Ok(events) => (events, None),
             Err(error) => {
-                if runtime.is_closed()
-                    && error != gr_hid::Error::Closed
-                    && let Some(journal) = &self.journal
-                {
-                    let reason = if matches!(
-                        error,
-                        gr_hid::Error::UncertainDelivery | gr_hid::Error::Deadline
-                    ) {
-                        StreamCloseReason::UncertainDelivery
-                    } else {
-                        StreamCloseReason::ProviderFailure
-                    };
-                    journal.close(reason);
+                if runtime.is_closed() && error != gr_hid::Error::Closed {
+                    if let Some(journal) = &self.journal {
+                        let reason = if matches!(
+                            error,
+                            gr_hid::Error::UncertainDelivery | gr_hid::Error::Deadline
+                        ) {
+                            StreamCloseReason::UncertainDelivery
+                        } else {
+                            StreamCloseReason::ProviderFailure
+                        };
+                        journal.close(reason);
+                    }
                 }
                 (runtime.take_observations(), Some(error))
             }
