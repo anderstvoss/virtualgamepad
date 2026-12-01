@@ -298,6 +298,31 @@ macro_rules! shared {
             self.controller.inner.host_outputs()
         }
     };
+    (host_output_journal, $command:ty) => {
+        /// Cursor at sequence 1 of this controller incarnation, even after close.
+        ///
+        /// # Errors
+        /// Returns Unsupported for a realization without an in-process journal.
+        pub fn host_output_cursor(
+            &self,
+        ) -> Result<crate::HostOutputCursor, crate::HostOutputReadError> {
+            self.controller.inner.host_output_cursor()
+        }
+
+        /// Read a bounded replay batch with loss and terminal status. This does
+        /// not service the host. Keep the returned cursor to resume later.
+        ///
+        /// # Errors
+        /// Returns an error for a different epoch, an invalid cursor or batch
+        /// size, or a realization without an in-process journal.
+        pub fn read_host_output(
+            &self,
+            cursor: crate::HostOutputCursor,
+            max_batch: usize,
+        ) -> Result<crate::HostOutputRead<$command>, crate::HostOutputReadError> {
+            self.controller.inner.read_host_output(cursor, max_batch)
+        }
+    };
     (state, $state:ty) => {
         /// Borrow the current accepted native state.
         #[must_use]
@@ -482,6 +507,7 @@ impl DualSenseController {
     shared!(edit_inputs, DualSenseInputs);
     shared!(set_inputs, DualSenseInputs);
     shared!(host_outputs, crate::DualSenseOutputState);
+    shared!(host_output_journal, crate::DualSenseHostCommand);
     shared!(surface, DualSenseSurface);
     shared!(is_dirty);
     edits! { fn set_digital(update: DigitalControlUpdate); }
@@ -602,6 +628,7 @@ impl DualShock4Controller {
     shared!(edit_inputs, DualShock4Inputs);
     shared!(set_inputs, DualShock4Inputs);
     shared!(host_outputs, crate::DualShock4OutputState);
+    shared!(host_output_journal, crate::DualShock4HostCommand);
     shared!(is_dirty);
     shared!(surface, DualShock4Surface);
     edits! { fn set_digital(u: DigitalControlUpdate); }
@@ -731,6 +758,7 @@ impl SwitchProController {
     shared!(edit_inputs, SwitchProInputs);
     shared!(set_inputs, SwitchProInputs);
     shared!(host_outputs, crate::SwitchProOutputState);
+    shared!(host_output_journal, crate::SwitchProHostCommand);
     shared!(is_dirty);
     shared!(surface, SwitchProSurface);
     edits! { fn set_digital(u: DigitalControlUpdate); }
@@ -802,6 +830,7 @@ impl Xbox360Controller {
     shared!(edit_inputs, Xbox360Inputs);
     shared!(set_inputs, Xbox360Inputs);
     shared!(host_outputs, crate::Xbox360OutputState);
+    shared!(host_output_journal, std::convert::Infallible);
     shared!(surface, Xbox360Surface);
     shared!(is_dirty);
     edits! { fn set_digital(update: DigitalControlUpdate); }
@@ -918,6 +947,7 @@ impl WiiRemoteController {
     }
     shared!(edit_inputs, WiiRemoteInputs);
     shared!(host_outputs, WiiRemoteOutputs);
+    shared!(host_output_journal, crate::WiiRemoteHostCommand);
     shared!(surface, crate::ControllerSurface);
     shared!(wants_write);
     shared!(next_service_in);
@@ -1046,6 +1076,7 @@ impl XboxSeriesController {
     }
     shared!(edit_inputs, XboxSeriesInputs);
     shared!(host_outputs, XboxSeriesOutputState);
+    shared!(host_output_journal, crate::XboxSeriesBluetoothRumble);
     shared!(surface, crate::ControllerSurface);
     shared!(wants_write);
     shared!(next_service_in);

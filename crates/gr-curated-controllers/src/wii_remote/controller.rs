@@ -363,6 +363,8 @@ impl WiiRemoteController {
     pub fn host_outputs(&self) -> Result<super::WiiRemoteOutputs, ControlError> {
         self.session.retained_outputs()
     }
+
+    crate::host_output::journal_reads!(session, super::WiiRemoteHostCommand);
     pub fn set_digital(&mut self, update: DigitalControlUpdate) -> Result<(), ControlError> {
         self.session.apply_digital(update)
     }
@@ -372,6 +374,7 @@ impl WiiRemoteController {
     pub fn commit(&mut self) -> Result<(), CommitError> {
         if let Err(error) = self.session.commit() {
             if self.session.is_closed() || self.session.fatal_native_write() {
+                self.session.fail_output_journal();
                 self.close();
             }
             return Err(error);
@@ -393,6 +396,7 @@ impl WiiRemoteController {
                 None => Ok(()),
             });
         if result.is_err() {
+            self.session.fail_output_journal();
             self.close();
         }
         result

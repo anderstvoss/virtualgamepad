@@ -365,6 +365,23 @@ impl TargetAwareControllerDriver for Configured {
     }
 }
 impl common::HidDriver for Configured {
+    type HostCommand = super::WiiRemoteHostCommand;
+    const JOURNAL_LIMITS: Option<crate::host_output::FamilyJournalLimits> =
+        Some(crate::host_output::FamilyJournalLimits {
+            records: 96,
+            bytes: 8192,
+            record_bytes: 112,
+            batch: 24,
+            hid_wire_bytes: 22,
+        });
+
+    fn attach_journal(
+        protocol: &mut Self::Hid,
+        journal: crate::host_output::Journal<Self::HostCommand>,
+    ) {
+        protocol.journal = Some(journal);
+    }
+
     fn validate_input_edit(previous: &Self::State, next: &Self::State) -> Result<(), ControlError> {
         if next.revision() != previous.revision()
             || next.motion_plus_attached() != previous.motion_plus_attached()

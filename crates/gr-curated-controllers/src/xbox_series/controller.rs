@@ -20,8 +20,14 @@ pub struct XboxSeriesOutputState {
 
 impl OutputState for XboxSeriesOutputState {
     fn apply(&mut self, report: &gr_hid::Report) -> Result<(), gr_hid::ReplyError> {
-        self.bluetooth_rumble = Some(bluetooth::rumble(report)?);
-        self.revision = self.revision.saturating_add(1);
+        let rumble = bluetooth::rumble(report)?;
+        if self.bluetooth_rumble != Some(rumble) {
+            self.revision = self
+                .revision
+                .checked_add(1)
+                .ok_or(gr_hid::ReplyError::Busy)?;
+            self.bluetooth_rumble = Some(rumble);
+        }
         Ok(())
     }
 
@@ -166,6 +172,7 @@ impl XboxSeriesController {
     pub fn commit(&mut self) -> Result<(), CommitError> {
         if let Err(error) = self.0.commit() {
             if self.0.is_closed() || self.0.fatal_native_write() {
+                self.0.fail_output_journal();
                 self.close();
             }
             return Err(error);
@@ -183,6 +190,8 @@ impl XboxSeriesController {
     pub fn host_outputs(&self) -> Result<XboxSeriesOutputState, ControlError> {
         self.0.retained_outputs()
     }
+
+    crate::host_output::journal_reads!(0, XboxSeriesBluetoothRumble);
 
     #[must_use]
     pub fn is_closed(&self) -> bool {

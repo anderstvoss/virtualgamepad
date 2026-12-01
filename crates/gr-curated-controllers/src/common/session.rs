@@ -3,6 +3,10 @@ use super::{
     CommitError, ControlError, ControllerRuntime, LinuxUhidProvider, ProviderError, ProviderFrame,
     ProviderOpenRequest, ProviderSessionSink, RawReverseEvent, TargetAwareControllerDriver,
 };
+use crate::host_output::{
+    FamilyJournalLimits, HostOutputCursor, HostOutputRead, HostOutputReadError, Journal,
+    StreamCloseReason,
+};
 use crate::usb_personality::outputs::WorkerOutputs;
 use gr_hid::{Limits, Protocol, Runtime};
 use gr_provider_linux_uhid::HidTransport;
@@ -13,6 +17,9 @@ pub(crate) trait HidDriver:
     TargetAwareControllerDriver<Frame = ProviderFrame, State: PartialEq>
 {
     type Hid: Protocol<State = Self::State, Output = RawReverseEvent> + Send;
+    type HostCommand: Clone + Send;
+    const JOURNAL_LIMITS: Option<FamilyJournalLimits> = None;
+    fn attach_journal(_: &mut Self::Hid, _: Journal<Self::HostCommand>) {}
     const RETRY_NATIVE_REPLIES: bool = true;
     fn neutralize_state(state: &mut Self::State);
     fn validate_input_edit(_: &Self::State, _: &Self::State) -> Result<(), ControlError> {
@@ -120,6 +127,7 @@ pub(crate) struct ControllerSession<D: HidDriver, P = (), W = ()> {
     observations: VecDeque<RawReverseEvent>,
     dropped: u64,
     feedback: super::feedback::Feedback,
+    journal: Option<Journal<D::HostCommand>>,
 }
 impl<D: HidDriver> ControllerSession<D> {
     pub(crate) fn worker(
@@ -151,9 +159,23 @@ impl<D: HidDriver> ControllerSession<D> {
             observations: VecDeque::new(),
             dropped: 0,
             feedback: super::feedback::Feedback::default(),
+            journal: None,
         }
     }
-    pub(super) fn native(runtime: ControllerRuntime<D, ProviderSessionSink>) -> Self {
+    pub(super) fn native_journal(
+        target: gr_realization_api::RealizationId,
+    ) -> Result<Option<Journal<D::HostCommand>>, ProviderError> {
+        if target == gr_realization_api::RealizationTarget::LINUX_UINPUT {
+            D::JOURNAL_LIMITS.map(Journal::new).transpose()
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(super) fn native(
+        runtime: ControllerRuntime<D, ProviderSessionSink>,
+        journal: Option<Journal<D::HostCommand>>,
+    ) -> Self {
         Self {
             selection: runtime.selection(),
             association: crate::ControllerAssociation::default(),
@@ -166,6 +188,7 @@ impl<D: HidDriver> ControllerSession<D> {
             observations: VecDeque::new(),
             dropped: 0,
             feedback: super::feedback::Feedback::default(),
+            journal,
         }
     }
     pub(super) fn hid(
@@ -180,7 +203,12 @@ impl<D: HidDriver> ControllerSession<D> {
             Some(identity) => identity,
             None => driver.hid_identity()?,
         };
-        let protocol = driver.hid_protocol_for_target(request.session, identity, selection.target);
+        let journal = D::JOURNAL_LIMITS.map(Journal::new).transpose()?;
+        let mut protocol =
+            driver.hid_protocol_for_target(request.session, identity, selection.target);
+        if let Some(journal) = &journal {
+            D::attach_journal(&mut protocol, journal.clone());
+        }
         let id = request.session.0;
         let transport = driver.open_hid(request)?;
         let runtime =
@@ -194,15 +222,25 @@ impl<D: HidDriver> ControllerSession<D> {
             observations: VecDeque::new(),
             dropped: 0,
             feedback: super::feedback::Feedback::default(),
+            journal,
         })
     }
     #[cfg(test)]
     pub(super) fn injected_hid(
         driver: D,
-        runtime: Runtime<D::Hid, HidTransport>,
+        mut runtime: Runtime<D::Hid, HidTransport>,
         identity: [u8; 6],
         target: gr_realization_api::RealizationTarget,
     ) -> Self {
+        let journal = D::JOURNAL_LIMITS.map(|limits| Journal::new(limits).unwrap());
+        if let Some(journal) = &journal {
+            runtime
+                .update_protocol(|protocol| {
+                    D::attach_journal(protocol, journal.clone());
+                    Ok(())
+                })
+                .unwrap();
+        }
         Self {
             selection: gr_realization_api::RealizationSelection {
                 controller: driver.controller_id(),
@@ -215,6 +253,7 @@ impl<D: HidDriver> ControllerSession<D> {
             observations: VecDeque::new(),
             dropped: 0,
             feedback: super::feedback::Feedback::default(),
+            journal,
         }
     }
 
@@ -250,6 +289,7 @@ impl<D: HidDriver> ControllerSession<D> {
             observations: self.observations,
             dropped: self.dropped,
             feedback: self.feedback,
+            journal: self.journal,
         })
     }
 }
@@ -479,6 +519,24 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
     pub(crate) fn now(&self) -> u64 {
         u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX)
     }
+    pub(crate) fn host_output_cursor(&self) -> Result<HostOutputCursor, HostOutputReadError> {
+        self.output_journal().map(Journal::cursor)
+    }
+
+    pub(crate) fn read_host_output(
+        &self,
+        cursor: HostOutputCursor,
+        max_batch: usize,
+    ) -> Result<HostOutputRead<D::HostCommand>, HostOutputReadError> {
+        self.output_journal()?.read(cursor, max_batch)
+    }
+
+    fn output_journal(&self) -> Result<&Journal<D::HostCommand>, HostOutputReadError> {
+        self.journal
+            .as_ref()
+            .ok_or(HostOutputReadError::Unsupported(self.selection.target))
+    }
+
     /// Return whether this cycle received a host output report.
     pub(crate) fn service_hid(&mut self) -> Result<bool, ProviderError> {
         let now = self.now();
@@ -487,7 +545,22 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
         };
         let (events, error) = match runtime.service(now) {
             Ok(events) => (events, None),
-            Err(error) => (runtime.take_observations(), Some(error)),
+            Err(error) => {
+                if runtime.is_closed() && error != gr_hid::Error::Closed {
+                    if let Some(journal) = &self.journal {
+                        let reason = if matches!(
+                            error,
+                            gr_hid::Error::UncertainDelivery | gr_hid::Error::Deadline
+                        ) {
+                            StreamCloseReason::UncertainDelivery
+                        } else {
+                            StreamCloseReason::ProviderFailure
+                        };
+                        journal.close(reason);
+                    }
+                }
+                (runtime.take_observations(), Some(error))
+            }
         };
         let mut output = false;
         for event in events {
@@ -578,16 +651,23 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
         if let Backend::Native(r) = &mut self.backend {
             if self.selection.target == gr_realization_api::RealizationTarget::LINUX_UINPUT {
                 let result = r.with_sink(|sink| {
-                    self.feedback
-                        .service(sink, D::RETRY_NATIVE_REPLIES, &mut |event| {
+                    self.feedback.service(
+                        sink,
+                        D::RETRY_NATIVE_REPLIES,
+                        self.journal.as_ref(),
+                        &mut |event| {
                             if self.observations.len() == 32 {
                                 self.observations.pop_front();
                                 self.dropped = self.dropped.saturating_add(1);
                             }
                             self.observations.push_back(event);
-                        })
+                        },
+                    )
                 });
                 if result.is_err() {
+                    if let Some(journal) = &self.journal {
+                        journal.close(StreamCloseReason::ProviderFailure);
+                    }
                     r.close();
                 }
                 while let Some(event) = self.observations.pop_front() {
@@ -699,22 +779,44 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
             Backend::Hid { runtime, .. } => runtime.dropped_observations(),
         })
     }
+    pub(crate) fn fail_output_journal(&self) {
+        if let Some(journal) = &self.journal {
+            journal.close(StreamCloseReason::ProviderFailure);
+        }
+    }
+
     pub(crate) fn close(&mut self) {
+        let pending = match &self.backend {
+            Backend::Hid { runtime, .. } => runtime.has_pending_reply(),
+            _ => self.feedback.pending(),
+        };
         self.feedback.clear();
-        match &mut self.backend {
-            Backend::Native(r) => {
-                r.with_sink(ProviderSessionSink::close);
-                r.close();
+        let cleanup_failed = match &mut self.backend {
+            Backend::Native(runtime) => {
+                let failed = runtime.with_sink(|sink| {
+                    sink.close();
+                    sink.close_error.is_some()
+                });
+                runtime.close();
+                failed
             }
-            Backend::Hid { runtime, .. } => {
-                let _ = runtime.close();
-            }
+            Backend::Hid { runtime, .. } => runtime.close().is_err(),
             Backend::Worker { bridge, closed, .. } => {
                 if !*closed {
                     *closed = true;
                     let _ = bridge.close();
                 }
+                false
             }
+        };
+        if let Some(journal) = &self.journal {
+            journal.close(if pending {
+                StreamCloseReason::UncertainDelivery
+            } else if cleanup_failed {
+                StreamCloseReason::ProviderFailure
+            } else {
+                StreamCloseReason::OrderlyClose
+            });
         }
     }
 }

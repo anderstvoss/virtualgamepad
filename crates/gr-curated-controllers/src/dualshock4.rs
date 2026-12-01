@@ -773,8 +773,13 @@ static BT_SURFACE: DualShock4Surface = DualShock4Surface {
     }
     .build(),
 };
-static RETAINED_DUMMY: [TargetRestriction; 2] =
-    [RESTRICTIONS[0], crate::retained::DUMMY_RESTRICTION];
+static RETAINED_DUMMY: [TargetRestriction; 3] = [
+    RESTRICTIONS[0],
+    crate::retained::DUMMY_RESTRICTION,
+    common::DUMMY_JOURNAL_RESTRICTION,
+];
+static USBIP_RESTRICTIONS: [TargetRestriction; 2] =
+    [RESTRICTIONS[0], common::USBIP_JOURNAL_RESTRICTION];
 static USB_SURFACE: DualShock4Surface = DualShock4Surface {
     common: gr_controller_contract::construction::ControllerSurfaceSpec {
         target: RealizationTarget::LINUX_DUMMY_HCD_USB_HID,
@@ -796,7 +801,7 @@ static USBIP_SURFACE: DualShock4Surface = DualShock4Surface {
         axes: &AXES,
         outputs: &HID_OUTPUTS,
         output_kinds: NATIVE_OUTPUT_KINDS,
-        restrictions: &RESTRICTIONS,
+        restrictions: &USBIP_RESTRICTIONS,
         input_topology: &INPUT_TOPOLOGY_WITH_MOTION,
     }
     .build(),
@@ -808,7 +813,7 @@ pub struct DualShock4Definition {
     device_data: Option<DualShock4DeviceData>,
 }
 impl DualShock4Definition {
-    const fn bluetooth() -> Self {
+    pub(crate) const fn bluetooth() -> Self {
         Self {
             bluetooth: true,
             device_data: None,
@@ -1244,6 +1249,8 @@ impl DualShock4Controller {
         self.0.retained_outputs()
     }
 
+    crate::host_output::journal_reads!(0, DualShock4HostCommand);
+
     /// Whether the HID readiness descriptor should also be watched for writability.
     #[must_use]
     pub fn wants_write(&self) -> bool {
@@ -1472,6 +1479,36 @@ pub enum DualShock4HidOutput {
         report_id: Option<u8>,
         raw: Vec<u8>,
     },
+}
+/// Validated native `DualShock 4` effect fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DualShock4HostCommand {
+    pub valid_flags: u8,
+    pub motors: Option<[u8; 2]>,
+    pub lightbar_rgb: Option<[u8; 3]>,
+    pub blink: Option<[u8; 2]>,
+}
+fn journal_command(
+    retained: &crate::retained::DualShock4OutputState,
+    report: &gr_hid::Report,
+) -> (DualShock4HostCommand, Option<u64>) {
+    let bytes = report.payload();
+    let bytes = if report.id() == Some(0x11) {
+        &bytes[2..]
+    } else {
+        bytes
+    };
+    let flags = bytes[0];
+    (
+        DualShock4HostCommand {
+            valid_flags: flags,
+            motors: (flags & 1 != 0).then(|| [bytes[4], bytes[3]]),
+            lightbar_rgb: (flags & 2 != 0).then(|| [bytes[5], bytes[6], bytes[7]]),
+            blink: (flags & 4 != 0).then(|| [bytes[8], bytes[9]]),
+        },
+        Some(retained.revision),
+    )
 }
 fn decode_ds4_hid_output(report_id: Option<u8>, raw: Vec<u8>) -> DualShock4HidOutput {
     if report_id == Some(0x05) && raw.len() >= 5 {
@@ -1772,6 +1809,23 @@ pub fn create_dualshock4(
     Ok(DualShock4Controller(c, device_data))
 }
 impl common::HidDriver for DualShock4Definition {
+    type HostCommand = DualShock4HostCommand;
+    const JOURNAL_LIMITS: Option<crate::host_output::FamilyJournalLimits> =
+        Some(crate::host_output::FamilyJournalLimits {
+            records: 128,
+            bytes: 12288,
+            record_bytes: 144,
+            batch: 32,
+            hid_wire_bytes: 78,
+        });
+
+    fn attach_journal(
+        protocol: &mut Self::Hid,
+        journal: crate::host_output::Journal<Self::HostCommand>,
+    ) {
+        protocol.attach_journal(journal, Some(journal_command));
+    }
+
     fn transition_inputs(previous: &Self::State, next: &mut Self::State) {
         next.transition_inputs(previous);
     }
@@ -1787,8 +1841,11 @@ impl common::HidDriver for DualShock4Definition {
         state.inputs = DualShock4Inputs::default();
     }
 
-    type Hid =
-        common::SnapshotProtocol<DualShock4SessionState, crate::retained::DualShock4OutputState>;
+    type Hid = common::SnapshotProtocol<
+        DualShock4SessionState,
+        crate::retained::DualShock4OutputState,
+        DualShock4HostCommand,
+    >;
     fn hid_identity(&self) -> Result<[u8; 6], ProviderError> {
         common::creation_identity()
     }
@@ -1886,6 +1943,20 @@ impl crate::registry::ControllerFamily for DualShock4Definition {
             ..crate::registry::refusal(
                 RETAINED_DUMMY[1],
                 &[RealizationTarget::LINUX_DUMMY_HCD_USB_HID],
+            )
+        },
+        crate::registry::FamilyOperation {
+            name: "dummy_hcd host output journal",
+            ..crate::registry::refusal(
+                common::DUMMY_JOURNAL_RESTRICTION,
+                &[RealizationTarget::LINUX_DUMMY_HCD_USB_HID],
+            )
+        },
+        crate::registry::FamilyOperation {
+            name: "USB/IP host output journal",
+            ..crate::registry::refusal(
+                common::USBIP_JOURNAL_RESTRICTION,
+                &[RealizationTarget::LINUX_USBIP_USB_AUDIO],
             )
         },
     ];

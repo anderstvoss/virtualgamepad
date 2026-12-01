@@ -1,5 +1,64 @@
 # Pre-alpha API refinement migration
 
+## Alpha 2 VG-2 V2a — in-process host output replay
+
+The DualSense, DualShock 4, Switch Pro, Xbox 360, Xbox Series and Wii Remote
+handles at the ordinary root and in the curated crate add
+`host_output_cursor(&self) -> Result<HostOutputCursor, HostOutputReadError>`
+and
+`read_host_output(&self, cursor: HostOutputCursor, max_batch: usize) -> Result<HostOutputRead<C>, HostOutputReadError>`.
+The HID command type `C` is `DualSenseHostCommand`, `DualShock4HostCommand`,
+`SwitchProHostCommand`, `Infallible`, `XboxSeriesBluetoothRumble`, or
+`WiiRemoteHostCommand`, respectively. The shared
+`HostOutputCommand<C>` also has typed conventional force-feedback upload, play,
+stop and erase commands. Xbox 360's standard UHID personality exposes lifecycle
+and rejection diagnostics. Its conventional force-feedback commands come from uinput.
+
+The root exports the journal envelope, cursor, epoch, counters, terminal
+metadata, and the HID report and diagnostic types. Accepted HID records carry
+decoded native fields and the complete numbered/unnumbered wire bytes. A mixed
+report carries the same original bytes on both the accepted rumble record and
+its immediately following rejection diagnostic. Only the first is counted as
+an accepted command. Wii `0x18` only accepts its shared rumble bit. Its speaker
+data is diagnosed as unsupported, and existing speaker-enable, mute and register
+controls retain their protocol behavior. Rejected reports larger than the
+family's native limit expose report class, ID, wire length and error.
+
+Service the controller as before. Start at sequence 1 with
+`host_output_cursor()`, then save each returned `next_cursor` to continue
+replay. Dropping a read batch detaches the reader without changing the ring.
+When a read returns a `SequenceGap`, it contains no records. The returned cursor
+is already positioned after the missing interval. Independent readers can use
+their saved cursors on the same incarnation, including after controller close.
+A recreated controller has a new epoch. Post-close reads expose the final
+high-water mark, cumulative evicted and unstored positions, and terminal reason.
+Journaling does not change `service()` observations, their drop counter, or the
+purpose of `host_outputs()`. Xbox Series Bluetooth retained revisions now
+advance only when the decoded value changes, including when identical commands
+occupy distinct sequence positions.
+
+The fixed limits apply per controller. Payload bytes include the complete wire
+bytes (charged separately for each mixed record) and the fixed-size typed
+payload. The storage slot count independently bounds record-envelope overhead.
+Read batches are smaller than the ring and copy only the requested retained
+entries. None of the capacities can be configured by callers.
+
+| Family | Records | Payload bytes | Max record bytes | Max read batch | Basis |
+| --- | ---: | ---: | ---: | ---: | --- |
+| DualSense | 128 | 16,384 | 160 | 32 | Up to 78 wire bytes with CRC and padding plus typed common effect, audio, LED and trigger fields. The ring holds four optional-observation batches, with a separate budget for full Bluetooth reports. |
+| DualShock 4 | 128 | 12,288 | 144 | 32 | Up to 78 wire bytes plus typed motor and lightbar data. The smaller decoded payload needs less per-record space than DualSense. |
+| Switch Pro | 128 | 12,288 | 144 | 32 | USB reports reach 64 wire bytes and Bluetooth reports 49. The ring allows room for mixed-report pairs during native report bursts. |
+| Xbox 360 | 64 | 4,096 | 80 | 16 | Conventional evdev effects and UHID diagnostics fit within a smaller fixed-size payload. Standard UHID admits no native output command. |
+| Xbox Series | 64 | 4,096 | 80 | 16 | Bluetooth rumble takes nine wire bytes with four motor magnitudes. Both HID and conventional evdev fit the smaller budget. |
+| Wii Remote | 96 | 8,192 | 112 | 24 | Up to 22 wire bytes, including memory and speaker-sized frames. Room for paired diagnostics alongside rumble and control bursts. |
+
+USB/IP returns `HostOutputReadError::Unsupported` because the worker supports
+retained snapshots without ordered replay. The legacy dummy-hcd gadget also
+returns `Unsupported` because its reverse events lack controller-owned
+acceptance. The journal adds no worker operation or IPC field. Steam remains
+scheduled for V2b. See [ADR-0024](adr/ADR-0024-host-output-stream.md) and the
+[mixed-report decision](https://github.com/anderstvoss/virtualgamepad/issues/344#issuecomment-7180108481).
+
 ## Alpha 2: descriptive realization levels (#408)
 
 `gr_curated_controllers::registry::RealizationTier` variants are renamed
