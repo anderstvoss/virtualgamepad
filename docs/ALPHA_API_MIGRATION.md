@@ -37,6 +37,25 @@ purpose of `host_outputs()`. Xbox Series Bluetooth retained revisions now
 advance only when the decoded value changes, including when identical commands
 occupy distinct sequence positions.
 
+**Reading typed haptics from the journal.** Accepted DualSense commands expose
+`DualSenseHostCommand::trigger_effects()` in right/left order, using the same
+decoder as the HID observation; an unset validity bit is not an Off effect.
+The two optional motor fields already carry the validity-gated motor values.
+`SwitchProHostCommand::rumble()` returns the original words for rumble and
+subcommands, or None for a USB handshake; call `SwitchProRumble::decode()`
+for source-supported intent. Xbox Series Bluetooth records already contain
+the four-channel native `XboxSeriesBluetoothRumble`. For native HID records,
+`HostHidReport::decode_payload()` accepts an existing pure decoder such as
+`DualShock4Rumble::decode`, `XboxSeriesRumble::decode` or
+`WiiRemoteRumble::decode`; it passes the original ID and ID-excluded payload,
+including the DS4 second validity byte. The c4 record types are root-crate
+types, not dependencies of the curated crate.
+`HostForceFeedbackCommand::playback_event()` returns the existing FF
+playback value for Play and Stop only (zero repetitions for Stop), so callers
+can use their family's existing output-event rumble accessor. Upload and erase
+are not playback; uploaded magnitudes remain on the original effect.
+These are pure views and do not change journal admission or physical support.
+
 The fixed limits apply per controller. Payload bytes include the complete wire
 bytes (charged separately for each mixed record) and the fixed-size typed
 payload. The storage slot count independently bounds record-envelope overhead.
