@@ -115,8 +115,8 @@ fn ff_family<D: HidDriver>(driver: D) {
             value,
         }])
     };
-    evdev_poll(&mut session, &record, playback(2));
-    evdev_poll(&mut session, &record, playback(0));
+    let played = evdev_poll(&mut session, &record, playback(2));
+    let stopped = evdev_poll(&mut session, &record, playback(0));
     evdev_poll(
         &mut session,
         &record,
@@ -135,6 +135,26 @@ fn ff_family<D: HidDriver>(driver: D) {
         },
     );
     let effects = session.read_host_output(upload.next_cursor, 5).unwrap();
+    for (record, observed) in effects.records.iter().zip([played, stopped]) {
+        let HostOutputKind::Accepted(HostOutputCommand::ForceFeedback(command)) = &record.kind
+        else {
+            panic!("expected accepted playback");
+        };
+        let event = observed.into_iter().find_map(|event| match event {
+            RawReverseEvent::ForceFeedback(event) => Some(event),
+            _ => None,
+        });
+        assert!(event.is_some());
+        assert_eq!(command.playback_event(), event);
+    }
+    assert_eq!(
+        HostForceFeedbackCommand::Upload { effect }.playback_event(),
+        None
+    );
+    assert_eq!(
+        HostForceFeedbackCommand::Erase { effect_id: 3 }.playback_event(),
+        None
+    );
     let expected = [
         HostForceFeedbackCommand::Play {
             effect,
