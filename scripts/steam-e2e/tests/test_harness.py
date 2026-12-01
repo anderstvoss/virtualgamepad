@@ -147,7 +147,9 @@ class LifecycleTests(unittest.TestCase):
             prior.mkdir()
             (prior/"owner.json").write_text(json.dumps({"labels":["fake-owned"]}))
             visible = [True]
-            attempts = Attempts(path, inspect=lambda _: ([1],[]) if visible[0] else ([],[]))
+            global_live = [False]
+            attempts = Attempts(path, inspect=lambda _: ([1],[]) if visible[0] else ([],[]),
+                                has_live_devices=lambda:global_live[0])
             with self.assertRaisesRegex(Uncertain,"earlier attempt"):
                 attempts.begin("example",resume=True)
             visible[0] = False
@@ -155,6 +157,10 @@ class LifecycleTests(unittest.TestCase):
             self.assertNotEqual(prior,attempt)
             (attempt/"result.json").write_text(json.dumps(
                 {"row":"example","status":"completed","cleanup":{"owned_removed":True}}))
+            global_live[0] = True
+            with self.assertRaisesRegex(Uncertain,"virtual controller is already present"):
+                attempts.begin("example",resume=True)
+            global_live[0] = False
             self.assertIsNone(attempts.begin("example",resume=True))
 
 

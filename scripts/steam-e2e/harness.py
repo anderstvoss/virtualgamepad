@@ -134,10 +134,20 @@ def wait_removed(labels):
     return False
 
 
+def live_virtual():
+    if any(line.startswith("HID_PHYS=virtualgamepad/")
+           for path in Path("/sys/bus/hid/devices").glob("*/uevent")
+           for line in read_text(path).splitlines()):
+        return True
+    return any(re.match(r"virtualgamepad/(?:uinput/|input-lab/uinput/|p[0-9a-f]+/)", read_text(path))
+               for path in Path("/sys/class/input").glob("input*/phys"))
+
+
 class Attempts:
-    def __init__(self, path, inspect=inspect_owned):
+    def __init__(self, path, inspect=inspect_owned, has_live_devices=live_virtual):
         self.path = path
         self.inspect = inspect
+        self.has_live_devices = has_live_devices
 
     def begin(self, row, resume):
         self.path.mkdir(parents=True, exist_ok=True)
@@ -153,12 +163,7 @@ class Attempts:
                 if value["row"] == row and value["status"] == "completed" and value["cleanup"]["owned_removed"]:
                     finished = prior
         # Also reject another harness row's device, including an attempt interrupted before its receipt.
-        live = [line for path in Path("/sys/bus/hid/devices").glob("*/uevent")
-                for line in read_text(path).splitlines()
-                if line.startswith("HID_PHYS=virtualgamepad/")]
-        live += [str(path) for path in Path("/sys/class/input").glob("input*/phys")
-                 if re.match(r"virtualgamepad/(?:uinput/|input-lab/uinput/|p[0-9a-f]+/)", read_text(path))]
-        if live:
+        if self.has_live_devices():
             raise Uncertain("a virtual controller is already present")
         if resume and finished:
             return None
