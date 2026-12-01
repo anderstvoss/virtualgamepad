@@ -989,10 +989,10 @@ fn marker_counts_reject_equal_total_with_loss_and_duplication() {
     assert_eq!(marker_frame_errors(&[900, 127, 129], &stamps), (1, 1));
 }
 
-#[path = "support/marker_source.rs"]
-mod marker_source;
 #[path = "pipewire_live/graph_latency.rs"]
 mod graph_latency;
+#[path = "support/marker_source.rs"]
+mod marker_source;
 
 #[test]
 #[ignore = "requires isolated PipeWire; graph-driven source without blocking client pipes"]
