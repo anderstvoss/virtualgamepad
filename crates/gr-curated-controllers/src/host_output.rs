@@ -112,6 +112,29 @@ pub enum HostForceFeedbackCommand {
     },
 }
 
+impl HostForceFeedbackCommand {
+    /// Return the conventional playback view of an accepted play or stop.
+    /// Upload and erase are not playback. This is a value conversion, not
+    /// a new host observation; all effect fields remain unchanged.
+    #[must_use]
+    pub fn playback_event(&self) -> Option<ForceFeedbackEvent> {
+        match self {
+            Self::Play {
+                effect,
+                repetitions,
+            } => Some(ForceFeedbackEvent::Playback {
+                effect: *effect,
+                repetitions: *repetitions,
+            }),
+            Self::Stop { effect } => Some(ForceFeedbackEvent::Playback {
+                effect: *effect,
+                repetitions: 0,
+            }),
+            Self::Upload { .. } | Self::Erase { .. } => None,
+        }
+    }
+}
+
 /// Semantic refusal within a HID report whose rumble was committed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
