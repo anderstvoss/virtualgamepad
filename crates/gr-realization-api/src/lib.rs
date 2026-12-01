@@ -595,6 +595,111 @@ pub enum ProviderPreflightError {
         path: String,
     },
 }
+/// Shared implementation helpers for Linux provider crates, not the root API.
+#[doc(hidden)]
+pub mod provider_support {
+    use super::{ProviderDiagnostics, ProviderPreflightError, ProviderState, RealizationTarget};
+    use std::io::{Error, ErrorKind};
+
+    /// Preserve the device-node preflight error classification used by both providers.
+    #[must_use]
+    pub fn map_device_node_error(
+        target: RealizationTarget,
+        path: &str,
+        error: &Error,
+    ) -> ProviderPreflightError {
+        match error.kind() {
+            ErrorKind::NotFound => ProviderPreflightError::MissingDeviceNode {
+                target,
+                path: path.into(),
+            },
+            _ => ProviderPreflightError::AccessDenied {
+                target,
+                path: path.into(),
+            },
+        }
+    }
+
+    /// Populate common counters; each provider supplies its own lifecycle/drop metadata.
+    #[must_use]
+    pub const fn basic_diagnostics(
+        state: ProviderState,
+        frames_sent: u64,
+        reverse_events_drained: u64,
+        write_failures: u64,
+        last_error: Option<String>,
+    ) -> ProviderDiagnostics {
+        ProviderDiagnostics {
+            state,
+            frames_sent,
+            reverse_events_drained,
+            write_failures,
+            lifecycle_events: 0,
+            dropped_writes: 0,
+            last_dropped_write: None,
+            last_error,
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{basic_diagnostics, map_device_node_error};
+        use crate::{ProviderDiagnostics, ProviderPreflightError, ProviderState, RealizationTarget};
+        use std::io::{Error, ErrorKind};
+
+        #[test]
+        fn device_node_errors_preserve_target_and_path() {
+            for (target, path) in [
+                (RealizationTarget::LINUX_UINPUT, "/dev/uinput"),
+                (RealizationTarget::LINUX_UHID_USB, "/dev/uhid"),
+                (RealizationTarget::LINUX_UHID_BLUETOOTH, "/dev/uhid"),
+            ] {
+                assert_eq!(
+                    map_device_node_error(target, path, &Error::from(ErrorKind::NotFound)),
+                    ProviderPreflightError::MissingDeviceNode {
+                        target,
+                        path: path.into(),
+                    }
+                );
+                for kind in [
+                    ErrorKind::PermissionDenied,
+                    ErrorKind::Other,
+                    ErrorKind::WouldBlock,
+                ] {
+                    assert_eq!(
+                        map_device_node_error(target, path, &Error::from(kind)),
+                        ProviderPreflightError::AccessDenied {
+                            target,
+                            path: path.into(),
+                        }
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn basic_diagnostics_preserve_counters_and_default_optional_metadata() {
+            assert_eq!(
+                basic_diagnostics(ProviderState::Closed, 7, 11, 3, Some("failure".into())),
+                ProviderDiagnostics {
+                    state: ProviderState::Closed,
+                    frames_sent: 7,
+                    reverse_events_drained: 11,
+                    write_failures: 3,
+                    lifecycle_events: 0,
+                    dropped_writes: 0,
+                    last_dropped_write: None,
+                    last_error: Some("failure".into()),
+                }
+            );
+            assert_eq!(
+                basic_diagnostics(ProviderState::Open, 0, 0, 0, None).last_error,
+                None
+            );
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderOpenRequest {
     pub session: RealizationSessionId,
