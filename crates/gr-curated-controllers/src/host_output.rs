@@ -63,6 +63,18 @@ impl HostHidReport {
         &self.wire
     }
 
+    /// Decode the original ID-excluded payload with a caller-supplied pure decoder.
+    /// The report has already passed journal admission; this does not replay it.
+    #[must_use]
+    pub fn decode_payload<T>(&self, decoder: fn(Option<u8>, &[u8]) -> Option<T>) -> Option<T> {
+        let payload = if self.report_id.is_some() {
+            self.wire.get(1..)?
+        } else {
+            self.wire.as_ref()
+        };
+        decoder(self.report_id, payload)
+    }
+
     fn new(submission: HostHidSubmission, report: &Report) -> Self {
         Self {
             submission,
