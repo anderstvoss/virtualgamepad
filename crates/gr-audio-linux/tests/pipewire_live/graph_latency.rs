@@ -84,7 +84,6 @@ pub(super) fn latency_graph_source_to_library_samples() {
 }
 
 /// Localize graph delivery independently of Session and the library PCM queue.
-
 pub(super) fn latency_graph_direct_control() {
     use std::sync::{Arc, atomic::AtomicU64};
     let blocks = usize::try_from(trial_seconds() * 48_000 / 128).unwrap();
