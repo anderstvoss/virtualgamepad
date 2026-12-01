@@ -1444,51 +1444,7 @@ fn speaker_journal_matches_decoder_at_acceptance_boundary() {
             assert_eq!(command.rumble, payload[0] & 1 != 0);
             assert_eq!(report.wire()[0], id);
             assert_eq!(&report.wire()[1..], payload);
-            match decoded {
-                WiiSpeakerOutput::Enable(control) => assert_eq!(
-                    command.operation,
-                    Operation::SpeakerEnable {
-                        enabled: control.enabled
-                    }
-                ),
-                WiiSpeakerOutput::Mute(control) => assert_eq!(
-                    command.operation,
-                    Operation::SpeakerMute {
-                        muted: control.muted
-                    }
-                ),
-                WiiSpeakerOutput::Configuration { configuration, .. } => assert_eq!(
-                    command.operation,
-                    Operation::SpeakerConfiguration { configuration }
-                ),
-                WiiSpeakerOutput::Data(data) => {
-                    let Operation::SpeakerData {
-                        configuration,
-                        disposition: actual,
-                        enabled,
-                        muted,
-                        length,
-                        samples,
-                        sample_count,
-                    } = command.operation
-                    else {
-                        panic!("speaker data expected");
-                    };
-                    assert_eq!(Some(actual), disposition);
-                    assert_eq!(actual, data.disposition);
-                    assert_eq!(configuration, data.configuration);
-                    assert_eq!(
-                        (enabled, muted, length),
-                        (data.enabled, data.muted, data.length)
-                    );
-                    assert_eq!(usize::from(sample_count), data.samples.len());
-                    assert_eq!(
-                        &samples[..usize::from(sample_count)],
-                        data.samples.as_slice()
-                    );
-                    assert!(samples[usize::from(sample_count)..].iter().all(|&s| s == 0));
-                }
-            }
+            assert_speaker_operation(command, decoded, disposition);
         } else if id == 0x16 {
             assert_eq!(replay.records.len(), 2);
             assert!(matches!(
@@ -1515,9 +1471,70 @@ fn speaker_journal_matches_decoder_at_acceptance_boundary() {
     }
 
     controller.close();
+    assert_fresh_speaker_journal(&packet, &configure);
+}
+
+fn assert_speaker_operation(
+    command: &WiiRemoteHostCommand,
+    decoded: WiiSpeakerOutput,
+    disposition: Option<WiiSpeakerDataDisposition>,
+) {
+    use WiiRemoteHostOperation as Operation;
+
+    match decoded {
+        WiiSpeakerOutput::Enable(control) => assert_eq!(
+            command.operation,
+            Operation::SpeakerEnable {
+                enabled: control.enabled
+            }
+        ),
+        WiiSpeakerOutput::Mute(control) => assert_eq!(
+            command.operation,
+            Operation::SpeakerMute {
+                muted: control.muted
+            }
+        ),
+        WiiSpeakerOutput::Configuration { configuration, .. } => assert_eq!(
+            command.operation,
+            Operation::SpeakerConfiguration { configuration }
+        ),
+        WiiSpeakerOutput::Data(data) => {
+            let Operation::SpeakerData {
+                configuration,
+                disposition: actual,
+                enabled,
+                muted,
+                length,
+                samples,
+                sample_count,
+            } = command.operation
+            else {
+                panic!("speaker data expected");
+            };
+            assert_eq!(Some(actual), disposition);
+            assert_eq!(actual, data.disposition);
+            assert_eq!(configuration, data.configuration);
+            assert_eq!(
+                (enabled, muted, length),
+                (data.enabled, data.muted, data.length)
+            );
+            assert_eq!(usize::from(sample_count), data.samples.len());
+            assert_eq!(
+                &samples[..usize::from(sample_count)],
+                data.samples.as_slice()
+            );
+            assert!(samples[usize::from(sample_count)..].iter().all(|&s| s == 0));
+        }
+    }
+}
+
+fn assert_fresh_speaker_journal(packet: &[u8], configure: &[u8]) {
+    use crate::host_output::{HostOutputCommand, HostOutputKind};
+    use WiiRemoteHostOperation as Operation;
+
     let (mut recreated, other) = create(WiiEepromImage::default());
     let fresh = recreated.host_output_cursor().unwrap();
-    output(&other, 0x18, &packet);
+    output(&other, 0x18, packet);
     recreated.service(&mut |_| {}).unwrap();
     let replay = recreated.read_host_output(fresh, 1).unwrap();
     assert!(matches!(
@@ -1536,4 +1553,29 @@ fn speaker_journal_matches_decoder_at_acceptance_boundary() {
             ..
         })
     ));
+
+    // Configure again and compare the first decoded samples against a fresh
+    // predictor, not just the initially unconfigured disposition.
+    let mut reference = WiiSpeakerDecoder::default();
+    for (id, payload) in [(0x14, &[5][..]), (0x16, configure)] {
+        reference = reference.decode(id, payload).unwrap().0;
+        output(&other, id, payload);
+        recreated.service(&mut |_| {}).unwrap();
+    }
+    let cursor = recreated
+        .read_host_output(replay.next_cursor, 2)
+        .unwrap()
+        .next_cursor;
+    output(&other, 0x18, packet);
+    recreated.service(&mut |_| {}).unwrap();
+    let read = recreated.read_host_output(cursor, 1).unwrap();
+    let HostOutputKind::Accepted(HostOutputCommand::Hid { command, .. }) = &read.records[0].kind
+    else {
+        panic!("accepted speaker data expected");
+    };
+    assert_speaker_operation(
+        command,
+        reference.decode(0x18, packet).unwrap().1,
+        Some(WiiSpeakerDataDisposition::Decoded),
+    );
 }

@@ -374,9 +374,9 @@ impl common::HidDriver for Configured {
             // inline in the command. The envelope includes the command and HID
             // metadata; add the maximum 22 original wire bytes. Use the exact
             // target layout rather than guessing alignment or double-counting samples.
-            record_bytes: std::mem::size_of::<crate::host_output::HostOutputCommand<
-                super::WiiRemoteHostCommand,
-            >>() + 22,
+            record_bytes: std::mem::size_of::<
+                crate::host_output::HostOutputCommand<super::WiiRemoteHostCommand>,
+            >() + 22,
             batch: 24,
             hid_wire_bytes: 22,
         });
