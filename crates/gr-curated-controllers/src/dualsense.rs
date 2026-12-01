@@ -1771,9 +1771,7 @@ impl DualSenseHostCommand {
     /// Decode the (right, left) trigger updates of this accepted command.
     /// An unset validity bit preserves the raw block but means no update, not Off.
     #[must_use]
-    pub fn trigger_effects(
-        &self,
-    ) -> (DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate) {
+    pub fn trigger_effects(&self) -> (DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate) {
         decode_trigger_updates(
             self.valid_flag0,
             self.right_trigger_effect,
