@@ -1292,17 +1292,12 @@ fn wii_hid_journal_preserves_mixed_packets_and_terminal_history() {
     controller.service(&mut |_| {}).unwrap();
     let read = controller.read_host_output(initial, 5).unwrap();
     assert_eq!(read.counters.accepted_commands, 2);
-    assert_eq!(read.records.len(), 5);
+    assert_eq!(read.records.len(), 4);
     for (index, expected, reason) in [
         (
             0,
             memory_write,
             HostHidPartialRejection::WiiMemoryWrite { result: 8 },
-        ),
-        (
-            2,
-            speaker,
-            HostHidPartialRejection::WiiSpeakerDataUnsupported,
         ),
     ] {
         assert_eq!(
@@ -1317,7 +1312,21 @@ fn wii_hid_journal_preserves_mixed_packets_and_terminal_history() {
             if report.wire() == expected && *rejection == reason));
     }
     assert!(matches!(
-        read.records[4].kind,
+        &read.records[2].kind,
+        HostOutputKind::Accepted(HostOutputCommand::Hid {
+            command: WiiRemoteHostCommand {
+                rumble: true,
+                operation: WiiRemoteHostOperation::SpeakerData {
+                    disposition: WiiSpeakerDataDisposition::Empty,
+                    sample_count: 0,
+                    ..
+                },
+            },
+            report,
+        }) if report.wire() == speaker
+    ));
+    assert!(matches!(
+        read.records[3].kind,
         HostOutputKind::Diagnostic(HostOutputDiagnostic::HidRejected { .. })
     ));
     {
@@ -1336,8 +1345,8 @@ fn wii_hid_journal_preserves_mixed_packets_and_terminal_history() {
             .unwrap()
             .events
             .push_back(RawReverseEvent::HidOutput {
-                report_id: Some(0x10),
-                bytes: vec![1],
+                report_id: Some(0x18),
+                bytes: vec![1; 21],
             });
         controller.service(&mut |_| {}).unwrap();
     }
@@ -1361,5 +1370,141 @@ fn wii_hid_journal_preserves_mixed_packets_and_terminal_history() {
     assert!(matches!(
         new_controller.read_host_output(initial, 1),
         Err(HostOutputReadError::EpochMismatch { .. })
+    ));
+}
+
+#[test]
+fn speaker_journal_matches_decoder_at_acceptance_boundary() {
+    use crate::host_output::{HostOutputCommand, HostOutputDiagnostic, HostOutputKind};
+    use WiiRemoteHostOperation as Operation;
+
+    let (mut controller, fake) = create(WiiEepromImage::default());
+    let mut cursor = controller.host_output_cursor().unwrap();
+    let mut decoder = WiiSpeakerDecoder::default();
+    let mut packet = [0x07; 21];
+    packet[0] = (20 << 3) | 1;
+    let mut configure = write(0x51, 1, &[0, 0, 0xd0, 7, 0x40, 0, 0]);
+    configure[0] |= 1;
+    let mut reconfigure = write(0x51, 3, &[0x00, 0x0c]);
+    reconfigure[0] |= 1;
+    let invalid = write(0x51, 9, &[1, 2]);
+
+    // Include a rejected register write between consecutive ADPCM packets and
+    // a fully rejected wire shape. Both must leave the reference state intact.
+    let reports = [
+        (0x18, packet.as_slice(), Some(WiiSpeakerDataDisposition::Unconfigured)),
+        (0x14, &[5][..], None),
+        (0x16, configure.as_slice(), None),
+        (0x18, packet.as_slice(), Some(WiiSpeakerDataDisposition::Decoded)),
+        (0x16, invalid.as_slice(), None),
+        (0x18, &packet[..20], None),
+        (0x18, packet.as_slice(), Some(WiiSpeakerDataDisposition::Decoded)),
+        (0x19, &[5][..], None),
+        (0x18, packet.as_slice(), Some(WiiSpeakerDataDisposition::Muted)),
+        (0x19, &[1][..], None),
+        (0x14, &[1][..], None),
+        (0x18, packet.as_slice(), Some(WiiSpeakerDataDisposition::DecodedWhileDisabled)),
+        (0x16, reconfigure.as_slice(), None),
+        (0x18, packet.as_slice(), Some(WiiSpeakerDataDisposition::DecodedWhileDisabled)),
+    ];
+    for (id, payload, disposition) in reports {
+        let expected = decoder.decode(id, payload);
+        output(&fake, id, payload);
+        controller.service(&mut |_| {}).unwrap();
+        let replay = controller.read_host_output(cursor, 2).unwrap();
+        assert!(replay.gap.is_none());
+        assert_eq!(replay.counters.unstored_positions, 0);
+        assert_eq!(replay.records[0].position.sequence, cursor.next_sequence);
+        cursor = replay.next_cursor;
+
+        if let Some((next, decoded)) = expected {
+            decoder = next;
+            assert_eq!(replay.records.len(), 1);
+            let HostOutputKind::Accepted(HostOutputCommand::Hid { command, report }) =
+                &replay.records[0].kind
+            else {
+                panic!("accepted speaker operation expected");
+            };
+            assert_eq!(command.rumble, payload[0] & 1 != 0);
+            assert_eq!(report.wire()[0], id);
+            assert_eq!(&report.wire()[1..], payload);
+            match decoded {
+                WiiSpeakerOutput::Enable(control) => assert_eq!(
+                    command.operation,
+                    Operation::SpeakerEnable { enabled: control.enabled }
+                ),
+                WiiSpeakerOutput::Mute(control) => assert_eq!(
+                    command.operation,
+                    Operation::SpeakerMute { muted: control.muted }
+                ),
+                WiiSpeakerOutput::Configuration { configuration, .. } => assert_eq!(
+                    command.operation,
+                    Operation::SpeakerConfiguration { configuration }
+                ),
+                WiiSpeakerOutput::Data(data) => {
+                    let Operation::SpeakerData {
+                        configuration,
+                        disposition: actual,
+                        enabled,
+                        muted,
+                        length,
+                        samples,
+                        sample_count,
+                    } = command.operation
+                    else {
+                        panic!("speaker data expected");
+                    };
+                    assert_eq!(Some(actual), disposition);
+                    assert_eq!(actual, data.disposition);
+                    assert_eq!(configuration, data.configuration);
+                    assert_eq!((enabled, muted, length), (data.enabled, data.muted, data.length));
+                    assert_eq!(usize::from(sample_count), data.samples.len());
+                    assert_eq!(&samples[..usize::from(sample_count)], data.samples.as_slice());
+                    assert!(samples[usize::from(sample_count)..].iter().all(|&s| s == 0));
+                }
+            }
+        } else if id == 0x16 {
+            assert_eq!(replay.records.len(), 2);
+            assert!(matches!(
+                &replay.records[0].kind,
+                HostOutputKind::Accepted(HostOutputCommand::Hid {
+                    command: WiiRemoteHostCommand { operation: Operation::Rumble, .. },
+                    ..
+                })
+            ));
+            assert!(matches!(
+                &replay.records[1].kind,
+                HostOutputKind::Diagnostic(HostOutputDiagnostic::HidPartRejected { .. })
+            ));
+        } else {
+            assert_eq!(replay.records.len(), 1);
+            assert!(matches!(
+                &replay.records[0].kind,
+                HostOutputKind::Diagnostic(HostOutputDiagnostic::HidRejected { .. })
+            ));
+        }
+    }
+
+    controller.close();
+    let (mut recreated, other) = create(WiiEepromImage::default());
+    let fresh = recreated.host_output_cursor().unwrap();
+    output(&other, 0x18, &packet);
+    recreated.service(&mut |_| {}).unwrap();
+    let replay = recreated.read_host_output(fresh, 1).unwrap();
+    assert!(matches!(
+        &replay.records[0].kind,
+        HostOutputKind::Accepted(HostOutputCommand::Hid {
+            command: WiiRemoteHostCommand {
+                operation: Operation::SpeakerData {
+                    enabled: false,
+                    muted: false,
+                    disposition: WiiSpeakerDataDisposition::Unconfigured,
+                    sample_count: 0,
+                    ..
+                },
+                ..
+            },
+            ..
+        })
     ));
 }
