@@ -69,6 +69,9 @@ pub struct Xbox360OutputState {
 pub(crate) trait OutputState: Clone + Default {
     fn apply(&mut self, report: &Report) -> Result<(), ReplyError>;
     fn from_native(playback: NativePlayback) -> Self;
+    fn revision(&self) -> Option<u64> {
+        None
+    }
     fn from_worker(_: WorkerOutputs) -> Option<Self> {
         None
     }
@@ -116,6 +119,9 @@ macro_rules! worker_view {
     };
 }
 impl OutputState for DualSenseOutputState {
+    fn revision(&self) -> Option<u64> {
+        Some(self.revision)
+    }
     worker_view!(DualSense);
     fn apply(&mut self, report: &Report) -> Result<(), ReplyError> {
         // Called only after the personality has accepted the exact report shape.

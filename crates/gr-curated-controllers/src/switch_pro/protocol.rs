@@ -3,6 +3,9 @@ use super::{
     SwitchProSpiImage, SwitchProStatus, common, switch_frame, switch_simple_frame,
     switch_subcommand_reply, switch_usb_reply,
 };
+use crate::host_output::{
+    HostHidPartialRejection, HostHidSubmission, HostOutputDiagnostic, Journal,
+};
 use gr_hid::{
     Command, Delivery, Error, Lifecycle, Protocol, Reply, ReplyError, Report, ReportType,
     RequestKind,
@@ -32,6 +35,7 @@ pub(crate) struct SwitchUsbProtocol {
     identity: SwitchProIdentity,
     spi_image: SwitchProSpiImage,
     retained: crate::retained::SwitchProOutputState,
+    journal: Option<Journal<super::SwitchProHostCommand>>,
     state: (SwitchProInputs, SwitchProStatus),
     pub(crate) timer: u8,
     pub(crate) stream_enabled: bool,
@@ -49,6 +53,7 @@ impl SwitchUsbProtocol {
             spi_image,
             state: <(SwitchProInputs, SwitchProStatus)>::default(),
             retained: crate::retained::SwitchProOutputState::default(),
+            journal: None,
             timer: 0,
             stream_enabled: false,
             imu_activation: ImuActivation::Disabled,
@@ -134,6 +139,83 @@ impl SwitchUsbProtocol {
         self.next = Some(now);
         Ok(())
     }
+    fn record(
+        &self,
+        submission: HostHidSubmission,
+        report: &Report,
+        result: Result<(), ReplyError>,
+    ) {
+        use super::{
+            SwitchProHomeLight, SwitchProHostCommand as Command,
+            SwitchProHostSubcommand as Operation, SwitchProRumble,
+        };
+
+        let Some(journal) = &self.journal else { return };
+        if let Err(error) = result {
+            journal.hid_rejected(submission, report, error);
+            return;
+        }
+        let bytes = report.payload();
+        let (command, rejection) = if report.id() == Some(0x80) {
+            (Command::UsbHandshake { command: bytes[0] }, None)
+        } else {
+            let rumble = SwitchProRumble {
+                packet_counter: bytes[0],
+                left: bytes[1..5].try_into().expect("validated motor word"),
+                right: bytes[5..9].try_into().expect("validated motor word"),
+            };
+            if report.id() == Some(0x10) {
+                (Command::Rumble(rumble), None)
+            } else {
+                let subcommand = bytes[9];
+                let arguments = &bytes[10..];
+                let operation = match (subcommand, arguments) {
+                    (0x02, _) => Ok(Operation::DeviceInfo),
+                    (0x03, [mode @ 0x30, ..]) => Ok(Operation::ReportMode { mode: *mode }),
+                    (0x03, [mode @ 0x3f, ..]) if self.is_bluetooth() => {
+                        Ok(Operation::ReportMode { mode: *mode })
+                    }
+                    (0x04, _) => Ok(Operation::TriggerElapsed),
+                    (0x10, [a, b, c, d, length, ..]) => Ok(Operation::SpiRead {
+                        address: u32::from_le_bytes([*a, *b, *c, *d]),
+                        length: *length,
+                    }),
+                    (0x21, _) => Ok(Operation::UsbMcuConfiguration),
+                    (0x30, [mask, ..]) => Ok(Operation::PlayerLights { mask: *mask }),
+                    (0x38, mini_cycle) if mini_cycle.len() >= 5 => {
+                        let mini_cycle: [u8; 5] =
+                            mini_cycle[..5].try_into().expect("checked mini-cycle");
+                        Ok(Operation::HomeLight(SwitchProHomeLight {
+                            brightness: mini_cycle[1] >> 4,
+                            mini_cycle,
+                        }))
+                    }
+                    (0x40, [enabled, ..]) => Ok(Operation::Imu {
+                        enabled: *enabled != 0,
+                    }),
+                    (0x48, [enabled @ (0 | 1), ..]) => Ok(Operation::Vibration {
+                        enabled: *enabled != 0,
+                    }),
+                    (0x03 | 0x10 | 0x30 | 0x38 | 0x40 | 0x48, _) => Err(ReplyError::Invalid),
+                    _ => Err(ReplyError::Unsupported),
+                };
+                match operation {
+                    Ok(operation) => (Command::Subcommand { rumble, operation }, None),
+                    Err(error) => (
+                        Command::Rumble(rumble),
+                        Some(HostHidPartialRejection::SwitchSubcommand { subcommand, error }),
+                    ),
+                }
+            }
+        };
+        journal.hid_accepted(
+            submission,
+            report,
+            command,
+            Some(self.retained.revision),
+            rejection,
+        );
+    }
     fn observation(report: &Report) -> RawReverseEvent {
         RawReverseEvent::HidOutput {
             report_id: report.id(),
@@ -181,13 +263,16 @@ impl Protocol for SwitchUsbProtocol {
             RequestKind::Get { .. } => (Reply::Get(Err(ReplyError::Unsupported)), None),
             RequestKind::Set(report) => {
                 let result = self.process(report, now);
+                self.record(HostHidSubmission::SetReport, report, result);
                 let output = result.is_ok().then(|| Self::observation(report));
                 (Reply::Set(result), output)
             }
         }
     }
     fn output(&mut self, report: Report, now: u64) -> Result<Option<Self::Output>, Error> {
-        if self.process(&report, now) == Err(ReplyError::Busy) {
+        let result = self.process(&report, now);
+        self.record(HostHidSubmission::Output, &report, result);
+        if result == Err(ReplyError::Busy) {
             return Err(Error::Transport);
         }
         Ok(Some(Self::observation(&report)))
@@ -212,11 +297,31 @@ impl Protocol for SwitchUsbProtocol {
             Lifecycle::Open | Lifecycle::Close => {}
         }
 
+        if let Some(journal) = &self.journal {
+            journal.diagnostic(HostOutputDiagnostic::HidLifecycle(event));
+        }
         Some(RawReverseEvent::HidLifecycle(event))
     }
     fn delivered(&mut self, _: &Command, _: Delivery) {}
 }
 impl common::HidDriver for SwitchProDefinition {
+    type HostCommand = super::SwitchProHostCommand;
+    const JOURNAL_LIMITS: Option<crate::host_output::FamilyJournalLimits> =
+        Some(crate::host_output::FamilyJournalLimits {
+            records: 128,
+            bytes: 12288,
+            record_bytes: 144,
+            batch: 32,
+            hid_wire_bytes: 64,
+        });
+
+    fn attach_journal(
+        protocol: &mut Self::Hid,
+        journal: crate::host_output::Journal<Self::HostCommand>,
+    ) {
+        protocol.journal = Some(journal);
+    }
+
     fn transition_inputs(previous: &Self::State, next: &mut Self::State) {
         next.1 = previous.1;
         if next.0.motion != previous.0.motion {

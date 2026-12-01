@@ -1260,3 +1260,106 @@ fn close_drain_retains_timeout_or_service_failure_and_destroys_once() {
         assert_eq!(fake.0.lock().unwrap().closed, 1);
     }
 }
+
+#[test]
+fn wii_hid_journal_preserves_mixed_packets_and_terminal_history() {
+    use crate::host_output::{
+        HostHidPartialRejection, HostOutputCommand, HostOutputDiagnostic, HostOutputKind,
+        HostOutputReadError, StreamCloseReason,
+    };
+    let (mut controller, fake) = create(WiiEepromImage::default());
+    let initial = controller.host_output_cursor().unwrap();
+    let mut memory_write = vec![0; 22];
+    memory_write[..7].copy_from_slice(&[0x16, 1, 0, 0xff, 0xff, 1, 0x42]);
+    let speaker = [&[0x18, 1][..], &[0x42; 20]].concat();
+    for (id, wire) in [
+        (0x16, memory_write.clone()),
+        (0x18, speaker.clone()),
+        (0x11, vec![0x11]),
+    ] {
+        fake.0
+            .lock()
+            .unwrap()
+            .events
+            .push_back(RawReverseEvent::HidSetReportRequest {
+                request_id: u32::from(id),
+                report_id: id,
+                report_type: 1,
+                bytes: wire,
+            });
+        controller.service(&mut |_| {}).unwrap();
+    }
+    controller.service(&mut |_| {}).unwrap();
+    let read = controller.read_host_output(initial, 5).unwrap();
+    assert_eq!(read.counters.accepted_commands, 2);
+    assert_eq!(read.records.len(), 5);
+    for (index, expected, reason) in [
+        (
+            0,
+            memory_write,
+            HostHidPartialRejection::WiiMemoryWrite { result: 8 },
+        ),
+        (
+            2,
+            speaker,
+            HostHidPartialRejection::WiiSpeakerDataUnsupported,
+        ),
+    ] {
+        assert_eq!(
+            read.records[index + 1].position.sequence,
+            read.records[index].position.sequence + 1
+        );
+        assert!(matches!(&read.records[index].kind,
+            HostOutputKind::Accepted(HostOutputCommand::Hid { command: WiiRemoteHostCommand { rumble: true, operation: WiiRemoteHostOperation::Rumble }, report })
+            if report.wire() == expected));
+        assert!(matches!(&read.records[index + 1].kind,
+            HostOutputKind::Diagnostic(HostOutputDiagnostic::HidPartRejected { report, rejection })
+            if report.wire() == expected && *rejection == reason));
+    }
+    assert!(matches!(
+        read.records[4].kind,
+        HostOutputKind::Diagnostic(HostOutputDiagnostic::HidRejected { .. })
+    ));
+    {
+        let record = fake.0.lock().unwrap();
+        for (id, status) in [(0x16, 0), (0x18, 0), (0x11, -22)] {
+            assert!(record.sent.contains(&ProviderFrame::HidSetReportReply {
+                request_id: id,
+                status
+            }));
+        }
+        assert!(record.sent.iter().any(|frame| matches!(frame, ProviderFrame::HidInput { report_id: Some(0x22), bytes } if bytes[2..] == [0x16, 8])));
+    }
+    for _ in 0..256 {
+        fake.0
+            .lock()
+            .unwrap()
+            .events
+            .push_back(RawReverseEvent::HidOutput {
+                report_id: Some(0x10),
+                bytes: vec![1],
+            });
+        controller.service(&mut |_| {}).unwrap();
+    }
+    let gap = controller.read_host_output(read.next_cursor, 1).unwrap();
+    assert_eq!(gap.counters.accepted_commands, 258);
+    assert_eq!(gap.counters.unstored_positions, 0);
+    let lost = gap.gap.unwrap();
+    assert_eq!(lost.first_missing, read.next_cursor.next_sequence);
+    assert_eq!(lost.first_available, gap.oldest_available);
+    assert_eq!(gap.counters.evicted_records, gap.oldest_available - 1);
+    controller.close();
+    controller.close();
+    let replay = controller.read_host_output(gap.next_cursor, 1).unwrap();
+    assert_eq!(replay.records[0].position.sequence, lost.first_available);
+    assert_eq!(
+        replay.terminal.unwrap().reason,
+        StreamCloseReason::OrderlyClose
+    );
+    assert_eq!(fake.0.lock().unwrap().closed, 1);
+    let (new_controller, _) = create(WiiEepromImage::default());
+    assert!(matches!(
+        new_controller.read_host_output(initial, 1),
+        Err(HostOutputReadError::EpochMismatch { .. })
+    ));
+}

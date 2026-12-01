@@ -4,6 +4,7 @@ use super::{
     RawReverseEvent, RealizationSessionId, common, dualsense_feature_responses_with_data,
     dualsense_hid_input_report,
 };
+use crate::host_output::{HostHidSubmission, HostOutputDiagnostic, Journal};
 use gr_hid::{
     Command, Delivery, Error, Lifecycle, Protocol, Reply, ReplyError, Report, ReportType,
     RequestKind,
@@ -15,6 +16,7 @@ pub(crate) struct DualSenseUsbProtocol<
     R: crate::retained::OutputState = crate::retained::DualSenseOutputState,
 > {
     retained: R,
+    journal: Option<Journal<super::DualSenseHostCommand>>,
     features: BTreeMap<NativeHidReportKey, Vec<u8>>,
     sequence: u8,
     next_input: u64,
@@ -36,6 +38,7 @@ impl DualSenseUsbProtocol {
         Self {
             features: dualsense_feature_responses_with_data(identity, data),
             retained: crate::retained::DualSenseOutputState::default(),
+            journal: None,
             sequence: 1,
             next_input: 0,
             active: true,
@@ -73,6 +76,39 @@ impl<R: crate::retained::OutputState> DualSenseUsbProtocol<R> {
             return Err(ReplyError::Invalid);
         }
         Ok(())
+    }
+    fn process_output(
+        &mut self,
+        submission: HostHidSubmission,
+        report: &Report,
+    ) -> (Result<Report, ReplyError>, bool) {
+        let normalized = if self.bluetooth {
+            super::bluetooth::normalized_output(report)
+        } else {
+            Self::accept_output(report).map(|()| report.clone())
+        };
+        let mut retained_failure = false;
+        let result = normalized.and_then(|normalized| {
+            crate::retained::OutputState::apply(&mut self.retained, &normalized)
+                .inspect_err(|_| retained_failure = true)?;
+            if self.bluetooth {
+                self.enhanced = true;
+            }
+            Ok(normalized)
+        });
+        if let Some(journal) = &self.journal {
+            match &result {
+                Ok(normalized) => journal.hid_accepted(
+                    submission,
+                    report,
+                    super::DualSenseHostCommand::decode(normalized),
+                    crate::retained::OutputState::revision(&self.retained),
+                    None,
+                ),
+                Err(error) => journal.hid_rejected(submission, report, *error),
+            }
+        }
+        (result, retained_failure)
     }
     fn decode(report: &Report) -> RawReverseEvent {
         RawReverseEvent::HidOutput {
@@ -167,44 +203,22 @@ impl<R: crate::retained::OutputState> Protocol for DualSenseUsbProtocol<R> {
             }
             RequestKind::Get { .. } => (Reply::Get(Err(ReplyError::Unsupported)), None),
             RequestKind::Set(report) => {
-                let normalized = if self.bluetooth {
-                    super::bluetooth::normalized_output(report)
-                } else {
-                    Self::accept_output(report).map(|()| report.clone())
-                };
-                match normalized.and_then(|normalized| {
-                    crate::retained::OutputState::apply(&mut self.retained, &normalized)?;
-                    Ok(normalized)
-                }) {
-                    Ok(normalized) => {
-                        if self.bluetooth {
-                            self.enhanced = true;
-                        }
-                        (Reply::Set(Ok(())), Some(Self::decode(&normalized)))
-                    }
+                match self.process_output(HostHidSubmission::SetReport, report).0 {
+                    Ok(normalized) => (Reply::Set(Ok(())), Some(Self::decode(&normalized))),
                     Err(error) => (Reply::Set(Err(error)), None),
                 }
             }
         }
     }
     fn output(&mut self, report: Report, _: u64) -> Result<Option<Self::Output>, Error> {
-        // Interrupt output has no acknowledgement. Drop malformed Bluetooth
-        // CRCs without closing the runtime or changing retained output.
-        if self.bluetooth {
-            let Ok(normalized) = super::bluetooth::normalized_output(&report) else {
-                return Ok(None);
-            };
-            crate::retained::OutputState::apply(&mut self.retained, &normalized)
-                .map_err(|_| Error::InvalidState)?;
-            self.enhanced = true;
-            return Ok(Some(Self::decode(&normalized)));
+        let (result, retained_failure) = self.process_output(HostHidSubmission::Output, &report);
+        match result {
+            Ok(normalized) => Ok(Some(Self::decode(&normalized))),
+            Err(_) if retained_failure => Err(Error::InvalidState),
+            Err(_) if self.bluetooth => Ok(None),
+            // Preserve the USB compatibility observation for invalid reports.
+            Err(_) => Ok(Some(Self::decode(&report))),
         }
-        // Keep the USB path's existing unknown-output observation policy.
-        if Self::accept_output(&report).is_ok() {
-            crate::retained::OutputState::apply(&mut self.retained, &report)
-                .map_err(|_| Error::InvalidState)?;
-        }
-        Ok(Some(Self::decode(&report)))
     }
     fn lifecycle(&mut self, event: Lifecycle, now: u64) -> Option<Self::Output> {
         match event {
@@ -221,12 +235,32 @@ impl<R: crate::retained::OutputState> Protocol for DualSenseUsbProtocol<R> {
             Lifecycle::Open | Lifecycle::Close => {}
         }
 
+        if let Some(journal) = &self.journal {
+            journal.diagnostic(HostOutputDiagnostic::HidLifecycle(event));
+        }
         Some(RawReverseEvent::HidLifecycle(event))
     }
     fn delivered(&mut self, _: &Command, _: Delivery) {}
 }
 
 impl common::HidDriver for DualSenseDefinition {
+    type HostCommand = crate::dualsense::DualSenseHostCommand;
+    const JOURNAL_LIMITS: Option<crate::host_output::FamilyJournalLimits> =
+        Some(crate::host_output::FamilyJournalLimits {
+            records: 128,
+            bytes: 16384,
+            record_bytes: 160,
+            batch: 32,
+            hid_wire_bytes: 78,
+        });
+
+    fn attach_journal(
+        protocol: &mut Self::Hid,
+        journal: crate::host_output::Journal<Self::HostCommand>,
+    ) {
+        protocol.journal = Some(journal);
+    }
+
     fn transition_inputs(previous: &Self::State, next: &mut Self::State) {
         next.transition_inputs(previous);
     }

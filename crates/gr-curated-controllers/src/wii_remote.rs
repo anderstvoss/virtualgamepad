@@ -573,6 +573,51 @@ mod tests {
     }
 }
 
+/// Native Wii Remote operation committed from an output report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WiiRemoteHostCommand {
+    pub rumble: bool,
+    pub operation: WiiRemoteHostOperation,
+}
+
+/// Accepted part of a Wii Remote report alongside its shared rumble bit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WiiRemoteHostOperation {
+    Rumble,
+    PlayerLeds {
+        leds: [bool; 4],
+    },
+    ReportMode {
+        mode: u8,
+        continuous: bool,
+    },
+    Infrared {
+        channel: u8,
+        enabled: bool,
+    },
+    SpeakerEnable {
+        enabled: bool,
+    },
+    SpeakerMute {
+        muted: bool,
+    },
+    RequestStatus,
+    MemoryWrite {
+        space: u8,
+        slave: u8,
+        address: u16,
+        length: u8,
+    },
+    MemoryRead {
+        space: u8,
+        slave: u8,
+        address: u16,
+        length: u16,
+    },
+}
+
 mod definition;
 pub use definition::{BLUETOOTH, TOPOLOGY, UINPUT, WiiRemoteDefinition};
 

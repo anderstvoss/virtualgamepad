@@ -243,6 +243,7 @@ impl TargetAwareControllerDriver for SteamController2026Definition {
     }
 }
 impl crate::common::HidDriver for SteamController2026Definition {
+    type HostCommand = std::convert::Infallible;
     type Hid = super::codec::SteamHidProtocol;
 
     fn neutralize_state(state: &mut Self::State) {

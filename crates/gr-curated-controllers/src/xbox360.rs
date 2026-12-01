@@ -346,7 +346,7 @@ static DUMMY_HCD_RESTRICTIONS: [TargetRestriction; 4] = [
         reason: "this best-effort USB attachment is curated standard HID, not the proprietary Xbox USB protocol",
     },
 ];
-static USBIP_RESTRICTIONS: [TargetRestriction; 3] = [
+static USBIP_RESTRICTIONS: [TargetRestriction; 4] = [
     STANDARD_HID_IDENTITY_RESTRICTION,
     TargetRestriction {
         feature: "chatpad",
@@ -356,6 +356,7 @@ static USBIP_RESTRICTIONS: [TargetRestriction; 3] = [
         feature: "XInput/xpad protocol",
         reason: "this functional USB attachment uses standard HID, not the proprietary Xbox USB protocol",
     },
+    common::USBIP_JOURNAL_RESTRICTION,
 ];
 static RESTRICTIONS: [TargetRestriction; 3] = [
     common::FEEDBACK_RESTRICTION,
@@ -545,12 +546,13 @@ static HID_SURFACE: Xbox360Surface = Xbox360Surface {
     }
     .build(),
 };
-static RETAINED_DUMMY: [TargetRestriction; 5] = [
+static RETAINED_DUMMY: [TargetRestriction; 6] = [
     DUMMY_HCD_RESTRICTIONS[0],
     DUMMY_HCD_RESTRICTIONS[1],
     DUMMY_HCD_RESTRICTIONS[2],
     DUMMY_HCD_RESTRICTIONS[3],
     crate::retained::DUMMY_RESTRICTION,
+    common::DUMMY_JOURNAL_RESTRICTION,
 ];
 static DUMMY_HCD_SURFACE: Xbox360Surface = Xbox360Surface {
     common: gr_controller_contract::construction::ControllerSurfaceSpec {
@@ -770,6 +772,8 @@ impl Xbox360Controller {
     pub fn host_outputs(&self) -> Result<crate::retained::Xbox360OutputState, ControlError> {
         self.0.retained_outputs()
     }
+
+    crate::host_output::journal_reads!(0, std::convert::Infallible);
 
     /// Whether the HID readiness descriptor should also be watched for writability.
     #[must_use]
@@ -1064,6 +1068,23 @@ pub fn create_xbox360_usb_worker(
 }
 
 impl common::HidDriver for Xbox360Definition {
+    type HostCommand = std::convert::Infallible;
+    const JOURNAL_LIMITS: Option<crate::host_output::FamilyJournalLimits> =
+        Some(crate::host_output::FamilyJournalLimits {
+            records: 64,
+            bytes: 4096,
+            record_bytes: 80,
+            batch: 16,
+            hid_wire_bytes: 0,
+        });
+
+    fn attach_journal(
+        protocol: &mut Self::Hid,
+        journal: crate::host_output::Journal<Self::HostCommand>,
+    ) {
+        protocol.attach_journal(journal, None);
+    }
+
     fn transition_inputs(previous: &Self::State, next: &mut Self::State) {
         next.status = previous.status;
     }
@@ -1170,6 +1191,20 @@ impl crate::registry::ControllerFamily for Xbox360Definition {
             name: "USB/IP XInput/xpad protocol",
             ..crate::registry::refusal(
                 USBIP_RESTRICTIONS[2],
+                &[RealizationTarget::LINUX_USBIP_USB_AUDIO],
+            )
+        },
+        crate::registry::FamilyOperation {
+            name: "dummy_hcd host output journal",
+            ..crate::registry::refusal(
+                common::DUMMY_JOURNAL_RESTRICTION,
+                &[RealizationTarget::LINUX_DUMMY_HCD_USB_HID],
+            )
+        },
+        crate::registry::FamilyOperation {
+            name: "USB/IP host output journal",
+            ..crate::registry::refusal(
+                common::USBIP_JOURNAL_RESTRICTION,
                 &[RealizationTarget::LINUX_USBIP_USB_AUDIO],
             )
         },

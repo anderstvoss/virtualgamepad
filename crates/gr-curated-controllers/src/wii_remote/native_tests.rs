@@ -542,3 +542,68 @@ fn native_battery_metadata_is_separate_from_inputs_and_live_attachment() {
     assert_eq!(closed.len(), record.requests.len());
     assert_eq!(closed.len(), record.closed.len());
 }
+
+#[test]
+fn wii_uinput_journal_records_acknowledged_force_feedback() {
+    use crate::host_output::{HostForceFeedbackCommand, HostOutputCommand, HostOutputKind};
+    let factory = Factory::default();
+    let mut controller = create(&factory);
+    let cursor = controller.host_output_cursor().unwrap();
+    let effect = RumbleEffect {
+        id: 3,
+        strong: 400,
+        weak: 0,
+        length_ms: 50,
+        delay_ms: 0,
+        trigger_button: 0,
+        trigger_interval_ms: 0,
+    };
+    factory.0.lock().unwrap().events.extend([
+        RawReverseEvent::ForceFeedbackUpload {
+            request_id: 99,
+            effect: ForceFeedbackEffect::Rumble(effect),
+        },
+        RawReverseEvent::Evdev(vec![EvdevEvent {
+            event_type: 21,
+            code: 3,
+            value: 1,
+        }]),
+        RawReverseEvent::ForceFeedbackErase {
+            request_id: 100,
+            effect_id: 3,
+        },
+    ]);
+    for _ in 0..4 {
+        controller.service(&mut |_| {}).unwrap();
+    }
+    controller.close();
+    let read = controller.read_host_output(cursor, 3).unwrap();
+    assert_eq!(read.counters.accepted_commands, 3);
+    assert!(
+        matches!(read.records[0].kind, HostOutputKind::Accepted(HostOutputCommand::ForceFeedback(HostForceFeedbackCommand::Upload { effect: actual })) if actual == effect)
+    );
+    assert!(
+        matches!(read.records[1].kind, HostOutputKind::Accepted(HostOutputCommand::ForceFeedback(HostForceFeedbackCommand::Play { effect: actual, repetitions: 1 })) if actual == effect)
+    );
+    assert!(matches!(
+        read.records[2].kind,
+        HostOutputKind::Accepted(HostOutputCommand::ForceFeedback(
+            HostForceFeedbackCommand::Erase { effect_id: 3 }
+        ))
+    ));
+    let frames = &factory.0.lock().unwrap().frames;
+    assert!(frames.contains(&(
+        0,
+        ProviderFrame::ForceFeedbackUploadReply {
+            request_id: 99,
+            status: 0
+        }
+    )));
+    assert!(frames.contains(&(
+        0,
+        ProviderFrame::ForceFeedbackEraseReply {
+            request_id: 100,
+            status: 0
+        }
+    )));
+}
