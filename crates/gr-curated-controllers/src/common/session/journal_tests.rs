@@ -237,8 +237,7 @@ fn assert_hid_payload<C>(
     payload: &[u8],
     wire: &[u8],
 ) {
-    let HostOutputKind::Accepted(HostOutputCommand::Hid { report, .. }) = &record.kind
-    else {
+    let HostOutputKind::Accepted(HostOutputCommand::Hid { report, .. }) = &record.kind else {
         panic!("expected accepted native report");
     };
     assert_eq!(
