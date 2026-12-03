@@ -2491,6 +2491,7 @@ pub const fn frames_sent(&self) -> u64
 pub const fn reverse_events_drained(&self) -> u64
 pub const fn write_failures(&self) -> u64
 pub const fn lifecycle_events(&self) -> u64
+pub const fn dropped_writes(&self) -> u64
 pub const fn dropped_output_events(&self) -> u64
 pub fn last_error(&self) -> Option<&str>
 ```

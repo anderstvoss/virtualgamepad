@@ -137,7 +137,10 @@ advertise neither readiness nor deadlines, matching terminal HID sessions.
 Curated evdev completes its bounded consumed request batch before invoking
 optional observers, matching HID's separation. Up to 32 observations survive;
 eviction increments `dropped_output_events`. A slow callback still delays the
-next cycle, so callbacks must copy bounded data and return promptly. The library
+next cycle, so callbacks must copy bounded data and return promptly. The public
+`ControllerDiagnostics::dropped_writes()` counter tracks an earlier stage,
+where the provider discards malformed, unacknowledged host writes without failing
+the session. Both counters remain available after close. The library
 starts no executor. A single owner can service multiple controllers; editing,
 encoding and callback execution must not contain unbounded application work.
 The demo uses the explicit service API with worker-exclusive controller ownership

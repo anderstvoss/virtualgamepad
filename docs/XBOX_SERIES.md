@@ -168,8 +168,10 @@ This can occur with an Xbox Series Bluetooth-bus UHID controller bound to
 xpadneo when Steam or SDL opens its hidraw node through HIDAPI. xpadneo
 presents the HID identity `045e:028e`, which selects the Xbox 360 HIDAPI
 driver. The tester receives no input. Steam Ping sends eight-byte writes with
-report ID 0. Provider diagnostics count these as `dropped_writes` and retain
-event type 6, report ID 0, and length 8 for the last drop.
+report ID 0. Read the count through `controller.diagnostics().dropped_writes()`
+on the ordinary-root controller, including after close. `dropped_output_events()`
+counts losses from the optional application observation queue. The provider also
+retains event type 6, report ID 0, and length 8 for the last drop.
 
 The virtual controller stays open after these writes. The normal xpadneo
 configuration and the stock `microsoft` driver both decoded controls in Steam
