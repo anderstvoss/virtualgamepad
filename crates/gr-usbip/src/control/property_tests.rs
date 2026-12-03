@@ -583,3 +583,119 @@ proptest! {
         }
     }
 }
+
+// Fixed boundary cases the random generators above rarely reach.
+
+/// The handler's HID report bound on `wLength`, shared by `GET_REPORT` and
+/// `SET_REPORT` (see `ControlState::handle`).
+const REPORT_BOUND: u16 = 4096;
+
+fn configured(profile: &Profile) -> ControlState {
+    let mut state = ControlState::default();
+    assert_eq!(
+        state.handle(profile, [0, 9, 1, 0, 0, 0, 0, 0], &[]),
+        Completion::Data(Vec::new()),
+    );
+    state
+}
+
+/// The report ID the profile's wire format requires: numbered profiles must
+/// name a non-zero ID, unnumbered profiles must use zero.
+fn wire_id(profile: &Profile) -> u8 {
+    u8::from(profile.numbered_reports())
+}
+
+#[test]
+fn get_report_accepts_the_length_bound_and_stalls_one_past_it() {
+    for profile in usb_profiles() {
+        let mut state = configured(&profile);
+        let id = wire_id(&profile);
+        let accepted = with_length([0xa1, 1, id, 1, 3, 0, 0, 0], REPORT_BOUND);
+        assert_eq!(
+            state.handle(&profile, accepted, &[]),
+            Completion::Hid(RequestKind::Get {
+                kind: ReportType::Input,
+                id: (id != 0).then_some(id),
+            }),
+        );
+        let rejected = with_length(accepted, REPORT_BOUND + 1);
+        assert_eq!(state.handle(&profile, rejected, &[]), Completion::Stall);
+        let empty = with_length(accepted, 0);
+        assert_eq!(state.handle(&profile, empty, &[]), Completion::Stall);
+    }
+}
+
+#[test]
+fn set_report_accepts_the_length_bound_and_stalls_one_past_it() {
+    for profile in usb_profiles() {
+        let mut state = configured(&profile);
+        let id = wire_id(&profile);
+        let numbered = profile.numbered_reports();
+        for (length, accepted) in [(REPORT_BOUND, true), (REPORT_BOUND + 1, false)] {
+            let mut payload = vec![0x5a; usize::from(length)];
+            if numbered {
+                payload[0] = id;
+            }
+            let setup = with_length([0x21, 9, id, 2, 3, 0, 0, 0], length);
+            let expected = if accepted {
+                Completion::Hid(RequestKind::Set(
+                    Report::from_wire(ReportType::Output, numbered, &payload).unwrap(),
+                ))
+            } else {
+                Completion::Stall
+            };
+            assert_eq!(
+                state.handle(&profile, setup, &payload),
+                expected,
+                "SET_REPORT wLength {length}",
+            );
+        }
+    }
+}
+
+#[test]
+fn in_requests_carrying_a_payload_stall_without_changing_state() {
+    for profile in usb_profiles() {
+        let mut state = configured(&profile);
+        let before = StateSnapshot::of(&state);
+        // Valid IN requests in every other respect: GET_DESCRIPTOR(device),
+        // GET_CONFIGURATION and GET_REPORT.
+        for setup in [
+            [0x80, 6, 0, 1, 0, 0, 18, 0],
+            [0x80, 8, 0, 0, 0, 0, 1, 0],
+            [0xa1, 1, wire_id(&profile), 1, 3, 0, 64, 0],
+        ] {
+            assert_ne!(state.handle(&profile, setup, &[]), Completion::Stall);
+            assert_eq!(state.handle(&profile, setup, &[0]), Completion::Stall);
+            assert_eq!(StateSnapshot::of(&state), before);
+        }
+    }
+}
+
+#[test]
+fn set_configuration_clears_selected_alternate_settings() {
+    for profile in usb_profiles() {
+        for configuration in [0_u8, 1] {
+            let mut state = configured(&profile);
+            for interface in [1_u8, 2] {
+                assert_eq!(
+                    state.handle(&profile, [1, 11, 1, 0, interface, 0, 0, 0], &[]),
+                    Completion::Data(Vec::new()),
+                );
+            }
+            assert!(state.playback_active() && state.microphone_active());
+            assert_eq!(
+                state.handle(&profile, [0, 9, configuration, 0, 0, 0, 0, 0], &[]),
+                Completion::Data(Vec::new()),
+            );
+            assert_eq!(
+                StateSnapshot::of(&state),
+                StateSnapshot {
+                    configuration,
+                    alternate: [0; 4],
+                },
+            );
+            assert!(!state.playback_active() && !state.microphone_active());
+        }
+    }
+}
