@@ -251,7 +251,8 @@ fn native_target<D: HidDriver>(
         prepared,
     )
     .unwrap();
-    (ControllerSession::native(runtime), record)
+    let journal = ControllerSession::<D>::native_journal(RealizationTarget::LINUX_UINPUT).unwrap();
+    (ControllerSession::native(runtime, journal), record)
 }
 fn native_retention<D: HidDriver>(
     driver: D,

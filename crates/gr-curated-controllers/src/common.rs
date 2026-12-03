@@ -1,14 +1,13 @@
 mod feedback;
 pub(crate) mod host_output_journal;
-#[allow(dead_code)] // Opt-in typed resource seam; first production consumer is Wii.
 pub(crate) mod resources;
 mod snapshot;
 pub(crate) use snapshot::{SnapshotProtocol, logical_input};
 mod session;
 #[cfg(test)]
 pub(crate) mod session_tests;
-#[allow(dead_code)] // Internal opt-in seam; first production consumer is Wii.
 pub(crate) mod topology;
+pub(crate) mod uhid_drain;
 use crate::CreationOptions;
 use gr_controller_contract::{
     CommitError, ControlError, DpadDirection, FaceButton, PreparedRealization,
@@ -39,6 +38,17 @@ pub(crate) const FEEDBACK_RESTRICTION: gr_controller_contract::TargetRestriction
         reason: "curated evdev policy accepts 64 replayable rumble effects but does not implement button-triggered playback",
     };
 
+pub(crate) const USBIP_JOURNAL_RESTRICTION: gr_controller_contract::TargetRestriction =
+    gr_controller_contract::TargetRestriction {
+        feature: "host output journal",
+        reason: "the USB/IP worker control protocol carries retained snapshots only, without ordered replay",
+    };
+pub(crate) const DUMMY_JOURNAL_RESTRICTION: gr_controller_contract::TargetRestriction =
+    gr_controller_contract::TargetRestriction {
+        feature: "host output journal",
+        reason: "the legacy gadget path does not provide controller-owned reverse command acceptance",
+    };
+
 pub(crate) const EV_SYN: u16 = 0;
 pub(crate) const EV_KEY: u16 = 1;
 pub(crate) const EV_ABS: u16 = 3;
@@ -62,6 +72,7 @@ pub(crate) fn injected_native<D: HidDriver>(
     let prepared = prepare_realization(&driver, target).map_err(|error| ProviderError::Open {
         reason: error.to_string(),
     })?;
+    let journal = ControllerSession::<D>::native_journal(target)?;
     ControllerRuntime::new(
         driver,
         ProviderSessionSink {
@@ -72,10 +83,10 @@ pub(crate) fn injected_native<D: HidDriver>(
         },
         prepared,
     )
-    .map(ControllerSession::native)
     .map_err(|error| ProviderError::Open {
         reason: error.to_string(),
     })
+    .map(|runtime| ControllerSession::native(runtime, journal))
 }
 
 pub(crate) const fn face_index(button: FaceButton) -> usize {
@@ -438,6 +449,7 @@ fn create_labeled<D: HidDriver>(
     if matches!(&request.realization, NativeControllerRealization::Uhid(_)) {
         return ControllerSession::hid(driver, request, restored);
     }
+    let journal = ControllerSession::<D>::native_journal(options.target)?;
     let mut association = crate::ControllerAssociation::requested(&request.realization);
     let session = driver.open_native(request, &mut association)?;
     association.observed_host_path = session.host_path();
@@ -451,10 +463,10 @@ fn create_labeled<D: HidDriver>(
         },
         prepared,
     )
-    .map(|runtime| ControllerSession::native(runtime).with_association(association))
     .map_err(|error| ProviderError::Open {
         reason: error.to_string(),
     })
+    .map(|runtime| ControllerSession::native(runtime, journal).with_association(association))
 }
 
 pub(crate) fn hid_realization(

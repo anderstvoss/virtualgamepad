@@ -13,6 +13,7 @@ macro_rules! retained_case {
             };
             let (mut controller, record) = make();
             let (mut sibling, sibling_record) = make();
+            let cursor = controller.host_output_cursor().unwrap();
             let initial: crate::$view = controller.host_outputs().unwrap();
             assert_eq!(initial.revision, 0);
             assert!(initial.evdev_rumble.is_none());
@@ -29,7 +30,16 @@ macro_rules! retained_case {
             for _ in 0..4 { controller.service(&mut |_| {}).unwrap(); }
             assert_eq!(controller.host_outputs().unwrap(), retained);
             assert_eq!(sibling.host_outputs().unwrap().revision, 0);
+            let replay = controller.read_host_output(cursor, 1).unwrap();
+            assert_eq!(replay.counters.accepted_commands, 2);
+            assert!(matches!(replay.records[0].kind, crate::HostOutputKind::Accepted(crate::HostOutputCommand::ForceFeedback(crate::HostForceFeedbackCommand::Upload { .. }))));
+            let next = replay.next_cursor;
+            drop(replay);
             controller.close(); controller.close();
+            let replay = controller.read_host_output(next, 1).unwrap();
+            assert!(matches!(replay.records[0].kind, crate::HostOutputKind::Accepted(crate::HostOutputCommand::ForceFeedback(crate::HostForceFeedbackCommand::Play { repetitions: 2, .. }))));
+            assert_eq!(replay.terminal.unwrap().reason, crate::StreamCloseReason::OrderlyClose);
+            assert!(matches!(sibling.read_host_output(next, 1), Err(crate::HostOutputReadError::EpochMismatch { .. })));
             assert_eq!(controller.host_outputs().unwrap(), retained);
             assert_eq!(record.lock().unwrap().closes, 1);
             sibling.service(&mut |_| {}).unwrap();

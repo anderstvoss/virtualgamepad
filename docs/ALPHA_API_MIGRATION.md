@@ -1,5 +1,90 @@
 # Pre-alpha API refinement migration
 
+## Provider dropped writes
+
+The ordinary-root `ControllerDiagnostics` adds
+`pub const fn dropped_writes(&self) -> u64`. It exposes the provider count of
+discarded malformed, unacknowledged host writes and retains it after close.
+`dropped_output_events()` continues to count lost optional application observations.
+
+## Alpha 2 VG-2 V2a — in-process host output replay
+
+The DualSense, DualShock 4, Switch Pro, Xbox 360, Xbox Series and Wii Remote
+handles at the ordinary root and in the curated crate add
+`host_output_cursor(&self) -> Result<HostOutputCursor, HostOutputReadError>`
+and
+`read_host_output(&self, cursor: HostOutputCursor, max_batch: usize) -> Result<HostOutputRead<C>, HostOutputReadError>`.
+The HID command type `C` is `DualSenseHostCommand`, `DualShock4HostCommand`,
+`SwitchProHostCommand`, `Infallible`, `XboxSeriesBluetoothRumble`, or
+`WiiRemoteHostCommand`, respectively. The shared
+`HostOutputCommand<C>` also has typed conventional force-feedback upload, play,
+stop and erase commands. Xbox 360's standard UHID personality exposes lifecycle
+and rejection diagnostics. Its conventional force-feedback commands come from uinput.
+
+The root exports the journal envelope, cursor, epoch, counters, terminal
+metadata, and the HID report and diagnostic types. Accepted HID records carry
+decoded native fields and the complete numbered/unnumbered wire bytes. A mixed
+report carries the same original bytes on both the accepted rumble record and
+its immediately following rejection diagnostic. Only the first is counted as
+an accepted command. Wii `0x18` only accepts its shared rumble bit. Its speaker
+data is diagnosed as unsupported, and existing speaker-enable, mute and register
+controls retain their protocol behavior. Rejected reports larger than the
+family's native limit expose report class, ID, wire length and error.
+
+Service the controller as before. Start at sequence 1 with
+`host_output_cursor()`, then save each returned `next_cursor` to continue
+replay. Dropping a read batch detaches the reader without changing the ring.
+When a read returns a `SequenceGap`, it contains no records. The returned cursor
+is already positioned after the missing interval. Independent readers can use
+their saved cursors on the same incarnation, including after controller close.
+A recreated controller has a new epoch. Post-close reads expose the final
+high-water mark, cumulative evicted and unstored positions, and terminal reason.
+Journaling does not change `service()` observations, their drop counter, or the
+purpose of `host_outputs()`. Xbox Series Bluetooth retained revisions now
+advance only when the decoded value changes, including when identical commands
+occupy distinct sequence positions.
+
+**Reading typed haptics from the journal.** Accepted DualSense commands expose
+`DualSenseHostCommand::trigger_effects()` in right/left order, using the same
+decoder as the HID observation; an unset validity bit is not an Off effect.
+The two optional motor fields already carry the validity-gated motor values.
+`SwitchProHostCommand::rumble()` returns the original words for rumble and
+subcommands, or None for a USB handshake; call `SwitchProRumble::decode()`
+for source-supported intent. Xbox Series Bluetooth records already contain
+the four-channel native `XboxSeriesBluetoothRumble`. For native HID records,
+`HostHidReport::decode_payload()` accepts an existing pure decoder such as
+`DualShock4Rumble::decode`, `XboxSeriesRumble::decode` or
+`WiiRemoteRumble::decode`; it passes the original ID and ID-excluded payload,
+including the DS4 second validity byte. The c4 record types are root-crate
+types, not dependencies of the curated crate.
+`HostForceFeedbackCommand::playback_event()` returns the existing FF
+playback value for Play and Stop only (zero repetitions for Stop), so callers
+can use their family's existing output-event rumble accessor. Upload and erase
+are not playback; uploaded magnitudes remain on the original effect.
+These are pure views and do not change journal admission or physical support.
+
+The fixed limits apply per controller. Payload bytes include the complete wire
+bytes (charged separately for each mixed record) and the fixed-size typed
+payload. The storage slot count independently bounds record-envelope overhead.
+Read batches are smaller than the ring and copy only the requested retained
+entries. None of the capacities can be configured by callers.
+
+| Family | Records | Payload bytes | Max record bytes | Max read batch | Basis |
+| --- | ---: | ---: | ---: | ---: | --- |
+| DualSense | 128 | 16,384 | 160 | 32 | Up to 78 wire bytes with CRC and padding plus typed common effect, audio, LED and trigger fields. The ring holds four optional-observation batches, with a separate budget for full Bluetooth reports. |
+| DualShock 4 | 128 | 12,288 | 144 | 32 | Up to 78 wire bytes plus typed motor and lightbar data. The smaller decoded payload needs less per-record space than DualSense. |
+| Switch Pro | 128 | 12,288 | 144 | 32 | USB reports reach 64 wire bytes and Bluetooth reports 49. The ring allows room for mixed-report pairs during native report bursts. |
+| Xbox 360 | 64 | 4,096 | 80 | 16 | Conventional evdev effects and UHID diagnostics fit within a smaller fixed-size payload. Standard UHID admits no native output command. |
+| Xbox Series | 64 | 4,096 | 80 | 16 | Bluetooth rumble takes nine wire bytes with four motor magnitudes. Both HID and conventional evdev fit the smaller budget. |
+| Wii Remote | 96 | 8,192 | `size_of::<HostOutputCommand<WiiRemoteHostCommand>>() + 22` | 24 | Up to 22 original wire bytes; the command stores 40 inline `i16` samples (80 bytes) plus configuration, disposition and HID metadata. The target-layout expression is the exact maximum command charge; the byte budget may evict before the record-count limit. |
+
+USB/IP returns `HostOutputReadError::Unsupported` because the worker supports
+retained snapshots without ordered replay. The legacy dummy-hcd gadget also
+returns `Unsupported` because its reverse events lack controller-owned
+acceptance. The journal adds no worker operation or IPC field. Steam remains
+scheduled for V2b. See [ADR-0024](adr/ADR-0024-host-output-stream.md) and the
+[mixed-report decision](https://github.com/anderstvoss/virtualgamepad/issues/344#issuecomment-7180108481).
+
 ## Alpha 2: descriptive realization levels (#408)
 
 `gr_curated_controllers::registry::RealizationTier` variants are renamed
@@ -977,7 +1062,25 @@ records. No ordinary-root API removal or addition, no changed retained outputs,
 and no journal, playback or transport API. Decode is a pure value transition;
 callers must advance it at the later journal acceptance boundary. Do not treat
 optional raw observations as an authoritative stream. Wii supporting snapshot:
-23 → 30 items; root and Steam unchanged.
+23 → 30 items; root and Steam unchanged at this decode-only step.
+
+### Wii speaker S1 journal (Alpha 2, #158 / #344 / #365)
+
+`WiiRemoteHostOperation` adds `SpeakerConfiguration { configuration }` and
+`SpeakerData { configuration, disposition, enabled, muted, length, samples,
+sample_count }`. Samples are inline `[i16; 40]`; only the first `sample_count`
+are valid. Both command types retain `Copy`, and the HID envelope retains the
+original bytes and shared rumble bit. The root additionally re-exports
+`WiiSpeakerConfiguration`, `WiiSpeakerDataDisposition`, and `WiiSpeakerFormat`.
+`HostHidPartialRejection::WiiSpeakerDataUnsupported` is replaced by
+`WiiSpeakerDataInvalid` for decoder refusal after native admission. Wrong native
+wire sizes remain full rejections; bounded `Empty`, `Oversized`, `Muted`,
+`Unconfigured`, and `UnknownFormat` dispositions remain typed accepted records.
+The decoder advances only on the accepted protocol candidate; configuration
+writes preserve its predictor per the existing source model. Recreation starts
+from default. The record budget charges the inline 80 sample bytes exactly once
+and adds the 22 original wire bytes to the static command envelope. Source
+evidence only; no physical run; the Dolphin host run follows.
 
 ### #365 · Typed rumble observations (c4-rumble-records)
 
@@ -1074,3 +1177,7 @@ Source-only implementation (no physical Switch Pro, voltage/timing qualification
 - Existing `SwitchProInputs` mutators and default constructor remain unchanged. No new dependencies.
 
 Regression IDs: `battery_status_encodes_native_level_charging_and_pro_power`, `home_light_keeps_generic_ack_and_typed_minicycle_separate_from_players`, `native_service_retains_imu_enable_status_for_opted_in_frames`, `imu_samples_are_gated_only_with_opt_in_and_host_enable`, `switch_home_request_remains_typed_at_application_boundary`. These are deterministic source-only tests; no device or host acceptance claim.
+
+## DualShock 4 USB lightbar blink (#287)
+
+`DualShock4HidOutput::UsbOutput` adds `blink: Option<[u8; 2]>` (on/off in centiseconds, `None` for absent updates, `Some([0, 0])` for an explicit zero-duration request), matching the existing Bluetooth variant; exhaustive field patterns must add `blink` or `..`, and retained `host_outputs()` is unchanged.

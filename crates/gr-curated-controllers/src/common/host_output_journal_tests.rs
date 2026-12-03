@@ -129,14 +129,14 @@ fn record_and_byte_pressure_give_exact_gaps_and_bounded_replay() {
     );
     assert!(matches!(
         journal.read(gap.next_cursor, 3),
-        Err(ReadError::InvalidBatch {
+        Err(HostOutputReadError::InvalidBatch {
             requested: 3,
             maximum: 2
         })
     ));
     assert!(matches!(
         journal.read(gap.next_cursor, 0),
-        Err(ReadError::InvalidBatch {
+        Err(HostOutputReadError::InvalidBatch {
             requested: 0,
             maximum: 2
         })
@@ -322,7 +322,7 @@ fn lifecycle_epoch_recreation_close_and_drain_after_close() {
     assert_ne!(recreated.epoch(), original_epoch);
     assert!(matches!(
         recreated.read(journal.start_cursor(), 1),
-        Err(ReadError::EpochMismatch { expected, found })
+        Err(HostOutputReadError::EpochMismatch { expected, found })
             if expected == recreated.epoch() && found == original_epoch
     ));
     assert!(matches!(
@@ -333,7 +333,7 @@ fn lifecycle_epoch_recreation_close_and_drain_after_close() {
             },
             1
         ),
-        Err(ReadError::FutureCursor {
+        Err(HostOutputReadError::FutureCursor {
             requested: 4,
             next_sequence: 2
         })
@@ -346,7 +346,7 @@ fn lifecycle_epoch_recreation_close_and_drain_after_close() {
             },
             1
         ),
-        Err(ReadError::InvalidCursor)
+        Err(HostOutputReadError::InvalidCursor)
     ));
 
     let mut normally_closed = recreated;

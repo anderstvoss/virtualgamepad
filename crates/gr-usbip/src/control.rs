@@ -147,6 +147,8 @@ fn descriptor(profile: &Profile, value: u16, language: u16) -> Option<Vec<u8>> {
     }
 }
 #[cfg(test)]
+mod property_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     fn configured() -> (Profile, ControlState) {
