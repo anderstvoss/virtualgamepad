@@ -15,20 +15,20 @@ mod pump;
 mod route_ui;
 mod router;
 
-#[cfg(test)]
-use pump::{ReadObservation, SampleIo, FRAMES};
 pub(super) use pump::{Action, Activity};
-pub(super) use route_ui::{draw_input_routes, draw_output_routes};
+#[cfg(test)]
+use pump::{FRAMES, ReadObservation, SampleIo};
 #[cfg(test)]
 use route_ui::input_stereo_channel_pairs;
+pub(super) use route_ui::{draw_input_routes, draw_output_routes};
 
 #[cfg(test)]
 use router::HostSampleRouter;
 pub(super) use router::{AudioRouter, InputRoute, OutputRoute, RoutingState};
 #[cfg(test)]
 use router::{
-    collect_input_channels, group_device_channels, input_device_groups, output_device_groups,
-    sample_route_ownership, select_output_channels, OutputDeviceGroup,
+    OutputDeviceGroup, collect_input_channels, group_device_channels, input_device_groups,
+    output_device_groups, sample_route_ownership, select_output_channels,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
