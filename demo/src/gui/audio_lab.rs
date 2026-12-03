@@ -15,8 +15,8 @@ use router::HostSampleRouter;
 pub(super) use router::{AudioRouter, InputRoute, OutputRoute, RoutingState};
 #[cfg(test)]
 use router::{
-    collect_input_channels, group_device_channels, input_device_groups, output_device_groups,
-    sample_route_ownership, select_output_channels, OutputDeviceGroup,
+    OutputDeviceGroup, collect_input_channels, group_device_channels, input_device_groups,
+    output_device_groups, sample_route_ownership, select_output_channels,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
