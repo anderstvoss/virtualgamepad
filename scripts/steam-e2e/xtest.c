@@ -62,7 +62,7 @@ int main(int argc, char **argv) {
             }
         } else if (active_window(display, root, active) != window) {
             puts("focus-lost");
-        } else if (!strcmp(operation, "click")) {
+        } else if (!strcmp(operation, "click") || !strcmp(operation, "move")) {
             Window child;
             XWindowAttributes bounds;
             int screen_x, screen_y;
@@ -79,9 +79,19 @@ int main(int argc, char **argv) {
                     Window pointer_root, pointer_child;
                     int root_x, root_y, actual_x, actual_y;
                     unsigned int modifiers;
-                    if (!XQueryPointer(display, window, &pointer_root, &pointer_child, &root_x,
-                                       &root_y, &actual_x, &actual_y, &modifiers) ||
-                        abs(actual_x-x) > 2 || abs(actual_y-y) > 2) {
+                    bool reached = false;
+                    for (int attempt = 0; attempt < 25; ++attempt) {
+                        if (active_window(display, root, active) != window ||
+                            access(argv[1], F_OK) == 0) break;
+                        if (XQueryPointer(display, window, &pointer_root, &pointer_child, &root_x,
+                                          &root_y, &actual_x, &actual_y, &modifiers) &&
+                            (abs(actual_x-x) <= 2 && abs(actual_y-y) <= 2)) {
+                            reached = true;
+                            break;
+                        }
+                        usleep(10000);
+                    }
+                    if (!reached) {
                         puts("pointer-did-not-reach-target");
                         fflush(stdout);
                         continue;
@@ -91,9 +101,11 @@ int main(int argc, char **argv) {
                         fflush(stdout);
                         continue;
                     }
-                    XTestFakeButtonEvent(display, 1, True, CurrentTime);
-                    XTestFakeButtonEvent(display, 1, False, CurrentTime);
-                    XSync(display, False);
+                    if (!strcmp(operation, "click")) {
+                        XTestFakeButtonEvent(display, 1, True, CurrentTime);
+                        XTestFakeButtonEvent(display, 1, False, CurrentTime);
+                        XSync(display, False);
+                    }
                     puts("sent");
                 }
             }
