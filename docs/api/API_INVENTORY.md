@@ -586,6 +586,32 @@ impl UnsafeUnpin for DualSenseOutputEvent
 impl UnwindSafe for DualSenseOutputEvent
 ```
 
+### `DualSenseTriggerEffect`
+
+Owner/source: `../src/gr_curated_controllers/dualsense.rs.html`
+
+```rust
+#[non_exhaustive]pub enum DualSenseTriggerEffect { Off, Feedback { zones: DualSenseTriggerZoneForces, }, Weapon { start_zone: u8, end_zone: u8, strength: u8, }, Vibration { zones: DualSenseTriggerZoneForces, frequency_code: u8, }, Unknown { mode: u8, raw: [u8; 11], }, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for DualSenseTriggerEffect
+impl Debug for DualSenseTriggerEffect
+impl PartialEq for DualSenseTriggerEffect
+impl Copy for DualSenseTriggerEffect
+impl Eq for DualSenseTriggerEffect
+impl StructuralPartialEq for DualSenseTriggerEffect
+impl Freeze for DualSenseTriggerEffect
+impl RefUnwindSafe for DualSenseTriggerEffect
+impl Send for DualSenseTriggerEffect
+impl Sync for DualSenseTriggerEffect
+impl Unpin for DualSenseTriggerEffect
+impl UnsafeUnpin for DualSenseTriggerEffect
+impl UnwindSafe for DualSenseTriggerEffect
+```
+
 ### `DualShock4Control`
 
 Owner/source: `../src/gr_curated_controllers/dualshock4.rs.html`
@@ -643,6 +669,7 @@ Owner/source: `../src/virtualgamepad/output.rs.html`
 
 ```rust
 #[non_exhaustive]pub enum DualShock4OutputEvent { HostLifecycle(HostLifecycle), ForceFeedback(ForceFeedbackEvent), HidOutput(DualShock4HidOutput), }
+pub fn rumble(&self) -> Option<DualShock4Rumble>
 ```
 
 Trait implementations:
@@ -793,6 +820,162 @@ impl UnsafeUnpin for ForceFeedbackEvent
 impl UnwindSafe for ForceFeedbackEvent
 ```
 
+### `HostForceFeedbackCommand`
+
+Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
+
+```rust
+#[non_exhaustive]pub enum HostForceFeedbackCommand { Upload { effect: RumbleEffect, }, Play { effect: RumbleEffect, repetitions: u32, }, Stop { effect: RumbleEffect, }, Erase { effect_id: u32, }, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for HostForceFeedbackCommand
+impl Debug for HostForceFeedbackCommand
+impl PartialEq for HostForceFeedbackCommand
+impl Copy for HostForceFeedbackCommand
+impl Eq for HostForceFeedbackCommand
+impl StructuralPartialEq for HostForceFeedbackCommand
+impl Freeze for HostForceFeedbackCommand
+impl RefUnwindSafe for HostForceFeedbackCommand
+impl Send for HostForceFeedbackCommand
+impl Sync for HostForceFeedbackCommand
+impl Unpin for HostForceFeedbackCommand
+impl UnsafeUnpin for HostForceFeedbackCommand
+impl UnwindSafe for HostForceFeedbackCommand
+```
+
+### `HostHidError`
+
+Owner/source: `source unavailable`
+
+```rust
+pub enum HostHidError { Busy, Unsupported, Invalid, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for ReplyError
+impl Debug for ReplyError
+impl PartialEq for ReplyError
+impl Copy for ReplyError
+impl Eq for ReplyError
+impl StructuralPartialEq for ReplyError
+impl Freeze for ReplyError
+impl RefUnwindSafe for ReplyError
+impl Send for ReplyError
+impl Sync for ReplyError
+impl Unpin for ReplyError
+impl UnsafeUnpin for ReplyError
+impl UnwindSafe for ReplyError
+```
+
+### `HostHidLifecycle`
+
+Owner/source: `source unavailable`
+
+```rust
+pub enum HostHidLifecycle { Start { numbered_input: bool, numbered_output: bool, numbered_feature: bool, }, Stop, Open, Close, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for Lifecycle
+impl Debug for Lifecycle
+impl PartialEq for Lifecycle
+impl Copy for Lifecycle
+impl Eq for Lifecycle
+impl StructuralPartialEq for Lifecycle
+impl Freeze for Lifecycle
+impl RefUnwindSafe for Lifecycle
+impl Send for Lifecycle
+impl Sync for Lifecycle
+impl Unpin for Lifecycle
+impl UnsafeUnpin for Lifecycle
+impl UnwindSafe for Lifecycle
+```
+
+### `HostHidPartialRejection`
+
+Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
+
+```rust
+#[non_exhaustive]pub enum HostHidPartialRejection { SwitchSubcommand { subcommand: u8, error: ReplyError, }, WiiSpeakerDataUnsupported, WiiMemoryWrite { result: u8, }, WiiMemoryRead { result: Option<u8>, }, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for HostHidPartialRejection
+impl Debug for HostHidPartialRejection
+impl PartialEq for HostHidPartialRejection
+impl Copy for HostHidPartialRejection
+impl Eq for HostHidPartialRejection
+impl StructuralPartialEq for HostHidPartialRejection
+impl Freeze for HostHidPartialRejection
+impl RefUnwindSafe for HostHidPartialRejection
+impl Send for HostHidPartialRejection
+impl Sync for HostHidPartialRejection
+impl Unpin for HostHidPartialRejection
+impl UnsafeUnpin for HostHidPartialRejection
+impl UnwindSafe for HostHidPartialRejection
+```
+
+### `HostHidReportType`
+
+Owner/source: `source unavailable`
+
+```rust
+pub enum HostHidReportType { Input, Output, Feature, Other(u8), }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for ReportType
+impl Debug for ReportType
+impl PartialEq for ReportType
+impl Copy for ReportType
+impl Eq for ReportType
+impl StructuralPartialEq for ReportType
+impl Freeze for ReportType
+impl RefUnwindSafe for ReportType
+impl Send for ReportType
+impl Sync for ReportType
+impl Unpin for ReportType
+impl UnsafeUnpin for ReportType
+impl UnwindSafe for ReportType
+```
+
+### `HostHidSubmission`
+
+Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
+
+```rust
+pub enum HostHidSubmission { Output, SetReport, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for HostHidSubmission
+impl Debug for HostHidSubmission
+impl PartialEq for HostHidSubmission
+impl Copy for HostHidSubmission
+impl Eq for HostHidSubmission
+impl StructuralPartialEq for HostHidSubmission
+impl Freeze for HostHidSubmission
+impl RefUnwindSafe for HostHidSubmission
+impl Send for HostHidSubmission
+impl Sync for HostHidSubmission
+impl Unpin for HostHidSubmission
+impl UnsafeUnpin for HostHidSubmission
+impl UnwindSafe for HostHidSubmission
+```
+
 ### `HostLifecycle`
 
 Owner/source: `../src/virtualgamepad/output.rs.html`
@@ -817,6 +1000,107 @@ impl Sync for HostLifecycle
 impl Unpin for HostLifecycle
 impl UnsafeUnpin for HostLifecycle
 impl UnwindSafe for HostLifecycle
+```
+
+### `HostOutputCommand`
+
+Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
+
+```rust
+#[non_exhaustive]pub enum HostOutputCommand<C> { Hid { command: C, report: HostHidReport, }, ForceFeedback(HostForceFeedbackCommand), }
+```
+
+Trait implementations:
+
+```rust
+impl<C> Clone for HostOutputCommand<C>where C: Clone,
+impl<C> Debug for HostOutputCommand<C>where C: Debug,
+impl<C> PartialEq for HostOutputCommand<C>where C: PartialEq,
+impl<C> Eq for HostOutputCommand<C>where C: Eq,
+impl<C> StructuralPartialEq for HostOutputCommand<C>
+impl<C> Freeze for HostOutputCommand<C>where C: Freeze,
+impl<C> RefUnwindSafe for HostOutputCommand<C>where C: RefUnwindSafe,
+impl<C> Send for HostOutputCommand<C>where C: Send,
+impl<C> Sync for HostOutputCommand<C>where C: Sync,
+impl<C> Unpin for HostOutputCommand<C>where C: Unpin,
+impl<C> UnsafeUnpin for HostOutputCommand<C>where C: UnsafeUnpin,
+impl<C> UnwindSafe for HostOutputCommand<C>where C: UnwindSafe,
+```
+
+### `HostOutputDiagnostic`
+
+Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
+
+```rust
+#[non_exhaustive]pub enum HostOutputDiagnostic { HidLifecycle(Lifecycle), HidRejected { submission: HostHidSubmission, report_type: ReportType, report_id: Option<u8>, wire_len: usize, report: Option<HostHidReport>, error: ReplyError, }, HidPartRejected { report: HostHidReport, rejection: HostHidPartialRejection, }, ForceFeedbackRejected(ForceFeedbackEvent), ForceFeedbackInvalidPlayback { effect_id: u16, value: i32, }, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for HostOutputDiagnostic
+impl Debug for HostOutputDiagnostic
+impl PartialEq for HostOutputDiagnostic
+impl Eq for HostOutputDiagnostic
+impl StructuralPartialEq for HostOutputDiagnostic
+impl Freeze for HostOutputDiagnostic
+impl RefUnwindSafe for HostOutputDiagnostic
+impl Send for HostOutputDiagnostic
+impl Sync for HostOutputDiagnostic
+impl Unpin for HostOutputDiagnostic
+impl UnsafeUnpin for HostOutputDiagnostic
+impl UnwindSafe for HostOutputDiagnostic
+```
+
+### `HostOutputKind`
+
+Owner/source: `../src/gr_curated_controllers/common/host_output_journal.rs.html`
+
+```rust
+pub enum HostOutputKind<C, D> { Accepted(C), Diagnostic(D), }
+```
+
+Trait implementations:
+
+```rust
+impl<C, D> Clone for HostOutputKind<C, D>where C: Clone, D: Clone,
+impl<C, D> Debug for HostOutputKind<C, D>where C: Debug, D: Debug,
+impl<C, D> PartialEq for HostOutputKind<C, D>where C: PartialEq, D: PartialEq,
+impl<C, D> Eq for HostOutputKind<C, D>where C: Eq, D: Eq,
+impl<C, D> StructuralPartialEq for HostOutputKind<C, D>
+impl<C, D> Freeze for HostOutputKind<C, D>where C: Freeze, D: Freeze,
+impl<C, D> RefUnwindSafe for HostOutputKind<C, D>where C: RefUnwindSafe, D: RefUnwindSafe,
+impl<C, D> Send for HostOutputKind<C, D>where C: Send, D: Send,
+impl<C, D> Sync for HostOutputKind<C, D>where C: Sync, D: Sync,
+impl<C, D> Unpin for HostOutputKind<C, D>where C: Unpin, D: Unpin,
+impl<C, D> UnsafeUnpin for HostOutputKind<C, D>where C: UnsafeUnpin, D: UnsafeUnpin,
+impl<C, D> UnwindSafe for HostOutputKind<C, D>where C: UnwindSafe, D: UnwindSafe,
+```
+
+### `HostOutputReadError`
+
+Owner/source: `../src/gr_curated_controllers/common/host_output_journal.rs.html`
+
+```rust
+#[non_exhaustive]pub enum HostOutputReadError { Unsupported(RealizationId), EpochMismatch { expected: StreamEpoch, found: StreamEpoch, }, InvalidCursor, FutureCursor { requested: u64, next_sequence: u64, }, InvalidBatch { requested: usize, maximum: usize, }, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for HostOutputReadError
+impl Debug for HostOutputReadError
+impl PartialEq for HostOutputReadError
+impl Copy for HostOutputReadError
+impl Eq for HostOutputReadError
+impl StructuralPartialEq for HostOutputReadError
+impl Freeze for HostOutputReadError
+impl RefUnwindSafe for HostOutputReadError
+impl Send for HostOutputReadError
+impl Sync for HostOutputReadError
+impl Unpin for HostOutputReadError
+impl UnsafeUnpin for HostOutputReadError
+impl UnwindSafe for HostOutputReadError
 ```
 
 ### `InputKind`
@@ -1152,6 +1436,32 @@ impl UnsafeUnpin for SteamController2026StreamPacket
 impl UnwindSafe for SteamController2026StreamPacket
 ```
 
+### `StreamCloseReason`
+
+Owner/source: `../src/gr_curated_controllers/common/host_output_journal.rs.html`
+
+```rust
+pub enum StreamCloseReason { OrderlyClose, ProtocolReset, UncertainDelivery, ProviderFailure, Recreated, SequenceExhausted, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for StreamCloseReason
+impl Debug for StreamCloseReason
+impl PartialEq for StreamCloseReason
+impl Copy for StreamCloseReason
+impl Eq for StreamCloseReason
+impl StructuralPartialEq for StreamCloseReason
+impl Freeze for StreamCloseReason
+impl RefUnwindSafe for StreamCloseReason
+impl Send for StreamCloseReason
+impl Sync for StreamCloseReason
+impl Unpin for StreamCloseReason
+impl UnsafeUnpin for StreamCloseReason
+impl UnwindSafe for StreamCloseReason
+```
+
 ### `SwitchProBatteryLevel`
 
 Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
@@ -1165,8 +1475,8 @@ Trait implementations:
 ```rust
 impl Clone for SwitchProBatteryLevel
 impl Debug for SwitchProBatteryLevel
-impl PartialEq for SwitchProBatteryLevel
 impl Default for SwitchProBatteryLevel
+impl PartialEq for SwitchProBatteryLevel
 impl Copy for SwitchProBatteryLevel
 impl Eq for SwitchProBatteryLevel
 impl StructuralPartialEq for SwitchProBatteryLevel
@@ -1205,6 +1515,58 @@ impl UnsafeUnpin for SwitchProControl
 impl UnwindSafe for SwitchProControl
 ```
 
+### `SwitchProHostCommand`
+
+Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
+
+```rust
+#[non_exhaustive]pub enum SwitchProHostCommand { UsbHandshake { command: u8, }, Rumble(SwitchProRumble), Subcommand { rumble: SwitchProRumble, operation: SwitchProHostSubcommand, }, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for SwitchProHostCommand
+impl Debug for SwitchProHostCommand
+impl PartialEq for SwitchProHostCommand
+impl Copy for SwitchProHostCommand
+impl Eq for SwitchProHostCommand
+impl StructuralPartialEq for SwitchProHostCommand
+impl Freeze for SwitchProHostCommand
+impl RefUnwindSafe for SwitchProHostCommand
+impl Send for SwitchProHostCommand
+impl Sync for SwitchProHostCommand
+impl Unpin for SwitchProHostCommand
+impl UnsafeUnpin for SwitchProHostCommand
+impl UnwindSafe for SwitchProHostCommand
+```
+
+### `SwitchProHostSubcommand`
+
+Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
+
+```rust
+#[non_exhaustive]pub enum SwitchProHostSubcommand { DeviceInfo, ReportMode { mode: u8, }, TriggerElapsed, SpiRead { address: u32, length: u8, }, UsbMcuConfiguration, PlayerLights { mask: u8, }, HomeLight(SwitchProHomeLight), Imu { enabled: bool, }, Vibration { enabled: bool, }, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for SwitchProHostSubcommand
+impl Debug for SwitchProHostSubcommand
+impl PartialEq for SwitchProHostSubcommand
+impl Copy for SwitchProHostSubcommand
+impl Eq for SwitchProHostSubcommand
+impl StructuralPartialEq for SwitchProHostSubcommand
+impl Freeze for SwitchProHostSubcommand
+impl RefUnwindSafe for SwitchProHostSubcommand
+impl Send for SwitchProHostSubcommand
+impl Sync for SwitchProHostSubcommand
+impl Unpin for SwitchProHostSubcommand
+impl UnsafeUnpin for SwitchProHostSubcommand
+impl UnwindSafe for SwitchProHostSubcommand
+```
+
 ### `SwitchProOutputEvent`
 
 Owner/source: `../src/virtualgamepad/output.rs.html`
@@ -1229,6 +1591,33 @@ impl Sync for SwitchProOutputEvent
 impl Unpin for SwitchProOutputEvent
 impl UnsafeUnpin for SwitchProOutputEvent
 impl UnwindSafe for SwitchProOutputEvent
+```
+
+### `SwitchProRumbleSamples`
+
+Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
+
+```rust
+#[non_exhaustive]pub enum SwitchProRumbleSamples { NoSamples, One([SwitchProRumbleSample; 1]), Two([SwitchProRumbleSample; 2]), Three([SwitchProRumbleSample; 3]), Unknown, }
+pub fn as_slice(&self) -> Option<&[SwitchProRumbleSample]>
+```
+
+Trait implementations:
+
+```rust
+impl Clone for SwitchProRumbleSamples
+impl Debug for SwitchProRumbleSamples
+impl PartialEq for SwitchProRumbleSamples
+impl Copy for SwitchProRumbleSamples
+impl Eq for SwitchProRumbleSamples
+impl StructuralPartialEq for SwitchProRumbleSamples
+impl Freeze for SwitchProRumbleSamples
+impl RefUnwindSafe for SwitchProRumbleSamples
+impl Send for SwitchProRumbleSamples
+impl Sync for SwitchProRumbleSamples
+impl Unpin for SwitchProRumbleSamples
+impl UnsafeUnpin for SwitchProRumbleSamples
+impl UnwindSafe for SwitchProRumbleSamples
 ```
 
 ### `TouchSlot`
@@ -1361,12 +1750,39 @@ impl UnsafeUnpin for WiiRemoteButton
 impl UnwindSafe for WiiRemoteButton
 ```
 
+### `WiiRemoteHostOperation`
+
+Owner/source: `../src/gr_curated_controllers/wii_remote.rs.html`
+
+```rust
+#[non_exhaustive]pub enum WiiRemoteHostOperation { Rumble, PlayerLeds { leds: [bool; 4], }, ReportMode { mode: u8, continuous: bool, }, Infrared { channel: u8, enabled: bool, }, SpeakerEnable { enabled: bool, }, SpeakerMute { muted: bool, }, RequestStatus, MemoryWrite { space: u8, slave: u8, address: u16, length: u8, }, MemoryRead { space: u8, slave: u8, address: u16, length: u16, }, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for WiiRemoteHostOperation
+impl Debug for WiiRemoteHostOperation
+impl PartialEq for WiiRemoteHostOperation
+impl Copy for WiiRemoteHostOperation
+impl Eq for WiiRemoteHostOperation
+impl StructuralPartialEq for WiiRemoteHostOperation
+impl Freeze for WiiRemoteHostOperation
+impl RefUnwindSafe for WiiRemoteHostOperation
+impl Send for WiiRemoteHostOperation
+impl Sync for WiiRemoteHostOperation
+impl Unpin for WiiRemoteHostOperation
+impl UnsafeUnpin for WiiRemoteHostOperation
+impl UnwindSafe for WiiRemoteHostOperation
+```
+
 ### `WiiRemoteOutputEvent`
 
 Owner/source: `../src/virtualgamepad/output.rs.html`
 
 ```rust
 #[non_exhaustive]pub enum WiiRemoteOutputEvent { HostLifecycle(HostLifecycle), ForceFeedback(ForceFeedbackEvent), HidOutput { report_id: Option<u8>, bytes: Vec<u8>, }, }
+pub fn rumble(&self) -> Option<WiiRemoteRumble>
 ```
 
 Trait implementations:
@@ -1472,6 +1888,7 @@ Owner/source: `../src/virtualgamepad/output.rs.html`
 
 ```rust
 #[non_exhaustive]pub enum Xbox360OutputEvent { HostLifecycle(HostLifecycle), ForceFeedback(ForceFeedbackEvent), HidOutput { report_id: Option<u8>, bytes: Vec<u8>, }, }
+pub fn rumble(&self) -> Option<Xbox360Rumble>
 ```
 
 Trait implementations:
@@ -1523,6 +1940,7 @@ Owner/source: `../src/virtualgamepad/output.rs.html`
 
 ```rust
 #[non_exhaustive]pub enum XboxSeriesOutputEvent { ForceFeedback(ForceFeedbackEvent), HostLifecycle(HostLifecycle), HidOutput { report_id: Option<u8>, bytes: Vec<u8>, }, }
+pub fn rumble(&self) -> Option<XboxSeriesRumble>
 ```
 
 Trait implementations:
@@ -1540,6 +1958,33 @@ impl Sync for XboxSeriesOutputEvent
 impl Unpin for XboxSeriesOutputEvent
 impl UnsafeUnpin for XboxSeriesOutputEvent
 impl UnwindSafe for XboxSeriesOutputEvent
+```
+
+### `XboxSeriesRumble`
+
+Owner/source: `../src/virtualgamepad/output/rumble.rs.html`
+
+```rust
+#[non_exhaustive]pub enum XboxSeriesRumble { Bluetooth(XboxSeriesBluetoothRumble), Evdev { strong: u8, weak: u8, }, }
+pub fn decode(report_id: Option<u8>, payload: &[u8]) -> Option<XboxSeriesRumble>
+```
+
+Trait implementations:
+
+```rust
+impl Clone for XboxSeriesRumble
+impl Debug for XboxSeriesRumble
+impl PartialEq for XboxSeriesRumble
+impl Copy for XboxSeriesRumble
+impl Eq for XboxSeriesRumble
+impl StructuralPartialEq for XboxSeriesRumble
+impl Freeze for XboxSeriesRumble
+impl RefUnwindSafe for XboxSeriesRumble
+impl Send for XboxSeriesRumble
+impl Sync for XboxSeriesRumble
+impl Unpin for XboxSeriesRumble
+impl UnsafeUnpin for XboxSeriesRumble
+impl UnwindSafe for XboxSeriesRumble
 ```
 
 ### `create_dualsense`
@@ -1598,6 +2043,30 @@ Owner/source: `../src/virtualgamepad/controllers.rs.html`
 pub fn create_xbox_series( options: CreationOptions, family: XboxSeriesOptions, ) -> Result<XboxSeriesController, ControllerError>
 ```
 
+### `decode_dualsense_trigger_effect`
+
+Owner/source: `../src/gr_curated_controllers/dualsense.rs.html`
+
+```rust
+pub fn decode_dualsense_trigger_effect(raw: [u8; 11]) -> DualSenseTriggerEffect
+```
+
+### `decode_switch_pro_rumble_word`
+
+Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
+
+```rust
+pub fn decode_switch_pro_rumble_word(raw: [u8; 4]) -> SwitchProRumbleWord
+```
+
+### `decode_switch_pro_rumble_word_with_previous`
+
+Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
+
+```rust
+pub fn decode_switch_pro_rumble_word_with_previous( raw: [u8; 4], previous: Option<SwitchProRumbleSample>, ) -> SwitchProRumbleWord
+```
+
 ### `AbsoluteAxisSurface`
 
 Owner/source: `source unavailable`
@@ -1635,6 +2104,8 @@ pub const fn failed(&self) -> bool
 pub const fn underrun_frames(&self) -> u64
 pub const fn dropped_playback_frames(&self) -> u64
 pub const fn last_error(&self) -> Option<&AudioError>
+pub const fn playback_accounting(&self) -> Option<&AudioDirectionAccounting>
+pub const fn microphone_accounting(&self) -> Option<&AudioDirectionAccounting>
 ```
 
 Trait implementations:
@@ -1652,6 +2123,32 @@ impl Sync for AudioDiagnostics
 impl Unpin for AudioDiagnostics
 impl UnsafeUnpin for AudioDiagnostics
 impl UnwindSafe for AudioDiagnostics
+```
+
+### `AudioDirectionAccounting`
+
+Owner/source: `source unavailable`
+
+```rust
+#[non_exhaustive]pub struct AudioDirectionAccounting {Show 13 fields pub direction: SampleDirection, pub generation: u64, pub produced_frames: u64, pub accepted_frames: u64, pub consumed_frames: u64, pub dropped_at_ingress_frames: u64, pub dropped_on_flush_frames: u64, pub dropped_on_close_frames: u64, pub queued_frames: u64, pub dropped_in_callback_frames: Option<u64>, pub dropped_in_worker_frames: Option<u64>, pub silence_inserted_frames: Option<u64>, pub discontinuities: u64, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for AudioDirectionAccounting
+impl Debug for AudioDirectionAccounting
+impl PartialEq for AudioDirectionAccounting
+impl Copy for AudioDirectionAccounting
+impl Eq for AudioDirectionAccounting
+impl StructuralPartialEq for AudioDirectionAccounting
+impl Freeze for AudioDirectionAccounting
+impl RefUnwindSafe for AudioDirectionAccounting
+impl Send for AudioDirectionAccounting
+impl Sync for AudioDirectionAccounting
+impl Unpin for AudioDirectionAccounting
+impl UnsafeUnpin for AudioDirectionAccounting
+impl UnwindSafe for AudioDirectionAccounting
 ```
 
 ### `AudioEndpoint`
@@ -1743,6 +2240,33 @@ impl Sync for AudioRead
 impl Unpin for AudioRead
 impl UnsafeUnpin for AudioRead
 impl UnwindSafe for AudioRead
+```
+
+### `AudioSidecarAssociation`
+
+Owner/source: `source unavailable`
+
+```rust
+pub struct AudioSidecarAssociation { /* private fields */ }
+pub fn key(&self) -> &str
+pub fn node_names(&self) -> &[String]
+```
+
+Trait implementations:
+
+```rust
+impl Clone for AudioSidecarAssociation
+impl Debug for AudioSidecarAssociation
+impl PartialEq for AudioSidecarAssociation
+impl Eq for AudioSidecarAssociation
+impl StructuralPartialEq for AudioSidecarAssociation
+impl Freeze for AudioSidecarAssociation
+impl RefUnwindSafe for AudioSidecarAssociation
+impl Send for AudioSidecarAssociation
+impl Sync for AudioSidecarAssociation
+impl Unpin for AudioSidecarAssociation
+impl UnsafeUnpin for AudioSidecarAssociation
+impl UnwindSafe for AudioSidecarAssociation
 ```
 
 ### `AuxiliaryButtonInput`
@@ -1928,6 +2452,7 @@ Owner/source: `source unavailable`
 pub struct ControllerAudio { /* private fields */ }
 pub fn diagnostics(&self) -> AudioDiagnostics
 pub fn endpoints(&self) -> &[AudioEndpoint]
+pub fn sidecar_association(&self) -> Option<&AudioSidecarAssociation>
 pub const fn onboard_speaker_source(&self) -> Option<AudioChannel>
 pub const fn limitation(&self) -> &'static str
 pub fn read_playback( &mut self, dest: &mut [i16], ) -> Result<AudioRead, AudioError>
@@ -1966,6 +2491,7 @@ pub const fn frames_sent(&self) -> u64
 pub const fn reverse_events_drained(&self) -> u64
 pub const fn write_failures(&self) -> u64
 pub const fn lifecycle_events(&self) -> u64
+pub const fn dropped_writes(&self) -> u64
 pub const fn dropped_output_events(&self) -> u64
 pub fn last_error(&self) -> Option<&str>
 ```
@@ -2207,6 +2733,8 @@ pub fn status(&self) -> DualSenseStatus
 pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut DualSenseInputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>
 pub fn set_inputs(&mut self, state: DualSenseInputs) -> Result<(), ControlError>
 pub fn host_outputs(&self) -> Result<DualSenseOutputState, ControlError>
+pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>
+pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<DualSenseHostCommand>, HostOutputReadError>
 pub fn surface(&self) -> &'static DualSenseSurface
 pub fn is_dirty(&self) -> bool
 pub fn set_digital( &mut self, update: DigitalControlUpdate, ) -> Result<(), ControlError>
@@ -2228,6 +2756,7 @@ pub fn association(&self) -> &ControllerAssociation
 pub fn diagnostics(&mut self) -> ControllerDiagnostics
 pub fn service( &mut self, callback: &mut dyn FnMut(DualSenseOutputEvent), ) -> Result<(), ControllerError>
 pub const fn identity(&self) -> Option<DualSenseIdentity>
+pub const fn device_data(&self) -> &DualSenseDeviceData
 ```
 
 Trait implementations:
@@ -2240,6 +2769,64 @@ impl !Sync for DualSenseController
 impl Unpin for DualSenseController
 impl UnsafeUnpin for DualSenseController
 impl !UnwindSafe for DualSenseController
+```
+
+### `DualSenseDeviceData`
+
+Owner/source: `../src/gr_curated_controllers/dualsense.rs.html`
+
+```rust
+pub struct DualSenseDeviceData { /* private fields */ }
+pub fn from_feature_reports( calibration: &[u8], firmware: &[u8], ) -> Result<DualSenseDeviceData, Error>
+pub fn with_feature_report( self, id: u8, bytes: &[u8], ) -> Result<DualSenseDeviceData, Error>
+pub fn feature_report(&self, id: u8) -> Option<&[u8]>
+pub fn load_file(path: impl AsRef<Path>) -> Result<DualSenseDeviceData, Error>
+pub fn save_file(&self, path: impl AsRef<Path>) -> Result<(), Error>
+```
+
+Trait implementations:
+
+```rust
+impl Clone for DualSenseDeviceData
+impl Debug for DualSenseDeviceData
+impl Default for DualSenseDeviceData
+impl PartialEq for DualSenseDeviceData
+impl Copy for DualSenseDeviceData
+impl Eq for DualSenseDeviceData
+impl StructuralPartialEq for DualSenseDeviceData
+impl Freeze for DualSenseDeviceData
+impl RefUnwindSafe for DualSenseDeviceData
+impl Send for DualSenseDeviceData
+impl Sync for DualSenseDeviceData
+impl Unpin for DualSenseDeviceData
+impl UnsafeUnpin for DualSenseDeviceData
+impl UnwindSafe for DualSenseDeviceData
+```
+
+### `DualSenseHostCommand`
+
+Owner/source: `../src/gr_curated_controllers/dualsense.rs.html`
+
+```rust
+#[non_exhaustive]pub struct DualSenseHostCommand {Show 19 fields pub valid_flag0: u8, pub valid_flag1: u8, pub valid_flag2: u8, pub right_motor: Option<u8>, pub left_motor: Option<u8>, pub right_trigger_effect: [u8; 11], pub left_trigger_effect: [u8; 11], pub mute_button_led: Option<DualSenseMuteLed>, pub microphone_muted: Option<bool>, pub audio_path: Option<DualSenseAudioPath>, pub speaker_volume: Option<u8>, pub microphone_volume: Option<u8>, pub speaker_preamp: Option<u8>, pub led_brightness: u8, pub lightbar_setup: Option<u8>, pub release_leds: Option<bool>, pub player_leds: Option<u8>, pub player_led_instant: Option<bool>, pub lightbar_rgb: Option<[u8; 3]>, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for DualSenseHostCommand
+impl Debug for DualSenseHostCommand
+impl PartialEq for DualSenseHostCommand
+impl Copy for DualSenseHostCommand
+impl Eq for DualSenseHostCommand
+impl StructuralPartialEq for DualSenseHostCommand
+impl Freeze for DualSenseHostCommand
+impl RefUnwindSafe for DualSenseHostCommand
+impl Send for DualSenseHostCommand
+impl Sync for DualSenseHostCommand
+impl Unpin for DualSenseHostCommand
+impl UnsafeUnpin for DualSenseHostCommand
+impl UnwindSafe for DualSenseHostCommand
 ```
 
 ### `DualSenseIdentity`
@@ -2318,6 +2905,8 @@ Owner/source: `../src/gr_curated_controllers/dualsense.rs.html`
 
 ```rust
 #[non_exhaustive]pub struct DualSenseOptions { /* private fields */ }
+pub const fn with_device_data( self, device_data: DualSenseDeviceData, ) -> DualSenseOptions
+pub const fn device_data(self) -> Option<DualSenseDeviceData>
 pub const fn with_identity( self, identity: DualSenseIdentity, ) -> DualSenseOptions
 pub const fn identity(self) -> Option<DualSenseIdentity>
 ```
@@ -2480,30 +3069,6 @@ impl UnsafeUnpin for DualSenseTrigger
 impl UnwindSafe for DualSenseTrigger
 ```
 
-### `DualSenseTriggerEffect`
-
-Owner/source: `../src/gr_curated_controllers/dualsense.rs.html`
-
-```rust
-#[non_exhaustive]pub enum DualSenseTriggerEffect { Off, Feedback { zones: DualSenseTriggerZoneForces, }, Weapon { start_zone: u8, end_zone: u8, strength: u8, }, Vibration { zones: DualSenseTriggerZoneForces, frequency_code: u8, }, Unknown { mode: u8, raw: [u8; 11], }, }
-```
-
-Trait implementations:
-
-```rust
-impl Clone for DualSenseTriggerEffect
-impl Copy for DualSenseTriggerEffect
-impl Debug for DualSenseTriggerEffect
-impl Eq for DualSenseTriggerEffect
-impl PartialEq for DualSenseTriggerEffect
-impl RefUnwindSafe for DualSenseTriggerEffect
-impl Send for DualSenseTriggerEffect
-impl Sync for DualSenseTriggerEffect
-impl Unpin for DualSenseTriggerEffect
-impl UnwindSafe for DualSenseTriggerEffect
-```
-
-
 ### `DualSenseTriggerEffectUpdate`
 
 Owner/source: `../src/gr_curated_controllers/dualsense.rs.html`
@@ -2516,17 +3081,19 @@ Trait implementations:
 
 ```rust
 impl Clone for DualSenseTriggerEffectUpdate
-impl Copy for DualSenseTriggerEffectUpdate
 impl Debug for DualSenseTriggerEffectUpdate
-impl Eq for DualSenseTriggerEffectUpdate
 impl PartialEq for DualSenseTriggerEffectUpdate
+impl Copy for DualSenseTriggerEffectUpdate
+impl Eq for DualSenseTriggerEffectUpdate
+impl StructuralPartialEq for DualSenseTriggerEffectUpdate
+impl Freeze for DualSenseTriggerEffectUpdate
 impl RefUnwindSafe for DualSenseTriggerEffectUpdate
 impl Send for DualSenseTriggerEffectUpdate
 impl Sync for DualSenseTriggerEffectUpdate
 impl Unpin for DualSenseTriggerEffectUpdate
+impl UnsafeUnpin for DualSenseTriggerEffectUpdate
 impl UnwindSafe for DualSenseTriggerEffectUpdate
 ```
-
 
 ### `DualSenseTriggerZoneForces`
 
@@ -2540,24 +3107,18 @@ Trait implementations:
 
 ```rust
 impl Clone for DualSenseTriggerZoneForces
-impl Copy for DualSenseTriggerZoneForces
 impl Debug for DualSenseTriggerZoneForces
-impl Eq for DualSenseTriggerZoneForces
 impl PartialEq for DualSenseTriggerZoneForces
+impl Copy for DualSenseTriggerZoneForces
+impl Eq for DualSenseTriggerZoneForces
+impl StructuralPartialEq for DualSenseTriggerZoneForces
+impl Freeze for DualSenseTriggerZoneForces
 impl RefUnwindSafe for DualSenseTriggerZoneForces
 impl Send for DualSenseTriggerZoneForces
 impl Sync for DualSenseTriggerZoneForces
 impl Unpin for DualSenseTriggerZoneForces
+impl UnsafeUnpin for DualSenseTriggerZoneForces
 impl UnwindSafe for DualSenseTriggerZoneForces
-```
-
-
-### `decode_dualsense_trigger_effect`
-
-Owner/source: `../src/gr_curated_controllers/dualsense.rs.html`
-
-```rust
-pub fn decode_dualsense_trigger_effect(raw: [u8; 11]) -> DualSenseTriggerEffect
 ```
 
 ### `DualShock4Axis`
@@ -2603,6 +3164,8 @@ pub fn status(&self) -> DualShock4Status
 pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut DualShock4Inputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>
 pub fn set_inputs( &mut self, state: DualShock4Inputs, ) -> Result<(), ControlError>
 pub fn host_outputs(&self) -> Result<DualShock4OutputState, ControlError>
+pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>
+pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<DualShock4HostCommand>, HostOutputReadError>
 pub fn is_dirty(&self) -> bool
 pub fn surface(&self) -> &'static DualShock4Surface
 pub fn set_digital( &mut self, u: DigitalControlUpdate, ) -> Result<(), ControlError>
@@ -2621,6 +3184,7 @@ pub fn association(&self) -> &ControllerAssociation
 pub fn diagnostics(&mut self) -> ControllerDiagnostics
 pub fn service( &mut self, callback: &mut dyn FnMut(DualShock4OutputEvent), ) -> Result<(), ControllerError>
 pub const fn identity(&self) -> Option<DualShock4Identity>
+pub const fn device_data(&self) -> &DualShock4DeviceData
 ```
 
 Trait implementations:
@@ -2633,6 +3197,64 @@ impl !Sync for DualShock4Controller
 impl Unpin for DualShock4Controller
 impl UnsafeUnpin for DualShock4Controller
 impl !UnwindSafe for DualShock4Controller
+```
+
+### `DualShock4DeviceData`
+
+Owner/source: `../src/gr_curated_controllers/dualshock4.rs.html`
+
+```rust
+pub struct DualShock4DeviceData { /* private fields */ }
+pub fn from_feature_reports( calibration: &[u8], firmware: &[u8], ) -> Result<DualShock4DeviceData, Error>
+pub fn with_feature_report( self, id: u8, bytes: &[u8], ) -> Result<DualShock4DeviceData, Error>
+pub fn feature_report(&self, id: u8) -> Option<&[u8]>
+pub fn load_file(path: impl AsRef<Path>) -> Result<DualShock4DeviceData, Error>
+pub fn save_file(&self, path: impl AsRef<Path>) -> Result<(), Error>
+```
+
+Trait implementations:
+
+```rust
+impl Clone for DualShock4DeviceData
+impl Debug for DualShock4DeviceData
+impl Default for DualShock4DeviceData
+impl PartialEq for DualShock4DeviceData
+impl Copy for DualShock4DeviceData
+impl Eq for DualShock4DeviceData
+impl StructuralPartialEq for DualShock4DeviceData
+impl Freeze for DualShock4DeviceData
+impl RefUnwindSafe for DualShock4DeviceData
+impl Send for DualShock4DeviceData
+impl Sync for DualShock4DeviceData
+impl Unpin for DualShock4DeviceData
+impl UnsafeUnpin for DualShock4DeviceData
+impl UnwindSafe for DualShock4DeviceData
+```
+
+### `DualShock4HostCommand`
+
+Owner/source: `../src/gr_curated_controllers/dualshock4.rs.html`
+
+```rust
+#[non_exhaustive]pub struct DualShock4HostCommand { pub valid_flags: u8, pub motors: Option<[u8; 2]>, pub lightbar_rgb: Option<[u8; 3]>, pub blink: Option<[u8; 2]>, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for DualShock4HostCommand
+impl Debug for DualShock4HostCommand
+impl PartialEq for DualShock4HostCommand
+impl Copy for DualShock4HostCommand
+impl Eq for DualShock4HostCommand
+impl StructuralPartialEq for DualShock4HostCommand
+impl Freeze for DualShock4HostCommand
+impl RefUnwindSafe for DualShock4HostCommand
+impl Send for DualShock4HostCommand
+impl Sync for DualShock4HostCommand
+impl Unpin for DualShock4HostCommand
+impl UnsafeUnpin for DualShock4HostCommand
+impl UnwindSafe for DualShock4HostCommand
 ```
 
 ### `DualShock4Identity`
@@ -2737,6 +3359,8 @@ Owner/source: `../src/gr_curated_controllers/dualshock4.rs.html`
 
 ```rust
 #[non_exhaustive]pub struct DualShock4Options { /* private fields */ }
+pub const fn with_device_data( self, device_data: DualShock4DeviceData, ) -> DualShock4Options
+pub const fn device_data(self) -> Option<DualShock4DeviceData>
 pub const fn with_identity( self, identity: DualShock4Identity, ) -> DualShock4Options
 pub const fn identity(self) -> Option<DualShock4Identity>
 ```
@@ -2781,6 +3405,33 @@ impl Sync for DualShock4OutputState
 impl Unpin for DualShock4OutputState
 impl UnsafeUnpin for DualShock4OutputState
 impl UnwindSafe for DualShock4OutputState
+```
+
+### `DualShock4Rumble`
+
+Owner/source: `../src/virtualgamepad/output/rumble.rs.html`
+
+```rust
+#[non_exhaustive]pub struct DualShock4Rumble { pub valid_flags: Option<[u8; 2]>, pub strong: Option<u8>, pub weak: Option<u8>, }
+pub fn decode(report_id: Option<u8>, payload: &[u8]) -> Option<DualShock4Rumble>
+```
+
+Trait implementations:
+
+```rust
+impl Clone for DualShock4Rumble
+impl Debug for DualShock4Rumble
+impl PartialEq for DualShock4Rumble
+impl Copy for DualShock4Rumble
+impl Eq for DualShock4Rumble
+impl StructuralPartialEq for DualShock4Rumble
+impl Freeze for DualShock4Rumble
+impl RefUnwindSafe for DualShock4Rumble
+impl Send for DualShock4Rumble
+impl Sync for DualShock4Rumble
+impl Unpin for DualShock4Rumble
+impl UnsafeUnpin for DualShock4Rumble
+impl UnwindSafe for DualShock4Rumble
 ```
 
 ### `DualShock4Status`
@@ -2955,6 +3606,134 @@ impl UnsafeUnpin for FaceButtonInput
 impl UnwindSafe for FaceButtonInput
 ```
 
+### `HostHidReport`
+
+Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
+
+```rust
+pub struct HostHidReport { pub submission: HostHidSubmission, pub report_type: ReportType, pub report_id: Option<u8>, /* private fields */ }
+pub fn wire(&self) -> &[u8] ⓘ
+```
+
+Trait implementations:
+
+```rust
+impl Clone for HostHidReport
+impl Debug for HostHidReport
+impl PartialEq for HostHidReport
+impl Eq for HostHidReport
+impl StructuralPartialEq for HostHidReport
+impl Freeze for HostHidReport
+impl RefUnwindSafe for HostHidReport
+impl Send for HostHidReport
+impl Sync for HostHidReport
+impl Unpin for HostHidReport
+impl UnsafeUnpin for HostHidReport
+impl UnwindSafe for HostHidReport
+```
+
+### `HostOutputCursor`
+
+Owner/source: `../src/gr_curated_controllers/common/host_output_journal.rs.html`
+
+```rust
+pub struct HostOutputCursor { pub epoch: StreamEpoch, pub next_sequence: u64, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for HostOutputCursor
+impl Debug for HostOutputCursor
+impl PartialEq for HostOutputCursor
+impl Copy for HostOutputCursor
+impl Eq for HostOutputCursor
+impl StructuralPartialEq for HostOutputCursor
+impl Freeze for HostOutputCursor
+impl RefUnwindSafe for HostOutputCursor
+impl Send for HostOutputCursor
+impl Sync for HostOutputCursor
+impl Unpin for HostOutputCursor
+impl UnsafeUnpin for HostOutputCursor
+impl UnwindSafe for HostOutputCursor
+```
+
+### `HostOutputEntry`
+
+Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
+
+```rust
+pub struct HostOutputEntry<C> { pub position: HostOutputPosition, pub kind: HostOutputKind<HostOutputCommand<C>, HostOutputDiagnostic>, pub retained_revision_after: Option<u64>, }
+```
+
+Trait implementations:
+
+```rust
+impl<C> Clone for HostOutputEntry<C>where C: Clone,
+impl<C> Debug for HostOutputEntry<C>where C: Debug,
+impl<C> PartialEq for HostOutputEntry<C>where C: PartialEq,
+impl<C> Eq for HostOutputEntry<C>where C: Eq,
+impl<C> StructuralPartialEq for HostOutputEntry<C>
+impl<C> Freeze for HostOutputEntry<C>where C: Freeze,
+impl<C> RefUnwindSafe for HostOutputEntry<C>where C: RefUnwindSafe,
+impl<C> Send for HostOutputEntry<C>where C: Send,
+impl<C> Sync for HostOutputEntry<C>where C: Sync,
+impl<C> Unpin for HostOutputEntry<C>where C: Unpin,
+impl<C> UnsafeUnpin for HostOutputEntry<C>where C: UnsafeUnpin,
+impl<C> UnwindSafe for HostOutputEntry<C>where C: UnwindSafe,
+```
+
+### `HostOutputPosition`
+
+Owner/source: `../src/gr_curated_controllers/common/host_output_journal.rs.html`
+
+```rust
+pub struct HostOutputPosition { pub epoch: StreamEpoch, pub sequence: u64, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for HostOutputPosition
+impl Debug for HostOutputPosition
+impl PartialEq for HostOutputPosition
+impl Copy for HostOutputPosition
+impl Eq for HostOutputPosition
+impl StructuralPartialEq for HostOutputPosition
+impl Freeze for HostOutputPosition
+impl RefUnwindSafe for HostOutputPosition
+impl Send for HostOutputPosition
+impl Sync for HostOutputPosition
+impl Unpin for HostOutputPosition
+impl UnsafeUnpin for HostOutputPosition
+impl UnwindSafe for HostOutputPosition
+```
+
+### `HostOutputRead`
+
+Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
+
+```rust
+pub struct HostOutputRead<C> { pub gap: Option<SequenceGap>, pub records: Vec<HostOutputEntry<C>>, pub next_cursor: HostOutputCursor, pub oldest_available: u64, pub next_sequence: u64, pub high_water: Option<u64>, pub terminal: Option<StreamTerminal>, pub counters: JournalCounters, }
+```
+
+Trait implementations:
+
+```rust
+impl<C> Clone for HostOutputRead<C>where C: Clone,
+impl<C> Debug for HostOutputRead<C>where C: Debug,
+impl<C> PartialEq for HostOutputRead<C>where C: PartialEq,
+impl<C> Eq for HostOutputRead<C>where C: Eq,
+impl<C> StructuralPartialEq for HostOutputRead<C>
+impl<C> Freeze for HostOutputRead<C>
+impl<C> RefUnwindSafe for HostOutputRead<C>where C: RefUnwindSafe,
+impl<C> Send for HostOutputRead<C>where C: Send,
+impl<C> Sync for HostOutputRead<C>where C: Sync,
+impl<C> Unpin for HostOutputRead<C>where C: Unpin,
+impl<C> UnsafeUnpin for HostOutputRead<C>
+impl<C> UnwindSafe for HostOutputRead<C>where C: UnwindSafe,
+```
+
 ### `InputAxisRange`
 
 Owner/source: `source unavailable`
@@ -3074,6 +3853,33 @@ impl Sync for InputTopology
 impl Unpin for InputTopology
 impl UnsafeUnpin for InputTopology
 impl UnwindSafe for InputTopology
+```
+
+### `JournalCounters`
+
+Owner/source: `../src/gr_curated_controllers/common/host_output_journal.rs.html`
+
+```rust
+pub struct JournalCounters { pub evicted_records: u64, pub unstored_positions: u64, pub accepted_commands: u64, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for JournalCounters
+impl Debug for JournalCounters
+impl Default for JournalCounters
+impl PartialEq for JournalCounters
+impl Copy for JournalCounters
+impl Eq for JournalCounters
+impl StructuralPartialEq for JournalCounters
+impl Freeze for JournalCounters
+impl RefUnwindSafe for JournalCounters
+impl Send for JournalCounters
+impl Sync for JournalCounters
+impl Unpin for JournalCounters
+impl UnsafeUnpin for JournalCounters
+impl UnwindSafe for JournalCounters
 ```
 
 ### `MotionInput`
@@ -3327,6 +4133,32 @@ impl Sync for RumblePlayback
 impl Unpin for RumblePlayback
 impl UnsafeUnpin for RumblePlayback
 impl UnwindSafe for RumblePlayback
+```
+
+### `SequenceGap`
+
+Owner/source: `../src/gr_curated_controllers/common/host_output_journal.rs.html`
+
+```rust
+pub struct SequenceGap { pub first_missing: u64, pub first_available: u64, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for SequenceGap
+impl Debug for SequenceGap
+impl PartialEq for SequenceGap
+impl Copy for SequenceGap
+impl Eq for SequenceGap
+impl StructuralPartialEq for SequenceGap
+impl Freeze for SequenceGap
+impl RefUnwindSafe for SequenceGap
+impl Send for SequenceGap
+impl Sync for SequenceGap
+impl Unpin for SequenceGap
+impl UnsafeUnpin for SequenceGap
+impl UnwindSafe for SequenceGap
 ```
 
 ### `SteamController2026Controller`
@@ -3633,6 +4465,59 @@ impl UnsafeUnpin for StickInput
 impl UnwindSafe for StickInput
 ```
 
+### `StreamEpoch`
+
+Owner/source: `../src/gr_curated_controllers/common/host_output_journal.rs.html`
+
+```rust
+pub struct StreamEpoch(/* private fields */);
+```
+
+Trait implementations:
+
+```rust
+impl Clone for StreamEpoch
+impl Debug for StreamEpoch
+impl Hash for StreamEpoch
+impl PartialEq for StreamEpoch
+impl Copy for StreamEpoch
+impl Eq for StreamEpoch
+impl StructuralPartialEq for StreamEpoch
+impl Freeze for StreamEpoch
+impl RefUnwindSafe for StreamEpoch
+impl Send for StreamEpoch
+impl Sync for StreamEpoch
+impl Unpin for StreamEpoch
+impl UnsafeUnpin for StreamEpoch
+impl UnwindSafe for StreamEpoch
+```
+
+### `StreamTerminal`
+
+Owner/source: `../src/gr_curated_controllers/common/host_output_journal.rs.html`
+
+```rust
+pub struct StreamTerminal { pub reason: StreamCloseReason, pub high_water: Option<u64>, pub potentially_incomplete: bool, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for StreamTerminal
+impl Debug for StreamTerminal
+impl PartialEq for StreamTerminal
+impl Copy for StreamTerminal
+impl Eq for StreamTerminal
+impl StructuralPartialEq for StreamTerminal
+impl Freeze for StreamTerminal
+impl RefUnwindSafe for StreamTerminal
+impl Send for StreamTerminal
+impl Sync for StreamTerminal
+impl Unpin for StreamTerminal
+impl UnsafeUnpin for StreamTerminal
+impl UnwindSafe for StreamTerminal
+```
+
 ### `SwitchProAxis`
 
 Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
@@ -3674,8 +4559,8 @@ Trait implementations:
 ```rust
 impl Clone for SwitchProBattery
 impl Debug for SwitchProBattery
-impl PartialEq for SwitchProBattery
 impl Default for SwitchProBattery
+impl PartialEq for SwitchProBattery
 impl Copy for SwitchProBattery
 impl Eq for SwitchProBattery
 impl StructuralPartialEq for SwitchProBattery
@@ -3695,6 +4580,7 @@ Owner/source: `../src/virtualgamepad/controllers.rs.html`
 ```rust
 pub struct SwitchProController { /* private fields */ }
 pub const fn identity(&self) -> SwitchProIdentity
+pub fn spi_image(&self) -> &SwitchProSpiImage
 pub fn stream_enabled(&self) -> bool
 pub fn motion_report_counter(&self) -> u8
 pub fn wants_write(&self) -> bool
@@ -3707,6 +4593,8 @@ pub fn set_battery( &mut self, battery: SwitchProBattery, ) -> Result<(), Contro
 pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut SwitchProInputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>
 pub fn set_inputs(&mut self, state: SwitchProInputs) -> Result<(), ControlError>
 pub fn host_outputs(&self) -> Result<SwitchProOutputState, ControlError>
+pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>
+pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<SwitchProHostCommand>, HostOutputReadError>
 pub fn is_dirty(&self) -> bool
 pub fn surface(&self) -> &'static SwitchProSurface
 pub fn set_digital( &mut self, u: DigitalControlUpdate, ) -> Result<(), ControlError>
@@ -3860,10 +4748,12 @@ Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
 #[non_exhaustive]pub struct SwitchProOptions { /* private fields */ }
 pub const fn with_identity( self, identity: SwitchProIdentity, ) -> SwitchProOptions
 pub const fn with_battery(self, battery: SwitchProBattery) -> SwitchProOptions
-pub const fn battery(self) -> SwitchProBattery
+pub const fn battery(&self) -> SwitchProBattery
 pub const fn with_imu_gating(self, enabled: bool) -> SwitchProOptions
-pub const fn imu_gating(self) -> bool
-pub const fn identity(self) -> Option<SwitchProIdentity>
+pub const fn imu_gating(&self) -> bool
+pub const fn identity(&self) -> Option<SwitchProIdentity>
+pub fn with_spi_image(self, image: SwitchProSpiImage) -> SwitchProOptions
+pub const fn spi_image(&self) -> Option<&SwitchProSpiImage>
 ```
 
 Trait implementations:
@@ -3872,7 +4762,6 @@ Trait implementations:
 impl Clone for SwitchProOptions
 impl Debug for SwitchProOptions
 impl Default for SwitchProOptions
-impl Copy for SwitchProOptions
 impl Freeze for SwitchProOptions
 impl RefUnwindSafe for SwitchProOptions
 impl Send for SwitchProOptions
@@ -3914,6 +4803,8 @@ Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
 
 ```rust
 pub struct SwitchProRumble { pub packet_counter: u8, pub left: [u8; 4], pub right: [u8; 4], }
+pub fn decode(&self) -> SwitchProRumbleDecoded
+pub fn decode_with_previous( &self, left: Option<SwitchProRumbleSample>, right: Option<SwitchProRumbleSample>, ) -> SwitchProRumbleDecoded
 ```
 
 Trait implementations:
@@ -3934,6 +4825,145 @@ impl UnsafeUnpin for SwitchProRumble
 impl UnwindSafe for SwitchProRumble
 ```
 
+### `SwitchProRumbleBand`
+
+Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
+
+```rust
+pub struct SwitchProRumbleBand { /* private fields */ }
+pub fn frequency_hz(&self) -> Option<f32>
+pub fn amplitude_ratio(&self) -> Option<f32>
+```
+
+Trait implementations:
+
+```rust
+impl Clone for SwitchProRumbleBand
+impl Debug for SwitchProRumbleBand
+impl PartialEq for SwitchProRumbleBand
+impl Copy for SwitchProRumbleBand
+impl Eq for SwitchProRumbleBand
+impl StructuralPartialEq for SwitchProRumbleBand
+impl Freeze for SwitchProRumbleBand
+impl RefUnwindSafe for SwitchProRumbleBand
+impl Send for SwitchProRumbleBand
+impl Sync for SwitchProRumbleBand
+impl Unpin for SwitchProRumbleBand
+impl UnsafeUnpin for SwitchProRumbleBand
+impl UnwindSafe for SwitchProRumbleBand
+```
+
+### `SwitchProRumbleDecoded`
+
+Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
+
+```rust
+pub struct SwitchProRumbleDecoded { pub left: SwitchProRumbleWord, pub right: SwitchProRumbleWord, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for SwitchProRumbleDecoded
+impl Debug for SwitchProRumbleDecoded
+impl PartialEq for SwitchProRumbleDecoded
+impl Copy for SwitchProRumbleDecoded
+impl Eq for SwitchProRumbleDecoded
+impl StructuralPartialEq for SwitchProRumbleDecoded
+impl Freeze for SwitchProRumbleDecoded
+impl RefUnwindSafe for SwitchProRumbleDecoded
+impl Send for SwitchProRumbleDecoded
+impl Sync for SwitchProRumbleDecoded
+impl Unpin for SwitchProRumbleDecoded
+impl UnsafeUnpin for SwitchProRumbleDecoded
+impl UnwindSafe for SwitchProRumbleDecoded
+```
+
+### `SwitchProRumbleSample`
+
+Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
+
+```rust
+pub struct SwitchProRumbleSample { /* private fields */ }
+pub const fn high(&self) -> SwitchProRumbleBand
+pub const fn low(&self) -> SwitchProRumbleBand
+```
+
+Trait implementations:
+
+```rust
+impl Clone for SwitchProRumbleSample
+impl Debug for SwitchProRumbleSample
+impl PartialEq for SwitchProRumbleSample
+impl Copy for SwitchProRumbleSample
+impl Eq for SwitchProRumbleSample
+impl StructuralPartialEq for SwitchProRumbleSample
+impl Freeze for SwitchProRumbleSample
+impl RefUnwindSafe for SwitchProRumbleSample
+impl Send for SwitchProRumbleSample
+impl Sync for SwitchProRumbleSample
+impl Unpin for SwitchProRumbleSample
+impl UnsafeUnpin for SwitchProRumbleSample
+impl UnwindSafe for SwitchProRumbleSample
+```
+
+### `SwitchProRumbleWord`
+
+Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
+
+```rust
+pub struct SwitchProRumbleWord { pub raw: [u8; 4], pub samples: SwitchProRumbleSamples, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for SwitchProRumbleWord
+impl Debug for SwitchProRumbleWord
+impl PartialEq for SwitchProRumbleWord
+impl Copy for SwitchProRumbleWord
+impl Eq for SwitchProRumbleWord
+impl StructuralPartialEq for SwitchProRumbleWord
+impl Freeze for SwitchProRumbleWord
+impl RefUnwindSafe for SwitchProRumbleWord
+impl Send for SwitchProRumbleWord
+impl Sync for SwitchProRumbleWord
+impl Unpin for SwitchProRumbleWord
+impl UnsafeUnpin for SwitchProRumbleWord
+impl UnwindSafe for SwitchProRumbleWord
+```
+
+### `SwitchProSpiImage`
+
+Owner/source: `../src/gr_curated_controllers/switch_pro/spi.rs.html`
+
+```rust
+pub struct SwitchProSpiImage { /* private fields */ }
+pub fn import_raw( base: u32, bytes: &[u8], ) -> Result<SwitchProSpiImage, ControlError>
+pub fn with_region( self, base: u32, bytes: &[u8], ) -> Result<SwitchProSpiImage, ControlError>
+pub fn export_raw(&self, base: u32, len: usize) -> Result<Vec<u8>, ControlError>
+pub fn read(&self, address: u32) -> u8
+pub fn colors_available(&self) -> bool
+```
+
+Trait implementations:
+
+```rust
+impl Clone for SwitchProSpiImage
+impl Debug for SwitchProSpiImage
+impl Default for SwitchProSpiImage
+impl PartialEq for SwitchProSpiImage
+impl Eq for SwitchProSpiImage
+impl StructuralPartialEq for SwitchProSpiImage
+impl Freeze for SwitchProSpiImage
+impl RefUnwindSafe for SwitchProSpiImage
+impl Send for SwitchProSpiImage
+impl Sync for SwitchProSpiImage
+impl Unpin for SwitchProSpiImage
+impl UnsafeUnpin for SwitchProSpiImage
+impl UnwindSafe for SwitchProSpiImage
+```
+
 ### `SwitchProStatus`
 
 Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
@@ -3942,8 +4972,8 @@ Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
 pub struct SwitchProStatus { /* private fields */ }
 pub const fn timer(self) -> u8
 pub const fn stream_enabled(self) -> bool
-pub const fn battery(self) -> SwitchProBattery
-pub const fn imu_gating(self) -> bool
+pub const fn battery(&self) -> SwitchProBattery
+pub const fn imu_gating(&self) -> bool
 pub const fn imu_enabled(self) -> bool
 ```
 
@@ -4350,6 +5380,8 @@ pub fn inputs(&self) -> &WiiRemoteInputs
 pub fn status(&self) -> WiiRemoteStatus
 pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut WiiRemoteInputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>
 pub fn host_outputs(&self) -> Result<WiiRemoteOutputs, ControlError>
+pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>
+pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<WiiRemoteHostCommand>, HostOutputReadError>
 pub fn surface(&self) -> &'static ControllerSurface
 pub fn wants_write(&self) -> bool
 pub fn next_service_in(&self) -> Option<Duration>
@@ -4383,6 +5415,32 @@ impl !Sync for WiiRemoteController
 impl Unpin for WiiRemoteController
 impl UnsafeUnpin for WiiRemoteController
 impl !UnwindSafe for WiiRemoteController
+```
+
+### `WiiRemoteHostCommand`
+
+Owner/source: `../src/gr_curated_controllers/wii_remote.rs.html`
+
+```rust
+#[non_exhaustive]pub struct WiiRemoteHostCommand { pub rumble: bool, pub operation: WiiRemoteHostOperation, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for WiiRemoteHostCommand
+impl Debug for WiiRemoteHostCommand
+impl PartialEq for WiiRemoteHostCommand
+impl Copy for WiiRemoteHostCommand
+impl Eq for WiiRemoteHostCommand
+impl StructuralPartialEq for WiiRemoteHostCommand
+impl Freeze for WiiRemoteHostCommand
+impl RefUnwindSafe for WiiRemoteHostCommand
+impl Send for WiiRemoteHostCommand
+impl Sync for WiiRemoteHostCommand
+impl Unpin for WiiRemoteHostCommand
+impl UnsafeUnpin for WiiRemoteHostCommand
+impl UnwindSafe for WiiRemoteHostCommand
 ```
 
 ### `WiiRemoteIdentity`
@@ -4519,6 +5577,33 @@ impl UnsafeUnpin for WiiRemoteOutputs
 impl UnwindSafe for WiiRemoteOutputs
 ```
 
+### `WiiRemoteRumble`
+
+Owner/source: `../src/virtualgamepad/output/rumble.rs.html`
+
+```rust
+#[non_exhaustive]pub struct WiiRemoteRumble { pub enabled: bool, }
+pub fn decode(report_id: Option<u8>, payload: &[u8]) -> Option<WiiRemoteRumble>
+```
+
+Trait implementations:
+
+```rust
+impl Clone for WiiRemoteRumble
+impl Debug for WiiRemoteRumble
+impl PartialEq for WiiRemoteRumble
+impl Copy for WiiRemoteRumble
+impl Eq for WiiRemoteRumble
+impl StructuralPartialEq for WiiRemoteRumble
+impl Freeze for WiiRemoteRumble
+impl RefUnwindSafe for WiiRemoteRumble
+impl Send for WiiRemoteRumble
+impl Sync for WiiRemoteRumble
+impl Unpin for WiiRemoteRumble
+impl UnsafeUnpin for WiiRemoteRumble
+impl UnwindSafe for WiiRemoteRumble
+```
+
 ### `WiiRemoteStatus`
 
 Owner/source: `../src/gr_curated_controllers/wii_remote.rs.html`
@@ -4593,6 +5678,8 @@ pub fn status(&self) -> Xbox360Status
 pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut Xbox360Inputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>
 pub fn set_inputs(&mut self, state: Xbox360Inputs) -> Result<(), ControlError>
 pub fn host_outputs(&self) -> Result<Xbox360OutputState, ControlError>
+pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>
+pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<Infallible>, HostOutputReadError>
 pub fn surface(&self) -> &'static Xbox360Surface
 pub fn is_dirty(&self) -> bool
 pub fn set_digital( &mut self, update: DigitalControlUpdate, ) -> Result<(), ControlError>
@@ -4709,6 +5796,33 @@ impl UnsafeUnpin for Xbox360OutputState
 impl UnwindSafe for Xbox360OutputState
 ```
 
+### `Xbox360Rumble`
+
+Owner/source: `../src/virtualgamepad/output/rumble.rs.html`
+
+```rust
+#[non_exhaustive]pub struct Xbox360Rumble { pub strong: u8, pub weak: u8, }
+pub fn decode_xusb(command: &[u8]) -> Option<Xbox360Rumble>
+```
+
+Trait implementations:
+
+```rust
+impl Clone for Xbox360Rumble
+impl Debug for Xbox360Rumble
+impl PartialEq for Xbox360Rumble
+impl Copy for Xbox360Rumble
+impl Eq for Xbox360Rumble
+impl StructuralPartialEq for Xbox360Rumble
+impl Freeze for Xbox360Rumble
+impl RefUnwindSafe for Xbox360Rumble
+impl Send for Xbox360Rumble
+impl Sync for Xbox360Rumble
+impl Unpin for Xbox360Rumble
+impl UnsafeUnpin for Xbox360Rumble
+impl UnwindSafe for Xbox360Rumble
+```
+
 ### `Xbox360Status`
 
 Owner/source: `../src/gr_curated_controllers/xbox360.rs.html`
@@ -4799,6 +5913,7 @@ Owner/source: `../src/gr_curated_controllers/xbox_series/bluetooth.rs.html`
 
 ```rust
 #[non_exhaustive]pub struct XboxSeriesBluetoothRumble { pub motor_mask: u8, pub left_trigger: u8, pub right_trigger: u8, pub strong: u8, pub weak: u8, pub duration: u8, pub delay: u8, pub repeat: u8, }
+pub fn decode( report_id: Option<u8>, payload: &[u8], ) -> Option<XboxSeriesBluetoothRumble>
 ```
 
 Trait implementations:
@@ -4830,6 +5945,8 @@ pub fn inputs(&self) -> &XboxSeriesInputs
 pub fn status(&self) -> XboxSeriesStatus
 pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut XboxSeriesInputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>
 pub fn host_outputs(&self) -> Result<XboxSeriesOutputState, ControlError>
+pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>
+pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<XboxSeriesBluetoothRumble>, HostOutputReadError>
 pub fn surface(&self) -> &'static ControllerSurface
 pub fn wants_write(&self) -> bool
 pub fn next_service_in(&self) -> Option<Duration>
@@ -4858,6 +5975,36 @@ impl !Sync for XboxSeriesController
 impl Unpin for XboxSeriesController
 impl UnsafeUnpin for XboxSeriesController
 impl !UnwindSafe for XboxSeriesController
+```
+
+### `XboxSeriesIdentity`
+
+Owner/source: `../src/gr_curated_controllers/xbox_series.rs.html`
+
+```rust
+pub struct XboxSeriesIdentity(/* private fields */);
+pub fn generate() -> Result<XboxSeriesIdentity, ProviderError>
+pub fn from_bytes(bytes: [u8; 6]) -> Result<XboxSeriesIdentity, ProviderError>
+pub const fn bytes(self) -> [u8; 6]
+```
+
+Trait implementations:
+
+```rust
+impl Clone for XboxSeriesIdentity
+impl Debug for XboxSeriesIdentity
+impl Hash for XboxSeriesIdentity
+impl PartialEq for XboxSeriesIdentity
+impl Copy for XboxSeriesIdentity
+impl Eq for XboxSeriesIdentity
+impl StructuralPartialEq for XboxSeriesIdentity
+impl Freeze for XboxSeriesIdentity
+impl RefUnwindSafe for XboxSeriesIdentity
+impl Send for XboxSeriesIdentity
+impl Sync for XboxSeriesIdentity
+impl Unpin for XboxSeriesIdentity
+impl UnsafeUnpin for XboxSeriesIdentity
+impl UnwindSafe for XboxSeriesIdentity
 ```
 
 ### `XboxSeriesInputs`
@@ -4890,36 +6037,6 @@ impl Sync for XboxSeriesInputs
 impl Unpin for XboxSeriesInputs
 impl UnsafeUnpin for XboxSeriesInputs
 impl UnwindSafe for XboxSeriesInputs
-```
-
-### `XboxSeriesIdentity`
-
-Owner/source: `../src/gr_curated_controllers/xbox_series.rs.html`
-
-```rust
-pub struct XboxSeriesIdentity(/* private fields */);
-pub fn generate() -> Result<XboxSeriesIdentity, ProviderError>
-pub fn from_bytes(bytes: [u8; 6]) -> Result<XboxSeriesIdentity, ProviderError>
-pub const fn bytes(self) -> [u8; 6]
-```
-
-Trait implementations:
-
-```rust
-impl Clone for XboxSeriesIdentity
-impl Debug for XboxSeriesIdentity
-impl PartialEq for XboxSeriesIdentity
-impl Copy for XboxSeriesIdentity
-impl Eq for XboxSeriesIdentity
-impl Hash for XboxSeriesIdentity
-impl StructuralPartialEq for XboxSeriesIdentity
-impl Freeze for XboxSeriesIdentity
-impl RefUnwindSafe for XboxSeriesIdentity
-impl Send for XboxSeriesIdentity
-impl Sync for XboxSeriesIdentity
-impl Unpin for XboxSeriesIdentity
-impl UnsafeUnpin for XboxSeriesIdentity
-impl UnwindSafe for XboxSeriesIdentity
 ```
 
 ### `XboxSeriesOptions`
