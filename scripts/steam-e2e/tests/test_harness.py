@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from desktop import Desktop, Gate, exact_label, stable_foreground
 from harness import (
     Attempts, Synchronizer, calibration_region, checkpoint_calibration, classify_ping, inspect_owned,
-    layout_key, load_regions, measure,
+    layout_key, load_regions, measure, owned_event_nodes,
 )
 from vision import Frame, Rect, Uncertain, changed, numeric_region, numeric_value, stick_delta, trigger_fill, trigger_track
 
@@ -346,6 +346,17 @@ class LifecycleTests(unittest.TestCase):
                 parent.mkdir()
                 (parent/"uevent").write_text(f"HID_PHYS={label}\n")
             self.assertEqual(inspect_owned(["owned-label"],hid,inputs),([hid/"virtual"],[]))
+
+    def test_owned_hid_children_are_included_when_evdev_phys_differs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            hid_event = root / "hid" / "input" / "input12" / "event12"
+            direct_event = root / "input2" / "event2"
+            unrelated = root / "another-hid" / "input" / "input13" / "event13"
+            for event in (hid_event, direct_event, unrelated):
+                event.mkdir(parents=True)
+            self.assertEqual(set(owned_event_nodes([root / "hid"], [direct_event.parent])),
+                             {hid_event, direct_event})
 
     def test_ping_requires_ordered_pulse_and_stop(self):
         pulse = {"kind":"hid","pulse":True}

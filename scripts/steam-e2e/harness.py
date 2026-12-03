@@ -125,12 +125,16 @@ def inspect_owned(labels, hid_root=Path("/sys/bus/hid/devices"), input_root=Path
     return hid, evdev
 
 
+def owned_event_nodes(hid, evdev):
+    inputs = [*evdev, *(node for parent in hid for node in parent.glob("input/input*"))]
+    return sorted({node.resolve() for device in inputs for node in device.glob("event*")})
+
+
 def host_ids(labels):
     info = {"evdev": [], "sdl_guid": None}
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
-        _, devices = inspect_owned(labels)
-        nodes = [node for device in devices for node in device.glob("event*")]
+        nodes = owned_event_nodes(*inspect_owned(labels))
         if nodes:
             break
         time.sleep(.05)
@@ -148,7 +152,8 @@ def host_ids(labels):
                 env={**os.environ, "SDL_JOYSTICK_HIDAPI": "0"}, timeout=3,
                 capture_output=True, text=True, check=False,
             )
-            guid = json.loads(sdl.stdout).get("guid", "")
+            lines = sdl.stdout.splitlines()
+            guid = json.loads(lines[-1]).get("guid", "") if lines else ""
             if re.fullmatch(r"[0-9a-f]{32}", guid):
                 info.update(sdl_guid=guid, gamepad_input_id=ids, gamepad_name=name)
         except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
@@ -625,7 +630,8 @@ def report(paths, detailed=False):
     records = [reviewed_record(path) for path in sorted(paths)]
     for value in records:
         tests = [step for step in value.get("steps", []) if step.get("stage") != "calibration"]
-        counts = [sum(test["verdict"] == status for test in tests)
+        counts = [sum(test["verdict"] == status or (status == "verified" and test["verdict"] == "verified (delayed)")
+                      for test in tests)
                   for status in ("verified","mismatch","no-change","inconclusive","pending-review")]
         print("|", " | ".join(map(str,[value["row"],value.get("listing","unknown"),*counts,
               value.get("ping",{}).get("class","unavailable"),
