@@ -4,6 +4,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -223,6 +224,16 @@ class LifecycleTests(unittest.TestCase):
                 ("click", (86, 7)), ("await", "Steam Settings", "Begin Test"),
                 "transition", ("saved", "Details"),
             ])
+
+    def test_transient_unset_active_window_can_recover_without_activation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            desk = Desktop.__new__(Desktop)
+            desk.gate = Gate(Path(directory) / "STOP")
+            desk.focused = Mock(side_effect=[False, True])
+            desk.select = Mock()
+            with patch("desktop.window_ids", return_value=["0x0"]), patch("desktop.time.sleep"):
+                desk.restore_settings_focus()
+            desk.select.assert_not_called()
 
     def test_paused_handoff_discards_queued_actions_and_stop_file_wins(self):
         with tempfile.TemporaryDirectory() as directory:

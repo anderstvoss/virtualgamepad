@@ -232,7 +232,7 @@ class Desktop:
         x, y = point
         self.helper.stdin.write(f"{action} {self.window.id} {x} {y}\n")
         self.helper.stdin.flush()
-        if not select.select([self.helper.stdout], [], [], 1)[0]:
+        if not select.select([self.helper.stdout], [], [], 2)[0]:
             raise Uncertain("XTest helper did not acknowledge input")
         result = self.helper.stdout.readline().strip()
         if result != "sent":
@@ -287,6 +287,21 @@ class Desktop:
         point = exact_label(self.ocr(frame), phrase).center
         return self.act("click", point, next_role)
 
+    def restore_settings_focus(self):
+        deadline = time.monotonic() + 1
+        while self.gate.ready() and time.monotonic() < deadline:
+            if self.focused():
+                return
+            active = window_ids("_NET_ACTIVE_WINDOW")
+            if len(active) == 1 and int(active[0], 16):
+                owner = run(["xprop", "-id", active[0], "WM_CLASS"]).decode()
+                if re.search(r'WM_CLASS.*"(?:steam|steamwebhelper)"', owner, re.IGNORECASE):
+                    self.select(allow_activation=True)
+                    return
+                raise Uncertain("a different app took focus before the retry")
+            time.sleep(.05)
+        raise Uncertain("Steam focus did not settle before the retry")
+
     def navigate(self, phrase, next_role, label=None, identity=None, probe_alive=lambda: True):
         for attempt in (1, 2):
             if not self.gate.ready():
@@ -297,13 +312,7 @@ class Desktop:
                 after = self.screen(next_role, label) if attempt == 2 else None
                 if after is None:
                     if attempt == 2 and not self.focused():
-                        active = window_ids("_NET_ACTIVE_WINDOW")
-                        if len(active) != 1 or not re.search(
-                            r'WM_CLASS.*"(?:steam|steamwebhelper)"',
-                            run(["xprop", "-id", active[0], "WM_CLASS"]).decode(), re.IGNORECASE
-                        ):
-                            raise Uncertain("a different app took focus before the retry")
-                        self.select(allow_activation=True)
+                        self.restore_settings_focus()
                     frame = self.capture()
                     text = self.ocr(frame)
                     target = exact_label(text, phrase)

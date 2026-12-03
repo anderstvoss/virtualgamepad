@@ -156,17 +156,16 @@ int main(int argc, char **argv) {
                 XTestFakeMotionEvent(display, DefaultScreen(display), screen_x, screen_y, CurrentTime);
                 XSync(display, False);
                 if (access(argv[1], F_OK) == 0) puts("stopped");
-                else if (active_window(display, root, active) != window) puts("focus-lost");
                 else {
                     Window pointer_root, pointer_child;
                     int root_x, root_y, actual_x, actual_y;
                     unsigned int modifiers;
                     int consecutive = 0;
                     Window expected = top_level(display, root, window);
-                    for (int attempt = 0; attempt < 25 && consecutive < 3; ++attempt) {
-                        if (active_window(display, root, active) != window ||
-                            access(argv[1], F_OK) == 0) break;
+                    for (int attempt = 0; attempt < 70 && consecutive < 3; ++attempt) {
+                        if (access(argv[1], F_OK) == 0) break;
                         bool on_target = expected != None &&
+                            active_window(display, root, active) == window &&
                             XQueryPointer(display, root, &pointer_root, &pointer_child, &root_x,
                                           &root_y, &actual_x, &actual_y, &modifiers) &&
                             pointer_child == expected &&
