@@ -176,6 +176,12 @@ def save_json(path, data):
         file.write("\n")
 
 
+def checkpoint_calibration(path, layout, regions):
+    temporary = path.with_suffix(".tmp")
+    save_json(temporary, {**layout, "regions": regions})
+    temporary.replace(path)
+
+
 def step_result(status, reason=None, **other):
     return {"verdict": status, "reason": reason, **other}
 
@@ -707,13 +713,13 @@ def execute_row(row, args):
                                         "frames": reading["frames"]}
                 except Uncertain as error:
                     result["steps"][-1].update(verdict="inconclusive", reason=str(error))
-            save_json(calibration_path, {**layout, "regions": regions})
+            checkpoint_calibration(calibration_path, layout, regions)
             if reading["terminal"]:
                 raise Uncertain(reading["reason"])
         for control, _, kind, levels in non_triggers:
             if control != "Guide":
                 calibrate(control, kind, levels)
-        save_json(calibration_path, {**layout, "regions": regions})
+        checkpoint_calibration(calibration_path, layout, regions)
 
         # Guide is last because the Steam overlay can take focus when it is pressed.
         controls = [item for item in controls if item[0] != "Guide"] + [

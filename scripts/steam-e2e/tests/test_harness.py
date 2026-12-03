@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from desktop import Desktop, Gate, exact_label
 from harness import (
-    Attempts, Synchronizer, calibration_region, classify_ping, inspect_owned, load_regions, measure,
+    Attempts, Synchronizer, calibration_region, checkpoint_calibration, classify_ping, inspect_owned,
+    load_regions, measure,
 )
 from vision import Frame, Rect, Uncertain, changed, numeric_region, numeric_value, stick_delta, trigger_fill, trigger_track
 
@@ -88,6 +89,16 @@ class VisualTests(unittest.TestCase):
             self.assertEqual(load_regions(path, layout), {"A": region})
             self.assertEqual(load_regions(path, {**layout, "steam": "another"}), {})
             self.assertEqual(load_regions(path, {**layout, "size": [510, 221]}), {})
+
+    def test_calibration_checkpoint_can_add_a_second_control(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "calibration.json"
+            layout = {"steam": "synthetic", "family": "test", "size": [510, 220]}
+            checkpoint_calibration(path, layout, {"A": {"review": "pending"}})
+            checkpoint_calibration(path, layout, {
+                "A": {"review": "pending"}, "B": {"review": "pending"},
+            })
+            self.assertEqual(set(json.loads(path.read_text())["regions"]), {"A", "B"})
 
     def test_exact_ocr_miss(self):
         lines = [[("Pinq",Rect(1,1,9,8))]]
