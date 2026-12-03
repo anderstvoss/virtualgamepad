@@ -432,7 +432,11 @@ impl RoutingState {
         self.set_jack_connected(self.jack_connected, topology);
     }
 
-    pub(super) fn select_jack_device(&mut self, device: Option<JackDevice>, topology: AudioTopology) {
+    pub(super) fn select_jack_device(
+        &mut self,
+        device: Option<JackDevice>,
+        topology: AudioTopology,
+    ) {
         match device {
             Some(device) => {
                 self.set_jack_device(device, topology);
