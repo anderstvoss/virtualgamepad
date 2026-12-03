@@ -107,8 +107,7 @@ pub(super) fn public_sample_exchange(
     );
     loop {
         let cycle = std::time::Instant::now();
-        let interval_us =
-            u64::try_from(cycle.duration_since(previous_cycle).as_micros()).unwrap();
+        let interval_us = u64::try_from(cycle.duration_since(previous_cycle).as_micros()).unwrap();
         previous_cycle = cycle;
         controller.service_input();
         let service_us = u64::try_from(cycle.elapsed().as_micros()).unwrap();
@@ -119,8 +118,8 @@ pub(super) fn public_sample_exchange(
             let observation = audio.read_playback(&mut playback).unwrap();
             maximum_read_us =
                 maximum_read_us.max(u64::try_from(read_begin.elapsed().as_micros()).unwrap());
-            for frame in playback[..observation.frames * playback_channels]
-                .chunks_exact(playback_channels)
+            for frame in
+                playback[..observation.frames * playback_channels].chunks_exact(playback_channels)
             {
                 if !record_public_playback(&mut seen, frame, 96_000) {
                     invalid += 1;
@@ -192,16 +191,14 @@ pub(super) fn public_sample_exchange(
     assert!(receipt.len() <= 8192);
     let receipt = String::from_utf8(receipt).unwrap();
     let audio = controller.sample_audio();
-    let microphone_consumed =
-        public_sample_microphone_counter(native_microphone.is_some(), || {
-            audio.microphone_consumed_frames()
-        })
-        .unwrap();
-    let microphone_dropped =
-        public_sample_microphone_counter(native_microphone.is_some(), || {
-            audio.dropped_microphone_frames()
-        })
-        .unwrap();
+    let microphone_consumed = public_sample_microphone_counter(native_microphone.is_some(), || {
+        audio.microphone_consumed_frames()
+    })
+    .unwrap();
+    let microphone_dropped = public_sample_microphone_counter(native_microphone.is_some(), || {
+        audio.dropped_microphone_frames()
+    })
+    .unwrap();
     println!(
         "public_usb_sample_counters family={family} microphone_consumed={microphone_consumed:?} microphone_dropped={microphone_dropped:?} underrun={} playback_dropped={} maximum_service_us={maximum_service_us} maximum_read_us={:?} largest_cycle_delays_interval_service_credit_consumed_produced_silence_sleep_write={largest_delays:?}",
         audio.underrun_frames(),
