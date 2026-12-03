@@ -1,10 +1,14 @@
 #![deny(unsafe_code)]
 //! Generic Linux uinput realization provider.
-#![allow(clippy::wildcard_imports)]
-use gr_realization_api::*;
+use gr_realization_api::provider_support::{basic_diagnostics, map_device_node_error};
+use gr_realization_api::{
+    EvdevEvent, EventReadiness, NativeControllerRealization, NativeEvdevRealization,
+    NativeProviderFactory, NativeProviderSession, ProviderCapabilities, ProviderDiagnostics,
+    ProviderError, ProviderFrame, ProviderOpenRequest, ProviderPreflightError,
+    ProviderReverseEventSink, ProviderState, RealizationSessionId, RealizationTarget,
+};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::ErrorKind;
 
 #[derive(Default)]
 pub struct LinuxUinputProvider;
@@ -158,16 +162,7 @@ fn check_device_node(target: RealizationTarget, path: &str) -> Result<(), Provid
         .write(true)
         .open(path)
         .map(|_| ())
-        .map_err(|error| match error.kind() {
-            ErrorKind::NotFound => ProviderPreflightError::MissingDeviceNode {
-                target,
-                path: path.into(),
-            },
-            _ => ProviderPreflightError::AccessDenied {
-                target,
-                path: path.into(),
-            },
-        })
+        .map_err(|error| map_device_node_error(target, path, &error))
 }
 struct Session {
     io: Box<dyn LinuxIo>,
@@ -246,16 +241,13 @@ impl NativeProviderSession for Session {
         EventReadiness::AlwaysPoll
     }
     fn diagnostics(&self) -> ProviderDiagnostics {
-        ProviderDiagnostics {
-            state: self.state,
-            frames_sent: self.sent,
-            reverse_events_drained: self.reverse,
-            write_failures: self.failures,
-            lifecycle_events: 0,
-            dropped_writes: 0,
-            last_dropped_write: None,
-            last_error: self.last_error.clone(),
-        }
+        basic_diagnostics(
+            self.state,
+            self.sent,
+            self.reverse,
+            self.failures,
+            self.last_error.clone(),
+        )
     }
     fn close(&mut self) -> Result<(), ProviderError> {
         if self.state == ProviderState::Closed {
@@ -281,7 +273,14 @@ impl NativeProviderSession for Session {
     clippy::unnecessary_cast
 )]
 mod linux_io {
-    use super::*;
+    use gr_realization_api::{
+        EvdevEvent, ForceFeedbackEffect, NativeEvdevRealization, ProviderError,
+        ProviderReverseEvent, ProviderReverseEventSink, RawReverseEvent, RealizationSessionId,
+        RumbleEffect,
+    };
+    use std::collections::HashMap;
+    use std::fs::{File, OpenOptions};
+    use std::io::ErrorKind;
     use std::io::Write;
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
@@ -673,7 +672,11 @@ mod linux_io {
 
     #[cfg(test)]
     mod tests {
-        use super::*;
+        use super::{
+            EV_SYN, FfErase, FfUpload, InputAbsinfo, InputEvent, InputId, SYN_REPORT,
+            UinputAbsSetup, UinputSetup, validate_frame,
+        };
+        use gr_realization_api::{EvdevEvent, ProviderError};
 
         #[test]
         fn linux_uapi_layouts_match_the_supported_abi() {
@@ -713,7 +716,12 @@ mod linux_io {
 
 #[cfg(all(test, target_os = "linux"))]
 mod integration_tests {
-    use super::*;
+    use super::LinuxUinputProvider;
+    use gr_realization_api::{
+        ControllerId, EvdevEvent, NativeControllerRealization, NativeDeviceIdentity,
+        NativeEvdevRealization, NativeProviderFactory, ProviderFrame, ProviderOpenRequest,
+        ProviderRequirements, RealizationSelection, RealizationSessionId, RealizationTarget,
+    };
 
     #[test]
     #[ignore = "requires pre-provisioned /dev/uinput access"]
@@ -777,7 +785,18 @@ mod integration_tests {
 
 #[cfg(test)]
 mod seam_tests {
-    use super::*;
+    #[cfg(target_os = "linux")]
+    use super::linux_io;
+    use super::{LinuxIo, LinuxIoFactory, LinuxUinputProvider, Session};
+    #[cfg(target_os = "linux")]
+    use gr_realization_api::RumbleEffect;
+    use gr_realization_api::{
+        ControllerId, EvdevEvent, ForceFeedbackEffect, NativeControllerRealization,
+        NativeDeviceIdentity, NativeEvdevRealization, NativeProviderSession, ProviderError,
+        ProviderFrame, ProviderOpenRequest, ProviderPreflightError, ProviderRequirements,
+        ProviderReverseEvent, ProviderReverseEventSink, RawReverseEvent, RealizationSelection,
+        RealizationSessionId, RealizationTarget,
+    };
     use std::collections::{HashSet, VecDeque};
     use std::sync::{Arc, Mutex};
 
@@ -1040,7 +1059,23 @@ mod seam_tests {
             }),
             Err(ProviderError::Unsupported { .. })
         ));
-        assert_eq!(session.diagnostics().write_failures, 3);
+        let diagnostics = session.diagnostics();
+        assert_eq!(diagnostics.state, gr_realization_api::ProviderState::Open);
+        assert_eq!(diagnostics.frames_sent, 2);
+        assert_eq!(diagnostics.reverse_events_drained, 1);
+        assert_eq!(diagnostics.write_failures, 3);
+        assert_eq!(diagnostics.lifecycle_events, 0);
+        assert_eq!(diagnostics.dropped_writes, 0);
+        assert_eq!(diagnostics.last_dropped_write, None);
+        assert_eq!(
+            diagnostics.last_error,
+            Some(
+                ProviderError::Unsupported {
+                    reason: "unknown force-feedback upload request".into(),
+                }
+                .to_string()
+            )
+        );
         session.close().expect("close");
         assert_eq!(record.lock().expect("record").destroys, 1);
         assert!(matches!(
@@ -1055,7 +1090,12 @@ mod seam_tests {
 #[cfg(not(target_os = "linux"))]
 #[allow(clippy::zero_sized_map_values)]
 mod linux_io {
-    use super::*;
+    use gr_realization_api::{
+        EvdevEvent, NativeEvdevRealization, ProviderError, ProviderReverseEventSink,
+        RealizationSessionId,
+    };
+    use std::collections::HashMap;
+    use std::fs::File;
     #[derive(Clone, Copy)]
     pub struct FfUpload;
     #[derive(Clone, Copy)]
