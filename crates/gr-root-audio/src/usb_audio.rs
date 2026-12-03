@@ -357,29 +357,21 @@ impl crate::audio::backend::Backend for Pcm {
         Vec::new()
     }
     fn read_playback(&mut self, dest: &mut [i16]) -> Result<crate::AudioRead, AudioError> {
-        if self.access.playback_access() != AudioAccess::Samples {
-            return Err(AudioError::OwnershipMismatch);
-        }
+        crate::audio::backend::require_sample_access(self.access.playback_access())?;
         self.lock()
             .read_playback(dest)
             .map(crate::AudioRead::from_backend)
     }
     fn write_microphone(&mut self, samples: &[i16]) -> Result<usize, AudioError> {
-        if self.access.microphone_access() != AudioAccess::Samples {
-            return Err(AudioError::OwnershipMismatch);
-        }
+        crate::audio::backend::require_sample_access(self.access.microphone_access())?;
         self.lock().write_microphone(samples)
     }
     fn flush_playback(&mut self) -> Result<(), AudioError> {
-        if self.access.playback_access() != AudioAccess::Samples {
-            return Err(AudioError::OwnershipMismatch);
-        }
+        crate::audio::backend::require_sample_access(self.access.playback_access())?;
         self.lock().flush_playback()
     }
     fn flush_microphone(&mut self) -> Result<(), AudioError> {
-        if self.access.microphone_access() != AudioAccess::Samples {
-            return Err(AudioError::OwnershipMismatch);
-        }
+        crate::audio::backend::require_sample_access(self.access.microphone_access())?;
         self.lock().flush_microphone()
     }
     fn is_closed(&self) -> bool {
@@ -526,9 +518,7 @@ impl crate::audio::backend::Backend for Pcm {
         None
     }
     fn microphone_host_frames(&mut self) -> Result<Option<u64>, AudioError> {
-        if self.access.microphone_access() != AudioAccess::Samples {
-            return Err(AudioError::OwnershipMismatch);
-        }
+        crate::audio::backend::require_sample_access(self.access.microphone_access())?;
         let result = (|| -> io::Result<u64> {
             let mut control = self
                 .control
