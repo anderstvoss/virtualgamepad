@@ -1,7 +1,7 @@
 //! Demo-owned bounded PCM work; only the root application API is used.
+use super::audio_topology::{AudioTopology, JackDevice};
 #[cfg(test)]
-use super::audio_topology::JackConnector;
-use super::audio_topology::{AudioTopology, ControllerFamily, JackDevice};
+use super::audio_topology::{ControllerFamily, JackConnector};
 use eframe::egui;
 use virtualgamepad::{
     AudioAccess, AudioChannel, AudioDiagnostics, AudioEndpoint, AudioError, AudioExposure,
