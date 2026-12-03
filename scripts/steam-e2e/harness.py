@@ -203,8 +203,9 @@ def calibration_region(base, active, kind):
     return expanded(mark, 40 if kind.startswith("stick") else 8, base)
 
 
-def layout_key(row, steam, frame):
-    return {"steam": steam, "family": row["family"], "size": [frame.w, frame.h]}
+def layout_key(row, steam, frame, identity):
+    return {"steam": steam, "family": row["family"], "identity": identity,
+            "size": [frame.w, frame.h]}
 
 
 def load_regions(path, layout):
@@ -694,7 +695,7 @@ def execute_row(row, args):
         result["phase"] = "input calibration and measurement"
         sync = Synchronizer(desktop,probe,attempt)
         ocr = desktop.ocr(frame)
-        layout = layout_key(row, steam_build, frame)
+        layout = layout_key(row, steam_build, frame, result["listing"])
         reused = load_regions(args.calibration_map, layout)
         controls = patterns(row["family"])
         non_triggers = [item for item in controls if item[2] != "trigger"]

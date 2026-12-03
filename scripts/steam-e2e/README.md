@@ -70,8 +70,8 @@ The harness isolates each control during calibration and proposes a region
 from the changed pixels. Review the full frames and crops referenced in
 `calibration.json`. Set a region's `review` to `confirmed` only after checking
 that it covers the intended control. Pass that map with `--calibration-map`
-to reuse confirmed entries with the same controller family, Steam build and
-tester size. A missing or unconfirmed region is calibrated again.
+to reuse confirmed entries with the same controller family, Steam-displayed
+identity, build and tester size. A missing or unconfirmed region is calibrated again.
 
 Record reviewed outcomes in a local `review.json` beside `result.json`, keyed
 by step ID. Each entry has a `verdict`, a one-line `reason`, and optionally

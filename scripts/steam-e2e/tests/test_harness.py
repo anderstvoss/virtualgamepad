@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from desktop import Desktop, Gate, exact_label
 from harness import (
     Attempts, Synchronizer, calibration_region, checkpoint_calibration, classify_ping, inspect_owned,
-    load_regions, measure,
+    layout_key, load_regions, measure,
 )
 from vision import Frame, Rect, Uncertain, changed, numeric_region, numeric_value, stick_delta, trigger_fill, trigger_track
 
@@ -80,7 +80,7 @@ class VisualTests(unittest.TestCase):
         pressed = frame(width=510, height=220, boxes=[(Rect(477, 180, 14, 12), 235)])
         region = calibration_region(baseline, pressed, "button")
         self.assertEqual(region, Rect(469, 172, 30, 28))
-        layout = {"steam": "synthetic", "family": "xbox-series", "size": [510, 220]}
+        layout = layout_key({"family": "xbox-series"}, "synthetic", baseline, "Xbox 360 Controller")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "calibration.json"
             rect = vars(region)
@@ -90,6 +90,8 @@ class VisualTests(unittest.TestCase):
             self.assertEqual(load_regions(path, layout), {"A": region})
             self.assertEqual(load_regions(path, {**layout, "steam": "another"}), {})
             self.assertEqual(load_regions(path, {**layout, "size": [510, 221]}), {})
+            stock = layout_key({"family": "xbox-series"}, "synthetic", baseline, "Xbox Series X Controller")
+            self.assertEqual(load_regions(path, stock), {})
 
     def test_calibration_checkpoint_can_add_a_second_control(self):
         with tempfile.TemporaryDirectory() as directory:
