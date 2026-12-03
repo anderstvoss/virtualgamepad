@@ -17,8 +17,8 @@ The rebased product results are recorded separately at the end.
 | Physical Bluetooth | BlueZ paired the reference as `045e:0b13` on bus 5. Linux bound `microsoft`. The 283-byte HID report map matched xpadneo's published map. The hidraw ACL prevented raw input capture. |
 | Local Bluetooth UHID | The scratch device bound to `microsoft`. SDL 3.4.18 on the owned evdev path with HIDAPI disabled saw all 16 buttons and six axes, Share as `misc1`, final neutral, and consumer close/reopen. UHID received rumble start and stop. Destruction removed the owned node. |
 
-The [wired physical ledger](../protocol-research/docs/ledgers/xbox-series-wired-physical.md)
-links the sanitized evdev fixtures. The [Bluetooth ledger](../protocol-research/docs/ledgers/xbox-series-bt-reference.md)
+The [wired physical ledger](https://github.com/anderstvoss/controller-protocol-research/blob/eba02ad610e264a2518a699394255cc7f1d670dd/docs/ledgers/xbox-series-wired-physical.md)
+links the sanitized evdev fixtures. The [Bluetooth ledger](https://github.com/anderstvoss/controller-protocol-research/blob/eba02ad610e264a2518a699394255cc7f1d670dd/docs/ledgers/xbox-series-bt-reference.md)
 links the captured report map and records output bytes and qualification limits.
 Exact hardware model and installed firmware remain unconfirmed.
 
