@@ -603,6 +603,21 @@ pub enum WiiRemoteHostOperation {
     SpeakerMute {
         muted: bool,
     },
+    /// Accepted write to the speaker configuration registers.
+    SpeakerConfiguration {
+        configuration: WiiSpeakerConfiguration,
+    },
+    /// Source-model decode; only the first `sample_count` samples are meaningful.
+    /// The original native bytes are retained by the HID journal envelope.
+    SpeakerData {
+        configuration: WiiSpeakerConfiguration,
+        disposition: WiiSpeakerDataDisposition,
+        enabled: bool,
+        muted: bool,
+        length: u8,
+        samples: [i16; 40],
+        sample_count: u8,
+    },
     RequestStatus,
     MemoryWrite {
         space: u8,

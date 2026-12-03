@@ -140,7 +140,7 @@ impl HostForceFeedbackCommand {
 #[non_exhaustive]
 pub enum HostHidPartialRejection {
     SwitchSubcommand { subcommand: u8, error: ReplyError },
-    WiiSpeakerDataUnsupported,
+    WiiSpeakerDataInvalid,
     WiiMemoryWrite { result: u8 },
     WiiMemoryRead { result: Option<u8> },
 }

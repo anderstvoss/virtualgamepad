@@ -25,6 +25,7 @@ pub(crate) struct ResourceSession<D: HidDriver, R = (), P = (), W = ()> {
     resolution: R,
 }
 impl<D: HidDriver, P, W> ResourceSession<D, (), P, W> {
+    #[allow(dead_code)] // Reserved zero-size wrapper; only typed resource families use `new` today.
     pub(crate) fn plain(session: ControllerSession<D, P, W>) -> Self {
         Self {
             session,
