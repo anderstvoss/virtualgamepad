@@ -1,6 +1,7 @@
 //! Source-derived Bluetooth-bus UHID framing for `DualShock` 4.
 //! Not a radio emulator, a physical descriptor capture or device fidelity proof.
 use super::{DualShock4SessionState, ds4_frame};
+use crate::sony_crc;
 use gr_hid::{ReplyError, Report, ReportType};
 use gr_realization_api::{
     NativeControllerRealization, NativeDeviceIdentity, NativeHidRealization, ProviderFrame,
@@ -35,18 +36,6 @@ pub(super) fn realization() -> NativeControllerRealization {
     })
 }
 
-/// Reflected IEEE CRC-32 with the Sony HIDP report-kind seed included.
-fn crc32(seed: u8, bytes: &[u8]) -> u32 {
-    let mut crc = !0_u32;
-    for byte in std::iter::once(seed).chain(bytes.iter().copied()) {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (if crc & 1 == 1 { 0xedb8_8320 } else { 0 });
-        }
-    }
-    !crc
-}
-
 pub(super) fn minimal_frame(state: &DualShock4SessionState) -> ProviderFrame {
     let ProviderFrame::HidInput { bytes, .. } = ds4_frame(state) else {
         unreachable!("DualShock 4 USB encoder produces a numbered HID frame");
@@ -69,10 +58,8 @@ pub(super) fn full_frame(state: &DualShock4SessionState) -> ProviderFrame {
     // Wireless DS4 capacity is deciles without USB's cable-connected bit.
     payload[31] = (state.status.battery().level().percent() / 10).min(10);
     payload[34..44].copy_from_slice(&bytes[32..42]);
-    let mut checksum_data = Vec::with_capacity(74);
-    checksum_data.push(0x11);
-    checksum_data.extend_from_slice(&payload[..73]);
-    payload[73..].copy_from_slice(&crc32(0xa1, &checksum_data).to_le_bytes());
+    let checksum = sony_crc::checksum(0xa1, &[&[0x11], &payload[..73]]);
+    payload[73..].copy_from_slice(&checksum);
     ProviderFrame::HidInput {
         report_id: Some(0x11),
         bytes: payload,
@@ -108,10 +95,7 @@ pub(super) fn validate_output(report: &Report) -> Result<(), ReplyError> {
     if payload.len() != 77 {
         return Err(ReplyError::Invalid);
     }
-    let mut prefix = Vec::with_capacity(74);
-    prefix.push(0x11);
-    prefix.extend_from_slice(&payload[..73]);
-    let expected = crc32(0xa2, &prefix).to_le_bytes();
+    let expected = sony_crc::checksum(0xa2, &[&[0x11], &payload[..73]]);
     if payload[73..] != expected {
         return Err(ReplyError::Invalid);
     }
@@ -140,8 +124,8 @@ pub(super) fn features(identity: [u8; 6]) -> Vec<(u8, Vec<u8>)> {
     }
     let mut data = vec![0x05];
     data.extend_from_slice(&bt_calibration[1..]);
-    let checksum = crc32(0xa3, &data);
-    data.extend_from_slice(&checksum.to_le_bytes());
+    let checksum = sony_crc::checksum(0xa3, &[&data]);
+    data.extend_from_slice(&checksum);
     let firmware = source
         .into_iter()
         .find(|(id, _)| *id == 0xa3)
@@ -153,6 +137,20 @@ pub(super) fn features(identity: [u8; 6]) -> Vec<(u8, Vec<u8>)> {
 mod tests {
     use super::*;
     use gr_realization_api::ProviderFrame;
+
+    // Keep the previous contiguous-buffer implementation as a test oracle.
+    /// Reflected IEEE CRC-32 with the Sony HIDP report-kind seed included.
+    fn crc32(seed: u8, bytes: &[u8]) -> u32 {
+        let mut crc = !0_u32;
+        for byte in std::iter::once(seed).chain(bytes.iter().copied()) {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (if crc & 1 == 1 { 0xedb8_8320 } else { 0 });
+            }
+        }
+        !crc
+    }
+
     #[test]
     fn synthetic_descriptor_and_neutral_reports_match_consumer_lengths() {
         let NativeControllerRealization::Uhid(spec) = realization() else {
@@ -228,5 +226,24 @@ mod tests {
         payload[5] ^= 1;
         let report = Report::new(ReportType::Output, Some(0x11), payload).unwrap();
         assert_eq!(validate_output(&report), Err(ReplyError::Invalid));
+    }
+
+    #[test]
+    fn output_validation_preserves_malformed_report_policy() {
+        for (kind, id) in [
+            (ReportType::Input, Some(0x11)),
+            (ReportType::Feature, Some(0x11)),
+            (ReportType::Output, Some(0x01)),
+            (ReportType::Output, None),
+        ] {
+            let report = Report::new(kind, id, vec![0; 77]).unwrap();
+            assert_eq!(validate_output(&report), Err(ReplyError::Unsupported));
+        }
+        for length in [0, 73, 76, 78] {
+            let payload = vec![0; length];
+            let report = Report::new(ReportType::Output, Some(0x11), payload.clone()).unwrap();
+            assert_eq!(validate_output(&report), Err(ReplyError::Invalid));
+            assert!(!valid_output(&payload));
+        }
     }
 }
