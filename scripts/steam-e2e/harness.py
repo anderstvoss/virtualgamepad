@@ -16,7 +16,7 @@ import time
 
 from desktop import Desktop, Gate, exact_label, find_window, run
 from vision import (
-    Uncertain, bounds, changed, components, expanded, numeric_region, stick_delta,
+    Rect, Uncertain, bounds, changed, components, expanded, numeric_region, stick_delta,
     trigger_fill,
 )
 
@@ -192,11 +192,23 @@ def region_from_frames(base, active):
     return bounds(marks[0])
 
 
-def button_region(labels, expected, mark, frame):
-    anchor = exact_label(labels, expected)
-    if not mark.near(anchor, max(45, round(frame.w / 10))):
-        raise Uncertain(f"highlight could not be associated with {expected}")
-    return expanded(mark, 4, frame)
+def calibration_region(base, active, kind):
+    mark = region_from_frames(base, active)
+    return expanded(mark, 40 if kind.startswith("stick") else 8, base)
+
+
+def layout_key(row, steam, frame):
+    return {"steam": steam, "family": row["family"], "size": [frame.w, frame.h]}
+
+
+def load_regions(path, layout):
+    if not path:
+        return {}
+    data = json.loads(path.read_text())
+    if any(data.get(key) != value for key, value in layout.items()):
+        return {}
+    return {key: Rect(**entry["rect"]) for key, entry in data["regions"].items()
+            if entry.get("review") == "confirmed"}
 
 
 def measure(kind, value, base, active, region):
@@ -222,7 +234,86 @@ class Synchronizer:
 
     def _record_frame(self, index, role, frame):
         if frame is not None and self.attempt is not None:
-            (self.attempt / f"{index}-{role}.ppm").write_bytes(frame.ppm_bytes())
+            name = f"{index}-{role}.ppm"
+            (self.attempt / name).write_bytes(frame.ppm_bytes())
+            return name
+        return None
+
+    def tap(self, index, control, value, hold, region):
+        frames = []
+        ready = threading.Event()
+        stopped = threading.Event()
+        errors = []
+        begin = end = ack = release = None
+
+        def capture():
+            try:
+                while not stopped.is_set():
+                    start = monotonic()
+                    frame = self.desktop.burst_capture()
+                    frames.append((start, monotonic(), frame))
+                    ready.set()
+                    stopped.wait(max(0, .035 - (monotonic() - start) / 1e9))
+            except Uncertain as error:
+                errors.append(str(error))
+                ready.set()
+
+        worker = threading.Thread(target=capture)
+        worker.start()
+        terminal = False
+        try:
+            if not ready.wait(3) or not frames:
+                raise Uncertain(errors[0] if errors else "capture did not start before stimulus")
+            begin = monotonic()
+            try:
+                ack = self.probe.request("set", controls={control: value})
+                self.sleep(hold)
+            finally:
+                end = monotonic()
+                release = self.probe.request("neutral")
+            self.sleep(.12)
+        except Uncertain as error:
+            errors.append(str(error))
+            terminal = True
+        finally:
+            stopped.set()
+            worker.join()
+
+        saved = [{"file": self._record_frame(index, f"burst-{i:02}", frame),
+                  "start_ns": start, "captured_ns": timestamp}
+                 for i, (start, timestamp, frame) in enumerate(frames)]
+        cadence = max(((b[1] - a[1]) / 1e6 for a, b in zip(frames, frames[1:])), default=None)
+        baseline = frames[0][2] if frames else None
+        candidates = [(i, frame) for i, (start, timestamp, frame) in enumerate(frames)
+                      if begin is not None and end is not None and timestamp >= begin
+                      and start <= end + 50_000_000
+                      and (frame.w, frame.h) == (baseline.w, baseline.h)]
+        selected = max(candidates, key=lambda item: len(changed(baseline, item[1], region)), default=None)
+        active = selected[1] if selected else None
+        restored = next((frame for start, _, frame in reversed(frames)
+                         if end is not None and start >= end), None)
+        self.last = (baseline, active)
+        return step_result(
+            "inconclusive" if errors or not active else "pending-review",
+            "; ".join(errors) if errors else None if active else "no capture overlapped the tap",
+            terminal=terminal, commit_t_ns=ack["t_ns"] if ack else None,
+            neutral_t_ns=release["t_ns"] if release else None,
+            frames={"neutral": self._record_frame(index, "baseline", baseline),
+                    "active": self._record_frame(index, "active", active),
+                    "released": self._record_frame(index, "neutral", restored),
+                    "burst": saved},
+            candidate_index=selected[0] if selected else None,
+            capture_error=errors[0] if errors else None,
+            max_capture_interval_ms=round(cadence, 2) if cadence is not None else None,
+            interval_exceeded_tap=cadence is not None and cadence > hold * 1000,
+        )
+
+    def crops(self, index, reading, region):
+        if not self.attempt or not region:
+            return
+        for role, frame in zip(("neutral", "active"), self.last):
+            if frame:
+                reading["frames"][f"{role}_crop"] = self._record_frame(index, f"{role}-crop", frame.crop(region))
 
     def _wait(self, base, region, active, deadline):
         previous = None
@@ -246,12 +337,10 @@ class Synchronizer:
             self.sleep(max(0, .05 - (time.monotonic() - start)))
         return observed, False, first_change, count
 
-    def sample(self, index, control, value, region=None, calibration=False, hold=None):
-        expected_active = calibration or value not in (False, 0)
+    def sample(self, index, control, value, region=None):
+        expected_active = value not in (False, 0)
+        self.last = (None, None)
         base = active = neutral = ack = neutral_ack = None
-        neutral_sent = threading.Event()
-        release_errors = []
-        release_responses = []
         result = step_result("inconclusive", "sample unavailable")
         first_change = restored_at = None
         try:
@@ -259,36 +348,19 @@ class Synchronizer:
             ack = self.probe.request("set", controls={control:value})
             committed_at = monotonic()
 
-            def release():
-                try:
-                    neutral_sent.set()
-                    response = self.probe.request("neutral")
-                    release_responses.append(response)
-                    return response
-                except Uncertain as error:
-                    release_errors.append(str(error))
-                    return None
-
-            timer = threading.Timer(hold, release) if hold else None
-            if timer:
-                timer.start()
             try:
-                deadline = time.monotonic() + (hold or 1.5)
+                deadline = time.monotonic() + 1.5
                 active, stable, first_change, count = self._wait(base, region, expected_active, deadline)
             finally:
-                if timer:
-                    timer.join()
-                if not neutral_sent.is_set():
-                    release()
-                if release_responses:
-                    neutral_ack = release_responses[0]
+                neutral_ack = self.probe.request("neutral")
             neutral, restored, restored_at, _ = self._wait(base, region, False, time.monotonic()+1.5)
-            if release_errors or not restored:
-                return step_result("inconclusive", "neutral recovery unverified", terminal=True)
             self.last = (base, active or neutral)
+            if not restored:
+                result.update(verdict="inconclusive", reason="neutral recovery unverified", terminal=True)
+                return result
             if not stable:
-                verdict = "inconclusive" if hold or active else "no-change"
-                reason = "press was not stable across two frames" if active or hold else "region remained unchanged"
+                verdict = "inconclusive" if active else "no-change"
+                reason = "press was not stable across two frames" if active else "region remained unchanged"
                 result = step_result(verdict, reason, frame_count=count)
             else:
                 result = step_result("verified", frame_count=count)
@@ -301,9 +373,9 @@ class Synchronizer:
             result = step_result("inconclusive", str(error), terminal=True)
             return result
         finally:
-            self._record_frame(index, "baseline", base)
-            self._record_frame(index, "active", active)
-            self._record_frame(index, "neutral", neutral)
+            result["frames"] = {"neutral": self._record_frame(index, "baseline", base),
+                                "active": self._record_frame(index, "active", active or neutral),
+                                "released": self._record_frame(index, "neutral", neutral)}
 
 
 def patterns(family):
@@ -313,6 +385,9 @@ def patterns(family):
     if family == "wii-remote":
         basic = [("A","B"),("B","A"),("1","X"),("2","Y"),("+","+"),("-","−")]
     buttons = [(key,label,"button",[True]) for key,label in basic]
+    if family == "xbox-series":
+        buttons.extend((control, control, "button", [True])
+                       for control in ("LB", "RB", "View", "Menu", "Share", "L3", "R3"))
     if family != "wii-remote":
         for stick in ("L","R"):
             buttons.extend((stick+axis,stick+" Stick","stick-"+axis.lower(),[-100,100])
@@ -387,8 +462,8 @@ def select_controller(desktop, row, attempt, probe, result):
                 details = exact_label(text,"Details")
                 if abs(details.center[1] - identity.center[1]) > 35:
                     raise Uncertain("Details does not belong to the identified controller row") from None
-                desktop.act("click",details.center,before=frame,next_role="Steam Settings",
-                            after_label="Begin Test")
+                desktop.navigate("Details", "Steam Settings", label="Begin Test", identity=name,
+                                 probe_alive=lambda: probe.process.poll() is None)
             return name
         latest = frame
         time.sleep(.4)
@@ -422,14 +497,28 @@ def await_manual_tester(desktop, row, probe):
     raise Uncertain("expected manually opened tester did not appear")
 
 
+def reviewed_record(path):
+    result = json.loads(path.read_text())
+    review_path = path.with_name("review.json")
+    if not review_path.exists():
+        return result
+    reviewed = json.loads(review_path.read_text())
+    for step in result.get("steps", []):
+        finding = reviewed.get(step.get("id"))
+        if finding:
+            step.update(automated_verdict=step["verdict"], visual_review=finding)
+            step.update(verdict=finding["verdict"], reason=finding["reason"])
+    return result
+
+
 def report(paths, detailed=False):
-    print("| Row | Steam identity | Verified | Mismatch | No change | Inconclusive | Ping | Clean close |")
-    print("| --- | --- | ---: | ---: | ---: | ---: | --- | --- |")
-    records = [json.loads(path.read_text()) for path in sorted(paths)]
+    print("| Row | Steam identity | Verified | Mismatch | No change | Inconclusive | Pending review | Ping | Clean close |")
+    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |")
+    records = [reviewed_record(path) for path in sorted(paths)]
     for value in records:
-        tests = value.get("steps",[])
+        tests = [step for step in value.get("steps", []) if step.get("stage") != "calibration"]
         counts = [sum(test["verdict"] == status for test in tests)
-                  for status in ("verified","mismatch","no-change","inconclusive")]
+                  for status in ("verified","mismatch","no-change","inconclusive","pending-review")]
         print("|", " | ".join(map(str,[value["row"],value.get("listing","unknown"),*counts,
               value.get("ping",{}).get("class","unavailable"),
               "yes" if value["cleanup"]["owned_removed"] and value["cleanup"]["close_twice"]
@@ -449,7 +538,8 @@ def report(paths, detailed=False):
             for step in value.get("steps",[]):
                 if "expected" in step and step["control"] in {"LT","RT"}:
                     continue
-                print(f"- {step['control']} {step.get('expected','calibration')}, {step['verdict']}")
+                reason = f" — {step['reason']}" if step.get("reason") else ""
+                print(f"- {step['control']} {step.get('expected', 'calibration')}, {step['verdict']}{reason}")
 
 
 def steam_disconnect(path, start):
@@ -530,8 +620,7 @@ def execute_row(row, args):
             steam_offset = steam_log.stat().st_size
         if args.start_paused:
             print("Paused. Type done after the operator handoff.",flush=True)
-            deadline = time.monotonic()+300
-            while not gate.ready() and not gate.stop.exists() and time.monotonic() < deadline:
+            while not gate.ready() and not gate.stop.exists():
                 time.sleep(.1)
         if not gate.ready():
             raise Uncertain("desktop control paused or stopped")
@@ -570,90 +659,111 @@ def execute_row(row, args):
             result["phase"] = "listing and Details"
             result["listing"] = select_controller(desktop,row,attempt,probe,result)
             result["phase"] = "Begin Test"
-            desktop.click_label("Begin Test", next_role="Controller Layout")
+            desktop.navigate("Begin Test", "Controller Layout",
+                             probe_alive=lambda: probe.process.poll() is None)
             time.sleep(.35)
             frame = desktop.capture()
         (attempt/"tester.ppm").write_bytes(frame.ppm_bytes())
         result["phase"] = "input calibration and measurement"
         sync = Synchronizer(desktop,probe,attempt)
         ocr = desktop.ocr(frame)
-        regions = {}
-        step_number = 0
-        for control,label,kind,levels in patterns(row["family"]):
-            button = kind == "button"
-            hold = None
-            if button:
-                hold = .145 if control in {"south","east","west","north","Guide","A","B","1","2"} else .28
-            if kind == "trigger":
+        layout = layout_key(row, steam_build, frame)
+        reused = load_regions(args.calibration_map, layout)
+        controls = patterns(row["family"])
+        non_triggers = [item for item in controls if item[2] != "trigger"]
+        regions = {key: {"rect": asdict(rect), "review": "confirmed"} for key, rect in reused.items()}
+        result["calibration_reused"] = sorted(reused)
+        calibration_path = attempt / "calibration.json"
+        def calibrate(control, kind, levels):
+            if control in reused:
+                return
+            reading = sync.tap(f"cal-{control}", control, max(levels),
+                               .145 if control == "Guide" else .4, None)
+            result["steps"].append({"control": control, "stage": "calibration", **reading})
+            baseline, active = sync.last
+            if active is not None:
                 try:
-                    display_label = "Left Trigger" if control == "LT" else "Right Trigger"
-                    region = numeric_region(frame, exact_label(ocr,display_label))
-                    if desktop.read_number(frame,region) != 0:
+                    rect = calibration_region(baseline, active, kind)
+                    sync.crops(f"cal-{control}", reading, rect)
+                    regions[control] = {"rect": asdict(rect), "review": "pending",
+                                        "frames": reading["frames"]}
+                except Uncertain as error:
+                    result["steps"][-1].update(verdict="inconclusive", reason=str(error))
+            save_json(calibration_path, {**layout, "regions": regions})
+            if reading["terminal"]:
+                raise Uncertain(reading["reason"])
+        for control, _, kind, levels in non_triggers:
+            if control != "Guide":
+                calibrate(control, kind, levels)
+        save_json(calibration_path, {**layout, "regions": regions})
+
+        # Guide is last because the Steam overlay can take focus when it is pressed.
+        controls = [item for item in controls if item[0] != "Guide"] + [
+            item for item in controls if item[0] == "Guide"]
+        for control, label, kind, levels in controls:
+            if control == "Guide":
+                calibrate(control, kind, levels)
+            if kind == "trigger":
+                if args.non_triggers_only:
+                    continue
+                display_label = "Left Trigger" if control == "LT" else "Right Trigger"
+                try:
+                    region = numeric_region(frame, exact_label(ocr, display_label))
+                    if desktop.read_number(frame, region) != 0:
                         raise Uncertain("numeric trigger baseline is nonzero")
                 except Uncertain as error:
-                    result["steps"].append({"control":control,"stage":"calibration",
-                                            **step_result("inconclusive",str(error))})
-                    continue
-                regions[control] = {"rect":region,"kind":"numeric-trigger"}
-                for value in levels:
-                    reading = sync.sample(step_number,control,value,region)
-                    step_number += 1
-                    if reading["verdict"] in {"verified","no-change"}:
+                    region = None
+                    friction(control, "trigger-ocr", str(error), "Retained full frames.",
+                             "Review trigger label detection for this layout.")
+                if args.quick_triggers:
+                    levels = [0, 100, 0]
+            else:
+                entry = regions.get(control)
+                region = Rect(**entry["rect"]) if entry else None
+            for index, value in enumerate(levels):
+                step_id = f"{control}-{index}"
+                if kind == "trigger":
+                    reading = sync.sample(step_id, control, value, region)
+                    if reading["verdict"] in {"verified", "no-change"} and region:
                         _, active = sync.last
                         try:
-                            units = desktop.read_number(active,region)
-                            observed = round(units * 100 / 32767,1)
-                            reading.update(observed=observed,observed_units=units,
-                                           verdict="verified" if abs(observed-value)<=7 else "mismatch",
+                            units = desktop.read_number(active, region)
+                            observed = round(units * 100 / 32767, 1)
+                            reading.update(observed=observed, observed_units=units,
+                                           verdict="verified" if abs(observed - value) <= 7 else "mismatch",
                                            reason=None)
                         except Uncertain as error:
-                            reading.update(verdict="inconclusive",reason=str(error))
-                    result["steps"].append({"control":control,"expected":value,**reading})
-                    if reading.get("terminal"):
-                        raise Uncertain(reading["reason"])
-                continue
-            initial = max(levels)
-            calibration = sync.sample(f"{step_number}-cal",control,initial,calibration=True,hold=hold)
-            step_number += 1
-            if calibration["verdict"] != "verified":
-                result["steps"].append({"control":control,"stage":"calibration",**calibration})
-                if calibration.get("terminal"):
-                    raise Uncertain(calibration["reason"])
-                continue
-            base,active = sync.last
-            try:
-                mark = region_from_frames(base,active)
-                if kind == "button":
-                    region = button_region(ocr,label,mark,base)
+                            reading.update(verdict="inconclusive", reason=str(error))
+                    elif region is None and not reading.get("terminal"):
+                        reading.update(verdict="inconclusive", reason="numeric region unavailable")
                 else:
-                    region = expanded(mark,40,base)
-                for other,details in regions.items():
-                    if other[:1] == control[:1] and kind.startswith("stick") and details["kind"].startswith("stick"):
-                        continue
-                    if region.near(details["rect"], min(region.w,region.h,details["rect"].w,details["rect"].h)//2):
-                        raise Uncertain(f"calibration overlaps {other}")
-                regions[control] = {"rect":region,"kind":kind}
-            except Uncertain as error:
-                result["steps"].append({"control":control,"stage":"calibration",
-                                        **step_result("inconclusive",str(error))})
-                continue
-            for value in levels:
-                reading = sync.sample(step_number,control,value,region,hold=hold)
-                step_number += 1
-                if reading["verdict"] == "verified":
-                    base,active = sync.last
-                    try:
-                        observed,verified = measure(kind, bool(value) if button else value, base,active,region)
-                        reading.update(observed=observed,verdict="verified" if verified else "mismatch")
-                    except Uncertain as error:
-                        reading.update(verdict="inconclusive",reason=str(error))
-                result["steps"].append({"control":control,"expected":value,**reading})
+                    reading = sync.tap(step_id, control, value, .145, region)
+                    base, active = sync.last
+                    if active is not None and region is not None:
+                        try:
+                            observed, match = measure(kind, bool(value) if kind == "button" else value,
+                                                      base, active, region)
+                            reading["pixel_diff"] = {"observed": observed, "match": match}
+                            if kind.startswith("stick"):
+                                ocr_label = "Left Stick" if control.startswith("L") else "Right Stick"
+                            else:
+                                ocr_label = label
+                            mark = bounds(changed(base, active, region))
+                            anchor = exact_label(ocr, ocr_label)
+                            reading["ocr_anchor"] = {
+                                "match": mark.near(anchor, max(45, round(base.w / 10))),
+                                "label": ocr_label,
+                            }
+                        except Uncertain as error:
+                            reading["cross_check_error"] = str(error)
+                sync.crops(step_id, reading, region)
+                result["steps"].append({"id": step_id, "control": control, "expected": value,
+                                        "region": asdict(region) if region else None, **reading})
                 if reading.get("terminal"):
                     raise Uncertain(reading["reason"])
-        save_json(attempt/"calibration.json",{"steam":steam_build,"size":[frame.w,frame.h],
-            "regions":{key:asdict(value["rect"]) for key,value in regions.items()}})
         result["phase"] = "leave tester and Ping"
-        desktop.act("escape", next_role="Steam Settings")
+        if desktop.screen("Steam Settings") is None:
+            desktop.act("escape", next_role="Steam Settings")
         result["ping"] = ping(desktop,probe,created["journal"] and row["family"] != "switch-pro")
         if row["realization"] == "uinput":
             result["ping"]["total_dropped_writes"] = 0
@@ -673,6 +783,7 @@ def execute_row(row, args):
         result["cleanup"]["steam_disconnect"] = steam_disconnect(steam_log,steam_offset)
         if desktop:
             result["capture"] = desktop.capture_method
+            result["burst_capture"] = desktop.burst_method
         result["wall_ms"] = round((monotonic()-begun)/1e6)
         save_json(attempt/"result.json",result)
         report([attempt/"result.json"])
@@ -693,6 +804,10 @@ def main():
     parser.add_argument("--activate-steam",action="store_true")
     parser.add_argument("--start-paused",action="store_true")
     parser.add_argument("--manual-navigation",action="store_true")
+    parser.add_argument("--calibration-map", type=Path)
+    trigger_options = parser.add_mutually_exclusive_group()
+    trigger_options.add_argument("--quick-triggers", action="store_true")
+    trigger_options.add_argument("--non-triggers-only", action="store_true")
     args = parser.parse_args()
     if args.report:
         report((SCRATCH/"attempts").glob("*/result.json"),detailed=True)

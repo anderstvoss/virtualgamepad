@@ -1,6 +1,7 @@
 // Persistent pointer transport. Never redirect an action to a different window.
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
 #include <X11/keysym.h>
 #include <X11/extensions/XTest.h>
 #include <stdbool.h>
@@ -30,6 +31,82 @@ static int ignore_window_error(Display *display, XErrorEvent *error) {
     return 0;
 }
 
+// Window manager decorations can be ancestors of the client window.
+static Window top_level(Display *display, Window root, Window window) {
+    while (window != None && window != root) {
+        Window queried_root, parent, *children = NULL;
+        unsigned int count;
+        if (!XQueryTree(display, window, &queried_root, &parent, &children, &count)) return None;
+        if (children) XFree(children);
+        if (parent == root) return window;
+        window = parent;
+    }
+    return None;
+}
+
+static unsigned char color(unsigned long pixel, unsigned long mask) {
+    unsigned long unit = mask & (0UL - mask);
+    return (unsigned char)(((pixel & mask) / unit) * 255 / (mask / unit));
+}
+
+static void image_rgb(XImage *image, unsigned char *rgb) {
+    bool byte_channels = image->bits_per_pixel == 32 &&
+                         image->red_mask == 0xff0000 && image->green_mask == 0xff00 &&
+                         image->blue_mask == 0xff;
+    int red = image->byte_order == LSBFirst ? 2 : 1;
+    int green = image->byte_order == LSBFirst ? 1 : 2;
+    int blue = image->byte_order == LSBFirst ? 0 : 3;
+    for (int y = 0; y < image->height; ++y) {
+        const unsigned char *pixel = (unsigned char *)image->data + (size_t)y * image->bytes_per_line;
+        for (int x = 0; x < image->width; ++x) {
+            if (byte_channels) {
+                *rgb++ = pixel[red];
+                *rgb++ = pixel[green];
+                *rgb++ = pixel[blue];
+                pixel += 4;
+            } else {
+                unsigned long value = XGetPixel(image, x, y);
+                *rgb++ = color(value, image->red_mask);
+                *rgb++ = color(value, image->green_mask);
+                *rgb++ = color(value, image->blue_mask);
+            }
+        }
+    }
+}
+
+static int capture_loop(Display *display, Window root, Atom active) {
+    char line[64];
+    while (fgets(line, sizeof(line), stdin)) {
+        unsigned long window;
+        XWindowAttributes bounds;
+        XImage *image = NULL;
+        if (sscanf(line, "%lx", &window) == 1 && active_window(display, root, active) == window &&
+            XGetWindowAttributes(display, window, &bounds) && bounds.map_state == IsViewable) {
+            image = XGetImage(display, window, 0, 0, bounds.width, bounds.height, AllPlanes, ZPixmap);
+        }
+        if (!image || !image->red_mask || !image->green_mask || !image->blue_mask ||
+            active_window(display, root, active) != window) {
+            if (image) XDestroyImage(image);
+            puts("unavailable");
+            fflush(stdout);
+            continue;
+        }
+        size_t length = (size_t)image->width * image->height * 3;
+        unsigned char *rgb = malloc(length);
+        if (!rgb) {
+            XDestroyImage(image);
+            return 4;
+        }
+        image_rgb(image, rgb);
+        printf("%d %d\n", image->width, image->height);
+        fwrite(rgb, 1, length, stdout);
+        fflush(stdout);
+        free(rgb);
+        XDestroyImage(image);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     Display *display = XOpenDisplay(NULL);
@@ -37,6 +114,11 @@ int main(int argc, char **argv) {
     XSetErrorHandler(ignore_window_error);
     Window root = DefaultRootWindow(display);
     Atom active = XInternAtom(display, "_NET_ACTIVE_WINDOW", False);
+    if (!strcmp(argv[1], "--capture")) {
+        int status = capture_loop(display, root, active);
+        XCloseDisplay(display);
+        return status;
+    }
     char line[128];
     while (fgets(line, sizeof(line), stdin)) {
         char operation[16], extra;
@@ -79,19 +161,20 @@ int main(int argc, char **argv) {
                     Window pointer_root, pointer_child;
                     int root_x, root_y, actual_x, actual_y;
                     unsigned int modifiers;
-                    bool reached = false;
-                    for (int attempt = 0; attempt < 25; ++attempt) {
+                    int consecutive = 0;
+                    Window expected = top_level(display, root, window);
+                    for (int attempt = 0; attempt < 25 && consecutive < 3; ++attempt) {
                         if (active_window(display, root, active) != window ||
                             access(argv[1], F_OK) == 0) break;
-                        if (XQueryPointer(display, window, &pointer_root, &pointer_child, &root_x,
+                        bool on_target = expected != None &&
+                            XQueryPointer(display, root, &pointer_root, &pointer_child, &root_x,
                                           &root_y, &actual_x, &actual_y, &modifiers) &&
-                            (abs(actual_x-x) <= 2 && abs(actual_y-y) <= 2)) {
-                            reached = true;
-                            break;
-                        }
-                        usleep(10000);
+                            pointer_child == expected &&
+                            abs(root_x-screen_x) <= 2 && abs(root_y-screen_y) <= 2;
+                        consecutive = on_target ? consecutive + 1 : 0;
+                        if (consecutive < 3) usleep(10000);
                     }
-                    if (!reached) {
+                    if (consecutive < 3) {
                         puts("pointer-did-not-reach-target");
                         fflush(stdout);
                         continue;

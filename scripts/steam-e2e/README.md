@@ -15,7 +15,7 @@ and seat changes outside the harness.
 ```sh
 cargo build --locked -p xtask
 mkdir -p target/steam-e2e
-cc -Wall -Wextra -Werror scripts/steam-e2e/xtest.c \
+cc -O2 -Wall -Wextra -Werror scripts/steam-e2e/xtest.c \
   $(pkg-config --cflags --libs x11 xtst) -o target/steam-e2e/xtest
 (cd scripts/steam-e2e && python3 -m unittest discover -s tests)
 python3 scripts/steam-e2e/harness.py smoke --steam-build YOUR_BUILD --allow-pointer
@@ -35,14 +35,20 @@ python3 scripts/steam-e2e/harness.py --report
 ```
 
 Grant desktop control before enabling `--allow-pointer`. The helper checks
-the active window immediately before each action. The harness stops on a
-lost window or an unverified transition. Type `pause` on stdin to drain
+both the active window and the top-level window under the settled pointer
+before a click. Details needs a receipt showing Begin Test in Steam Settings.
+Begin Test needs a receipt showing the separate Controller Layout window.
+The harness re-reads the label and tries once more if the receipt is missing.
+If that fails, it waits with the pointer idle while the operator performs
+only the named step. Read the attempts in `navigation.jsonl`. Type `pause` on stdin to drain
 queued actions. Use `--start-paused` before an operator handoff. Only
 `done` releases the pause. An interrupted row may need
 to be rerun. For an independent kill switch, create `target/steam-e2e/STOP`
 from another terminal. Remove it explicitly before starting a new run.
 
-The screenshot capture uses ImageMagick on X11 and Xwayland windows. KDE's
+Navigation screenshots use ImageMagick on X11 and Xwayland windows.
+Short taps use a persistent X11 capture helper so the first frame can arrive
+before the stimulus and subsequent frames can overlap it. KDE's
 active-window screenshot client is a fallback when X window capture fails
 on a KDE Wayland session. Pointer targeting still requires an X window the
 helper can verify. Tesseract uses the `eng` model and exact labels. Selected
@@ -50,18 +56,36 @@ UHID rows use optional GDB instrumentation to read the internal drop counter
 from a debug build. That instrumentation reports the count only. The
 public root diagnostics do not export the count.
 
-## Known limits and next improvements
+## Review a row
 
-- Steam builds and layouts change. Each row calibrates against its current
-  window size. An unreadable or ambiguous label produces an inconclusive
-  result. Inspect ambiguous glyph highlights directly before making a claim
-  about their identity.
-- Short button taps can fall between screenshots. The harness records when
-  it cannot establish two stable frames. Faster window capture and a
-  separately verified layout map would improve coverage.
+Each step in `result.json` references its neutral, candidate active and
+release frames when available. Tap steps also reference the entire burst
+with monotonic timestamps, the largest interval and whether it exceeded the
+tap duration. Read the full neutral and active frames and the corresponding
+crops. Use the burst to select another active frame if the candidate is a
+transition frame or a change outside the intended control. Pixel and OCR
+fields are secondary checks.
+
+The harness isolates each control during calibration and proposes a region
+from the changed pixels. Review the full frames and crops referenced in
+`calibration.json`. Set a region's `review` to `confirmed` only after checking
+that it covers the intended control. Pass that map with `--calibration-map`
+to reuse confirmed entries with the same controller family, Steam build and
+tester size. A missing or unconfirmed region is calibrated again.
+
+Record reviewed outcomes in a local `review.json` beside `result.json`, keyed
+by step ID. Each entry has a `verdict`, a one-line `reason`, and optionally
+an `active` filename when a different burst frame was chosen. Report previews
+use the reviewed outcome when present. Use `--quick-triggers` for 0/100/0 on
+each trigger, or `--non-triggers-only` to omit the trigger sweep.
+
+## Known limits
+
+- Short taps can still fall between frames, especially when capture falls
+  back to ImageMagick or KDE. A retained burst also needs a visible active
+  frame before a verdict can be verified.
 - Trigger measurement needs the labeled numeric tester fields and a readable
-  neutral zero. Stick direction measurement needs a separable marker. A changed region by itself cannot
-  prove which control Steam recognized.
+  neutral zero. Check the endpoints in the retained full and cropped frames.
 - A typed output journal observation proves accepted host intent. It gives
   no evidence of physical motor movement. Switch Pro's encoded motor-word
   changes do not yet yield a reliable pulse/stop classification in this tool.

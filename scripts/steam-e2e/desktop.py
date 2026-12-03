@@ -3,6 +3,7 @@ from collections import deque
 from dataclasses import dataclass
 import csv
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -133,14 +134,22 @@ class Desktop:
         self.compositor = next((name for name in ("kwin_wayland","kwin_x11","gnome-shell")
                                 if name in run(["ps","-eo","comm"]).decode().splitlines()), "unknown")
         self.capture_method = "ImageMagick X11 window"
+        self.burst_method = "persistent X11 capture"
         self.helper = subprocess.Popen([str(helper),str(gate.stop)], stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, text=True)
+        self.capture_helper = subprocess.Popen([str(helper), "--capture"], stdin=subprocess.PIPE,
+                                               stdout=subprocess.PIPE)
         self.window = None
 
     def close(self):
-        self.helper.stdin.close()
-        self.helper.wait(timeout=5)
-        self.helper.stdout.close()
+        for helper in (self.helper, self.capture_helper):
+            helper.stdin.close()
+            try:
+                helper.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                helper.kill()
+                helper.wait()
+            helper.stdout.close()
 
     def select(self, allow_activation=False):
         try:
@@ -177,6 +186,27 @@ class Desktop:
             self.capture_method = "KDE active-window screenshot"
             return self.kde_capture()
 
+    def burst_capture(self):
+        if not self.gate.ready():
+            raise Uncertain("desktop control paused or stopped")
+        pipe = self.capture_helper
+        try:
+            pipe.stdin.write(f"{self.window.id}\n".encode())
+            pipe.stdin.flush()
+            if not select.select([pipe.stdout], [], [], 1)[0]:
+                raise Uncertain("X11 frame capture timed out")
+            header = pipe.stdout.readline().split()
+            if len(header) != 2:
+                self.burst_method = "persistent X11 capture with screenshot fallback"
+                return self.capture()
+            width, height = map(int, header)
+            pixels = pipe.stdout.read(width * height * 3)
+        except (BrokenPipeError, ValueError) as error:
+            raise Uncertain("X11 frame capture failed") from error
+        if len(pixels) != width * height * 3:
+            raise Uncertain("incomplete X11 burst frame")
+        return Frame(width, height, pixels)
+
     def kde_capture(self):
         # Spectacle is the KDE-authorized screenshot client for native Wayland windows.
         with tempfile.TemporaryDirectory(dir=self.scratch) as directory:
@@ -208,44 +238,98 @@ class Desktop:
         if result != "sent":
             raise Uncertain(f"XTest action refused: {result or 'helper exited'}")
 
-    def act(self, operation, point=(0,0), next_role=None, before=None, after_label=None):
-        before = before or self.capture()
-        def dispatch(action):
+    def dispatch(self, operation, point=(0, 0)):
+        def send(action):
             if not self.focused():
                 raise Uncertain("Steam window lost focus before input")
             self._send(action, point)
-        if not self.gate.send(operation, dispatch):
+        if not self.gate.send(operation, send):
             raise Uncertain("desktop control paused or stopped")
-        deadline = time.monotonic() + 4
-        while time.monotonic() < deadline:
-            if next_role:
-                next_window = None
-                try:
-                    next_window = find_window()
-                except Uncertain:
-                    pass
-                if next_window and next_window.title.startswith(next_role):
-                    self.window = next_window
-                    after = self.capture()
-                    if self.evidence:
-                        (self.evidence/"last-transition.ppm").write_bytes(after.ppm_bytes())
-                    if after_label:
-                        try:
-                            exact_label(self.ocr(after),after_label)
-                        except Uncertain:
-                            time.sleep(.05)
-                            continue
-                    return after
-                if next_window and self.window != next_window:
-                    raise Uncertain("unexpected Steam window after input")
-            else:
-                after = self.capture()
-                if (before.w,before.h,before.rgb) != (after.w,after.h,after.rgb):
-                    return after
-            time.sleep(0.05)
+
+    def screen(self, role, label=None):
+        try:
+            candidate = find_window()
+        except Uncertain:
+            return None
+        if not candidate.title.startswith(role):
+            return None
+        previous = self.window
+        self.window = candidate
+        try:
+            frame = self.capture()
+            if label:
+                exact_label(self.ocr(frame), label)
+        except Uncertain:
+            self.window = previous
+            return None
+        return frame
+
+    def await_screen(self, role, label=None, timeout=4):
+        deadline = time.monotonic() + timeout
+        while self.gate.ready() and time.monotonic() < deadline:
+            frame = self.screen(role, label)
+            if frame is not None:
+                return frame
+            time.sleep(.05)
         raise Uncertain("expected Steam screen did not appear after input")
+
+    def act(self, operation, point=(0, 0), next_role=None):
+        self.dispatch(operation, point)
+        return self.await_screen(next_role) if next_role else None
+
+    def log_receipt(self, entry):
+        if self.evidence:
+            with (self.evidence / "navigation.jsonl").open("a") as stream:
+                print(json.dumps(entry), file=stream)
 
     def click_label(self, phrase, next_role=None):
         frame = self.capture()
-        point = exact_label(self.ocr(frame),phrase).center
-        return self.act("click",point,next_role=next_role,before=frame)
+        point = exact_label(self.ocr(frame), phrase).center
+        return self.act("click", point, next_role)
+
+    def navigate(self, phrase, next_role, label=None, identity=None, probe_alive=lambda: True):
+        for attempt in (1, 2):
+            if not self.gate.ready():
+                raise Uncertain("desktop control paused or stopped")
+            receipt = dict(step=phrase, attempt=attempt, expected_window=next_role, expected_text=label)
+            try:
+                # A late receipt may arrive after the first transition deadline.
+                after = self.screen(next_role, label) if attempt == 2 else None
+                if after is None:
+                    if attempt == 2 and not self.focused():
+                        active = window_ids("_NET_ACTIVE_WINDOW")
+                        if len(active) != 1 or not re.search(
+                            r'WM_CLASS.*"(?:steam|steamwebhelper)"',
+                            run(["xprop", "-id", active[0], "WM_CLASS"]).decode(), re.IGNORECASE
+                        ):
+                            raise Uncertain("a different app took focus before the retry")
+                        self.select(allow_activation=True)
+                    frame = self.capture()
+                    text = self.ocr(frame)
+                    target = exact_label(text, phrase)
+                    if identity and abs(target.center[1] - exact_label(text, identity).center[1]) > 35:
+                        raise Uncertain("Details does not belong to the identified controller row")
+                    receipt["target"] = target.center
+                    self.dispatch("click", target.center)
+                    receipt["pointer"] = "settled on expected window"
+                    after = self.await_screen(next_role, label)
+                self.log_receipt({**receipt, "outcome": "transition"})
+                self.save_transition(phrase, after)
+                return after
+            except Uncertain as error:
+                self.log_receipt({**receipt, "outcome": str(error)})
+
+        print(f"Manual step needed in Steam: {phrase}. The pointer is idle.", flush=True)
+        self.log_receipt(dict(step=phrase, outcome="manual hand-back"))
+        while self.gate.ready() and probe_alive():
+            after = self.screen(next_role, label)
+            if after is not None:
+                self.log_receipt(dict(step=phrase, outcome="manual transition"))
+                self.save_transition(phrase, after)
+                return after
+            time.sleep(.2)
+        raise Uncertain("manual navigation interrupted")
+
+    def save_transition(self, phrase, frame):
+        if self.evidence:
+            (self.evidence / f"transition-{phrase.lower().replace(' ', '-')}.ppm").write_bytes(frame.ppm_bytes())

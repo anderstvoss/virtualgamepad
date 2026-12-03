@@ -157,9 +157,20 @@ impl Pad {
 
     fn native_button(&mut self, key: &str, pressed: bool) -> Result<()> {
         match self {
-            Self::Xbox(pad) if key == "Guide" => {
-                pad.set_button(XboxSeriesButton::Guide, pressed)?;
-            }
+            Self::Xbox(pad) => pad.set_button(
+                match key {
+                    "LB" => XboxSeriesButton::LeftShoulder,
+                    "RB" => XboxSeriesButton::RightShoulder,
+                    "View" => XboxSeriesButton::View,
+                    "Menu" => XboxSeriesButton::Menu,
+                    "Guide" => XboxSeriesButton::Guide,
+                    "Share" => XboxSeriesButton::Share,
+                    "L3" => XboxSeriesButton::LeftStickPress,
+                    "R3" => XboxSeriesButton::RightStickPress,
+                    _ => return Err("unknown Xbox Series button".into()),
+                },
+                pressed,
+            )?,
             Self::Sony(pad) => pad.set_native(
                 match key {
                     "Guide" => DualSenseControl::PlayStation,
@@ -190,7 +201,6 @@ impl Pad {
                 },
                 pressed,
             )?,
-            Self::Xbox(_) => return Err("unsupported native button".into()),
         }
         Ok(())
     }

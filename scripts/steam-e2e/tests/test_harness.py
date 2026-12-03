@@ -2,12 +2,15 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from desktop import Gate, exact_label
-from harness import Attempts, Synchronizer, classify_ping, inspect_owned, measure
+from desktop import Desktop, Gate, exact_label
+from harness import (
+    Attempts, Synchronizer, calibration_region, classify_ping, inspect_owned, load_regions, measure,
+)
 from vision import Frame, Rect, Uncertain, changed, numeric_region, numeric_value, stick_delta, trigger_fill, trigger_track
 
 
@@ -69,6 +72,22 @@ class VisualTests(unittest.TestCase):
             with self.assertRaises(Uncertain):
                 numeric_value(ambiguous)
 
+    def test_calibration_does_not_need_an_ocr_label_and_map_is_layout_bound(self):
+        baseline = frame(width=510, height=220)
+        pressed = frame(width=510, height=220, boxes=[(Rect(477, 180, 14, 12), 235)])
+        region = calibration_region(baseline, pressed, "button")
+        self.assertEqual(region, Rect(469, 172, 30, 28))
+        layout = {"steam": "synthetic", "family": "xbox-series", "size": [510, 220]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "calibration.json"
+            rect = vars(region)
+            path.write_text(json.dumps({**layout, "regions": {
+                "A": {"rect": rect, "review": "confirmed"}, "B": {"rect": rect, "review": "pending"},
+            }}))
+            self.assertEqual(load_regions(path, layout), {"A": region})
+            self.assertEqual(load_regions(path, {**layout, "steam": "another"}), {})
+            self.assertEqual(load_regions(path, {**layout, "size": [510, 221]}), {})
+
     def test_exact_ocr_miss(self):
         lines = [[("Pinq",Rect(1,1,9,8))]]
         with self.assertRaisesRegex(Uncertain,"missing or ambiguous"):
@@ -102,6 +121,85 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual([name for name,_ in probe.commands],["set","neutral"])
         self.assertEqual(result["verdict"],"inconclusive")
         self.assertTrue(result["terminal"])
+
+    def test_tap_starts_capture_before_input_and_retains_pair_and_burst(self):
+        class Window:
+            def burst_capture(self):
+                count = len(probe.commands)
+                if count:
+                    (seen_pressed if count == 1 else seen_released).set()
+                return pressed if count == 1 else neutral
+
+        neutral = frame()
+        pressed = frame(boxes=[(Rect(25, 20, 8, 9), 235)])
+        probe = FakeProbe()
+        seen_pressed = threading.Event()
+        seen_released = threading.Event()
+
+        def await_frame(seconds):
+            event = seen_pressed if seconds == .145 else seen_released
+            self.assertTrue(event.wait(3))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sample = Synchronizer(Window(), probe, root, sleeper=await_frame).tap(
+                "A", "south", True, .145, None
+            )
+            evidence = sample["frames"]
+            self.assertEqual([name for name, _ in probe.commands], ["set", "neutral"])
+            self.assertEqual(sample["verdict"], "pending-review")
+            self.assertEqual(Frame.ppm((root / evidence["neutral"]).read_bytes()), neutral)
+            self.assertEqual(Frame.ppm((root / evidence["active"]).read_bytes()), pressed)
+            self.assertEqual(Frame.ppm((root / evidence["released"]).read_bytes()), neutral)
+            self.assertEqual(len(list(root.glob("A-burst-*.ppm"))), len(evidence["burst"]))
+            self.assertEqual(Frame.ppm((root / evidence["burst"][sample["candidate_index"]]["file"])
+                                       .read_bytes()), pressed)
+
+    def test_failed_transition_requeries_ocr_before_retry(self):
+        class FakeDesktop(Desktop):
+            def __init__(self):
+                self.events = []
+                self.gate = Gate(Path(directory) / "STOP")
+                self.sent = 0
+
+            def capture(self):
+                return frame()
+
+            def ocr(self, _):
+                return [[("Details", Rect(40 * (self.sent + 1), 4, 12, 7))]]
+
+            def dispatch(self, operation, point):
+                self.events.append((operation, point))
+                self.sent += 1
+
+            def screen(self, role, label):
+                self.events.append(("screen", role, label))
+                return None
+
+            def focused(self):
+                return True
+
+            def await_screen(self, role, label):
+                self.events.append(("await", role, label))
+                if self.sent == 1:
+                    raise Uncertain("expected transition did not appear")
+                return frame()
+
+            def log_receipt(self, entry):
+                self.events.append(entry["outcome"])
+
+            def save_transition(self, phrase, _):
+                self.events.append(("saved", phrase))
+
+        with tempfile.TemporaryDirectory() as directory:
+            desk = FakeDesktop()
+            desk.navigate("Details", "Steam Settings", "Begin Test")
+            self.assertEqual(desk.events, [
+                ("click", (46, 7)), ("await", "Steam Settings", "Begin Test"),
+                "expected transition did not appear", ("screen", "Steam Settings", "Begin Test"),
+                ("click", (86, 7)), ("await", "Steam Settings", "Begin Test"),
+                "transition", ("saved", "Details"),
+            ])
 
     def test_paused_handoff_discards_queued_actions_and_stop_file_wins(self):
         with tempfile.TemporaryDirectory() as directory:
