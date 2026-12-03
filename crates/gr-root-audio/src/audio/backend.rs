@@ -1,6 +1,18 @@
 //! Private session seam; applications never implement or construct a backend.
 use crate::{AudioError, AudioRead};
 
+#[cfg(any(
+    test,
+    feature = "test-support",
+    all(target_os = "linux", feature = "audio-usbip")
+))]
+pub(crate) fn require_sample_access(access: crate::AudioAccess) -> Result<(), AudioError> {
+    if access != crate::AudioAccess::Samples {
+        return Err(AudioError::OwnershipMismatch);
+    }
+    Ok(())
+}
+
 #[allow(dead_code)] // Lab-only telemetry is used with the experimental feature.
 pub(crate) trait Backend: Send + Sync {
     fn timings(&self) -> Vec<super::AudioStreamTiming>;

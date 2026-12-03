@@ -1367,6 +1367,7 @@ dependencies = [
  "gr-controller-wire",
  "gr-curated-controllers",
  "gr-hid",
+ "proptest",
  "rustix 1.1.6",
 ]
 

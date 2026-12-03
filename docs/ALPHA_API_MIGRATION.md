@@ -1,5 +1,12 @@
 # Pre-alpha API refinement migration
 
+## Provider dropped writes
+
+The ordinary-root `ControllerDiagnostics` adds
+`pub const fn dropped_writes(&self) -> u64`. It exposes the provider count of
+discarded malformed, unacknowledged host writes and retains it after close.
+`dropped_output_events()` continues to count lost optional application observations.
+
 ## Alpha 2 VG-2 V2a — in-process host output replay
 
 The DualSense, DualShock 4, Switch Pro, Xbox 360, Xbox Series and Wii Remote

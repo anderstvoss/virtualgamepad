@@ -6,6 +6,7 @@
 //! SDL: <https://github.com/libsdl-org/SDL/blob/535d80badefc83c5c527ec5748f2a20d6a9310fe/src/joystick/hidapi/SDL_hidapi_ps5.c#L1431-L1475>
 
 use super::{DualSenseSessionState, dualsense_hid_input_report};
+use crate::sony_crc;
 use gr_hid::{ReplyError, Report, ReportType};
 use gr_realization_api::ProviderFrame;
 
@@ -27,21 +28,9 @@ pub(super) const DESCRIPTOR: &[u8] = &[
     0x09, 0x05, 0x95, 0x13, 0xb1, 0x02, 0x85, 0x20, 0x09, 0x06, 0x95, 0x3f, 0xb1, 0x02, 0xc0,
 ];
 
-fn update_crc(mut crc: u32, byte: u8) -> u32 {
-    crc ^= u32::from(byte);
-    for _ in 0..8 {
-        crc = (crc >> 1) ^ if crc & 1 != 0 { 0xedb8_8320 } else { 0 };
-    }
-    crc
-}
-
 /// CRC-32/IEEE of the HIDP seed byte and report excluding its CRC trailer.
 pub(super) fn checksum(seed: u8, report: &[u8]) -> [u8; 4] {
-    let mut crc = update_crc(u32::MAX, seed);
-    for &byte in report {
-        crc = update_crc(crc, byte);
-    }
-    (!crc).to_le_bytes()
+    sony_crc::checksum(seed, &[report])
 }
 
 pub(super) fn sign(seed: u8, wire: &mut [u8]) {

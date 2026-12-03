@@ -1,13 +1,11 @@
 mod feedback;
 pub(crate) mod host_output_journal;
-#[allow(dead_code)] // Opt-in typed resource seam; first production consumer is Wii.
 pub(crate) mod resources;
 mod snapshot;
 pub(crate) use snapshot::{SnapshotProtocol, logical_input};
 mod session;
 #[cfg(test)]
 pub(crate) mod session_tests;
-#[allow(dead_code)] // Internal opt-in seam; first production consumer is Wii.
 pub(crate) mod topology;
 pub(crate) mod uhid_drain;
 use crate::CreationOptions;
