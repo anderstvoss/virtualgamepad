@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 
-from desktop import Desktop, Gate, exact_label, find_window, run
+from desktop import Desktop, Gate, exact_label, find_window, identity_box, run
 from vision import (
     Rect, Uncertain, bounds, changed, components, expanded, numeric_region, stick_delta,
     trigger_fill,
@@ -564,8 +564,9 @@ def select_controller(desktop, row, attempt, probe, result):
             raise Uncertain("probe exited during controller discovery")
         text = desktop.ocr(frame)
         for name in row["names"]:
+            spellings = [name, *row.get("ocr_aliases", {}).get(name, [])]
             try:
-                identity = exact_label(text,name)
+                identity = identity_box(text, spellings)
             except Uncertain:
                 continue
             result["listing"] = name
@@ -575,7 +576,7 @@ def select_controller(desktop, row, attempt, probe, result):
                 details = exact_label(text,"Details")
                 if abs(details.center[1] - identity.center[1]) > 35:
                     raise Uncertain("Details does not belong to the identified controller row") from None
-                desktop.navigate("Details", "Steam Settings", label="Begin Test", identity=name,
+                desktop.navigate("Details", "Steam Settings", label="Begin Test", identity=spellings,
                                  probe_alive=lambda: probe.process.poll() is None)
             return name
         latest = frame

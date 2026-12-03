@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from desktop import Desktop, Gate, exact_label, stable_foreground
+from desktop import Desktop, Gate, exact_label, identity_box, stable_foreground
 from harness import (
     Attempts, Synchronizer, calibration_region, checkpoint_calibration, classify_ping, inspect_owned,
     layout_key, load_regions, measure, owned_event_nodes,
@@ -102,6 +102,14 @@ class VisualTests(unittest.TestCase):
                 "A": {"review": "pending"}, "B": {"review": "pending"},
             })
             self.assertEqual(set(json.loads(path.read_text())["regions"]), {"A", "B"})
+
+    def test_wii_identity_uses_reviewed_ocr_spelling(self):
+        words = [[("Nintendo", Rect(13, 20, 40, 8)), ("Wil", Rect(55, 20, 16, 8)),
+                  ("Remote", Rect(73, 20, 32, 8))]]
+        self.assertEqual(identity_box(words, ["Nintendo Wii Remote", "Nintendo Wil Remote"]),
+                         Rect(13, 20, 92, 8))
+        with self.assertRaises(Uncertain):
+            identity_box(words, ["Nintendo Switch Pro Controller"])
 
     def test_exact_ocr_miss(self):
         lines = [[("Pinq",Rect(1,1,9,8))]]

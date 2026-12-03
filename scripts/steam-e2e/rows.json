@@ -4,5 +4,5 @@
   {"id": "gate-b","family": "xbox-series","realization": "bluetooth","driver": "xpadneo","audit_drops": true,"names": ["Xbox 360 Controller"],"profile": "normal","expected_creation": "created","stimulus": "individual"},
   {"id": "dualsense-bt","record_ids": true,"family": "dualsense","realization": "bluetooth","driver": "playstation","audit_drops": true,"names": ["DualSense Wireless Controller"],"profile": "normal","expected_creation": "created","stimulus": "individual"},
   {"id": "switch-pro-bt","record_ids": true,"family": "switch-pro","realization": "bluetooth","driver": "nintendo","audit_drops": true,"names": ["Nintendo Switch Pro Controller"],"profile": "normal","expected_creation": "created","stimulus": "individual"},
-  {"id": "wii-uinput","record_ids": true,"family": "wii-remote","realization": "uinput","names": ["Nintendo Wii Remote"],"profile": "normal","expected_creation": "created","stimulus": "native-wii"}
+  {"id": "wii-uinput","record_ids": true,"family": "wii-remote","realization": "uinput","names": ["Nintendo Wii Remote"],"ocr_aliases": {"Nintendo Wii Remote": ["Nintendo Wil Remote"]},"profile": "normal","expected_creation": "created","stimulus": "native-wii"}
 ]

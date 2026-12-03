@@ -142,6 +142,15 @@ def exact_label(lines, phrase):
     return hits[0]
 
 
+def identity_box(lines, spellings):
+    for spelling in spellings:
+        try:
+            return exact_label(lines, spelling)
+        except Uncertain:
+            continue
+    raise Uncertain("expected Steam identity was not found by exact OCR")
+
+
 class Desktop:
     def __init__(self, helper, gate, scratch, evidence=None):
         self.gate = gate
@@ -351,7 +360,7 @@ class Desktop:
                     frame = self.capture()
                     text = self.ocr(frame)
                     target = exact_label(text, phrase)
-                    if identity and abs(target.center[1] - exact_label(text, identity).center[1]) > 35:
+                    if identity and abs(target.center[1] - identity_box(text, identity).center[1]) > 35:
                         raise Uncertain("Details does not belong to the identified controller row")
                     receipt["target"] = target.center
                     # OCR takes time, so require a fresh settled interval before moving.
