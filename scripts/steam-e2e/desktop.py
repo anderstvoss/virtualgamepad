@@ -1,6 +1,7 @@
 """Steam window discovery, guarded XTest input and exact English OCR."""
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import csv
 import io
 import json
@@ -64,6 +65,22 @@ class Gate:
             self.pending.append(action)
             dispatch(self.pending.popleft())
         return True
+
+
+def stable_foreground(check, alive, timeout, clock=time.monotonic, sleep=time.sleep):
+    deadline = clock() + timeout
+    since = None
+    while alive() and clock() < deadline:
+        matches = check()
+        now = clock()
+        if not matches:
+            since = None
+        elif since is None:
+            since = now
+        elif now - since >= 1.0:
+            return round((now - since) * 1000)
+        sleep(.1)
+    raise Uncertain("Steam Settings was not continuously foreground under the pointer for one second")
 
 
 def window_ids(property_name):
@@ -173,6 +190,19 @@ class Desktop:
     def focused(self):
         return self.window is not None and window_ids("_NET_ACTIVE_WINDOW") == [self.window.id]
 
+    def await_settings_foreground(self, probe_alive, timeout=15):
+        def check():
+            if not self.window or self.window.title != "Steam Settings":
+                settings = [window for window in steam_windows() if window.title == "Steam Settings"]
+                if len(settings) != 1:
+                    return False
+                self.window = settings[0]
+            try:
+                return self.gate.send("foreground", lambda action: self._send(action, (0, 0)))
+            except Uncertain:
+                return False
+        return stable_foreground(check, lambda: self.gate.ready() and probe_alive(), timeout)
+
     def capture(self):
         if not self.gate.ready():
             raise Uncertain("desktop control paused or stopped")
@@ -280,7 +310,7 @@ class Desktop:
     def log_receipt(self, entry):
         if self.evidence:
             with (self.evidence / "navigation.jsonl").open("a") as stream:
-                print(json.dumps(entry), file=stream)
+                print(json.dumps({"utc": datetime.now(timezone.utc).isoformat(), **entry}), file=stream)
 
     def click_label(self, phrase, next_role=None):
         frame = self.capture()
@@ -312,13 +342,20 @@ class Desktop:
                 after = self.screen(next_role, label) if attempt == 2 else None
                 if after is None:
                     if attempt == 2 and not self.focused():
-                        self.restore_settings_focus()
+                        try:
+                            self.restore_settings_focus()
+                        except Uncertain:
+                            # Wait for the operator to return to Settings instead of activating another app.
+                            pass
+                    receipt["foreground_ms"] = self.await_settings_foreground(probe_alive)
                     frame = self.capture()
                     text = self.ocr(frame)
                     target = exact_label(text, phrase)
                     if identity and abs(target.center[1] - exact_label(text, identity).center[1]) > 35:
                         raise Uncertain("Details does not belong to the identified controller row")
                     receipt["target"] = target.center
+                    # OCR takes time, so require a fresh settled interval before moving.
+                    receipt["foreground_ms"] = self.await_settings_foreground(probe_alive)
                     self.dispatch("click", target.center)
                     receipt["pointer"] = "settled on expected window"
                     after = self.await_screen(next_role, label)

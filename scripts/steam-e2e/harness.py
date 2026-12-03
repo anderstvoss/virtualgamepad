@@ -125,6 +125,37 @@ def inspect_owned(labels, hid_root=Path("/sys/bus/hid/devices"), input_root=Path
     return hid, evdev
 
 
+def host_ids(labels):
+    info = {"evdev": [], "sdl_guid": None}
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        _, devices = inspect_owned(labels)
+        nodes = [node for device in devices for node in device.glob("event*")]
+        if nodes:
+            break
+        time.sleep(.05)
+    else:
+        return info
+    for node in nodes:
+        device = node.parent
+        name = read_text(device / "name").strip()
+        ids = {field: read_text(device / "id" / field).strip()
+               for field in ("bustype", "vendor", "product", "version")}
+        info["evdev"].append({"name": name, "input_id": ids})
+        try:
+            sdl = subprocess.run(
+                [str(SCRATCH/"sdl-probe"), f"/dev/input/{node.name}", "120"],
+                env={**os.environ, "SDL_JOYSTICK_HIDAPI": "0"}, timeout=3,
+                capture_output=True, text=True, check=False,
+            )
+            guid = json.loads(sdl.stdout).get("guid", "")
+            if re.fullmatch(r"[0-9a-f]{32}", guid):
+                info.update(sdl_guid=guid, gamepad_input_id=ids, gamepad_name=name)
+        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            continue
+    return info
+
+
 def wait_removed(labels):
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
@@ -232,12 +263,13 @@ def measure(kind, value, base, active, region):
 
 
 class Synchronizer:
-    def __init__(self, desktop, probe, attempt, sleeper=time.sleep):
+    def __init__(self, desktop, probe, attempt, sleeper=time.sleep, neutral_reference=None):
         self.desktop = desktop
         self.probe = probe
         self.attempt = attempt
         self.sleep = sleeper
         self.last = None
+        self.neutral_reference = neutral_reference
 
     def _record_frame(self, index, role, frame):
         if frame is not None and self.attempt is not None:
@@ -246,21 +278,52 @@ class Synchronizer:
             return name
         return None
 
+    def wait_for_baseline(self, region, timeout=2):
+        deadline = time.monotonic() + timeout
+        consecutive = 0
+        while time.monotonic() < deadline:
+            frame = self.desktop.burst_capture()
+            if not changed(self.neutral_reference, frame, region):
+                consecutive += 1
+                if consecutive == 2:
+                    return frame
+            else:
+                consecutive = 0
+            self.sleep(.035)
+        raise Uncertain("baseline did not match the original neutral for two consecutive frames")
+
+    def baseline(self, region):
+        if self.neutral_reference is not None:
+            return self.wait_for_baseline(region)
+        return self.desktop.capture()
+
     def tap(self, index, control, value, hold, region):
         frames = []
         ready = threading.Event()
         stopped = threading.Event()
         errors = []
-        begin = end = ack = release = None
+        begin = end = ack = release = commit_seen_ns = None
         # Steam can render Guide after release and leave it lit during the next baseline.
-        capture_tail = .45 if control == "Guide" else .12
-        candidate_tail_ns = 350_000_000 if control == "Guide" else 50_000_000
+        capture_tail = .45 if control == "Guide" else .22
+        candidate_tail_ns = int((capture_tail - .035) * 1e9)
+        baseline_started = monotonic()
+        self.last = (None, None)
+        if self.neutral_reference is not None:
+            try:
+                self.wait_for_baseline(region)
+            except Uncertain as error:
+                return step_result("inconclusive", str(error), frames={}, baseline_verified=False)
 
+        baseline_matched_ns = monotonic()
         def capture():
             try:
                 while not stopped.is_set():
                     start = monotonic()
                     frame = self.desktop.burst_capture()
+                    if not frames and self.neutral_reference is not None and changed(
+                        self.neutral_reference, frame, region
+                    ):
+                        raise Uncertain("baseline changed before the burst started")
                     frames.append((start, monotonic(), frame))
                     ready.set()
                     stopped.wait(max(0, .035 - (monotonic() - start) / 1e9))
@@ -277,6 +340,7 @@ class Synchronizer:
             begin = monotonic()
             try:
                 ack = self.probe.request("set", controls={control: value})
+                commit_seen_ns = monotonic()
                 self.sleep(hold)
             finally:
                 end = monotonic()
@@ -312,6 +376,9 @@ class Synchronizer:
                     "active": self._record_frame(index, "active", active),
                     "released": self._record_frame(index, "neutral", restored),
                     "burst": saved},
+            baseline_verified=self.neutral_reference is not None and baseline is not None,
+            baseline_wait_ms=round((baseline_matched_ns - baseline_started) / 1e6, 2),
+            set_requested_ns=begin, commit_seen_ns=commit_seen_ns, release_requested_ns=end,
             candidate_index=selected[0] if selected else None,
             capture_error=errors[0] if errors else None,
             max_capture_interval_ms=round(cadence, 2) if cadence is not None else None,
@@ -368,7 +435,12 @@ class Synchronizer:
         first_change = restored_at = None
         retried = False
         try:
-            base = self.desktop.capture()
+            try:
+                base = self.baseline(region)
+            except Uncertain as error:
+                result.update(reason=str(error), baseline_verified=False)
+                return result
+            result["baseline_verified"] = self.neutral_reference is not None
             ack = self.probe.request("set", controls={control:value})
             committed_at = monotonic()
 
@@ -400,6 +472,7 @@ class Synchronizer:
             result = step_result("inconclusive", str(error), terminal=True)
             return result
         finally:
+            result.setdefault("baseline_verified", self.neutral_reference is not None and base is not None)
             result["neutral_retry"] = retried
             result["frames"] = {"neutral": self._record_frame(index, "baseline", base),
                                 "active": self._record_frame(index, "active", active or neutral),
@@ -413,9 +486,12 @@ def patterns(family):
     if family == "wii-remote":
         basic = [("A","B"),("B","A"),("1","X"),("2","Y"),("+","+"),("-","−")]
     buttons = [(key,label,"button",[True]) for key,label in basic]
-    if family == "xbox-series":
-        buttons.extend((control, control, "button", [True])
-                       for control in ("LB", "RB", "View", "Menu", "Share", "L3", "R3"))
+    extra_buttons = {
+        "xbox-series": ("LB", "RB", "View", "Menu", "Share", "L3", "R3"),
+        "dualsense": ("L1", "R1", "Create", "Options", "Touch", "Mic", "L3", "R3"),
+        "switch-pro": ("L", "R", "-", "+", "L3", "R3"),
+    }
+    buttons.extend((key, key, "button", [True]) for key in extra_buttons.get(family, ()))
     if family != "wii-remote":
         for stick in ("L","R"):
             buttons.extend((stick+axis,stick+" Stick","stick-"+axis.lower(),[-100,100])
@@ -451,13 +527,14 @@ def classify_ping(events, drops, supported):
 
 
 def ping(desktop, probe, supported):
-    before = probe.request("mark", label="ping-start")
-    starting_drops = probe.drops
     try:
-        desktop.click_label("Ping")
+        point = exact_label(desktop.ocr(desktop.capture()), "Ping").center
+        before = probe.request("mark", label="ping-start")
+        starting_drops = probe.drops
+        desktop.dispatch("click", point)
     except Uncertain as error:
         # The click might already have been delivered. Preserve that uncertainty.
-        return {"class":"inconclusive", "reason":str(error), "dropped_writes":None}
+        return {"class": "inconclusive", "reason": str(error), "dropped_writes": None}
     time.sleep(3)
     after = probe.request("mark", label="ping-end")
     events = [event for event in probe.outputs if before["t_ns"] < event["t_ns"] <= after["t_ns"]]
@@ -465,7 +542,10 @@ def ping(desktop, probe, supported):
     drops = ending_drops-starting_drops if None not in (starting_drops,ending_drops) else None
     classification = classify_ping(events,drops,supported)
     return {"class":classification, "dropped_writes":drops,
-            "total_dropped_writes":ending_drops, "journal_entries":len(events)}
+            "total_dropped_writes":ending_drops, "journal_entries":len(events),
+            "typed_events":[{"kind": event["kind"], "pulse": event.get("pulse"),
+                             "ms": round((event["t_ns"] - before["t_ns"]) / 1e6, 1)}
+                            for event in events]}
 
 
 def select_controller(desktop, row, attempt, probe, result):
@@ -622,11 +702,12 @@ def execute_row(row, args):
         return 0
     steam_build = args.steam_build
     gate = Gate(SCRATCH/"STOP")
-    if args.start_paused:
+    if args.start_paused or args.await_ready:
         gate.pause()
     def operator():
         for line in sys.stdin:
-            gate.input(line.strip())
+            command = line.strip()
+            gate.input("done" if args.await_ready and command == "ready" else command)
     threading.Thread(target=operator,daemon=True).start()
     result = {"row":row["id"],"fixture":{"family":row["family"],"realization":row["realization"],
                 "profile":row["profile"],"expected_creation":row["expected_creation"],
@@ -650,14 +731,6 @@ def execute_row(row, args):
             print("Paused. Type done after the operator handoff.",flush=True)
             while not gate.ready() and not gate.stop.exists():
                 time.sleep(.1)
-        if not gate.ready():
-            raise Uncertain("desktop control paused or stopped")
-        desktop = Desktop(SCRATCH/"xtest",gate,SCRATCH,attempt)
-        desktop.select(args.activate_steam)
-        result.update(capture=desktop.capture_method,session=desktop.session,compositor=desktop.compositor)
-        settings = desktop.capture()
-        (attempt/"start-settings.ppm").write_bytes(settings.ppm_bytes())
-        exact_label(desktop.ocr(settings),"Connected Controllers")
         env = os.environ.copy()
         env.pop("VIRTUALGAMEPAD_INPUT_LAB",None)
         if row["profile"] == "input-lab":
@@ -680,6 +753,23 @@ def execute_row(row, args):
                 time.sleep(.05)
             if result.get("binding") != row["driver"]:
                 raise Uncertain("unexpected HID driver binding")
+        if row.get("record_ids"):
+            result["host_ids"] = host_ids(labels)
+        if args.await_ready:
+            print("Controller created and binding checked. Waiting for ready.", flush=True)
+            while not gate.ready() and not gate.stop.exists() and probe.process.poll() is None:
+                time.sleep(.1)
+        if not gate.ready():
+            raise Uncertain("desktop control paused or stopped")
+        desktop = Desktop(SCRATCH/"xtest",gate,SCRATCH,attempt)
+        if args.await_ready:
+            desktop.await_settings_foreground(lambda: probe.process.poll() is None, timeout=45)
+        else:
+            desktop.select(args.activate_steam)
+        result.update(capture=desktop.capture_method,session=desktop.session,compositor=desktop.compositor)
+        settings = desktop.capture()
+        (attempt/"start-settings.ppm").write_bytes(settings.ppm_bytes())
+        exact_label(desktop.ocr(settings),"Connected Controllers")
         if args.manual_navigation:
             result["phase"] = "manual tester navigation"
             frame, result["listing"] = await_manual_tester(desktop,row,probe)
@@ -690,10 +780,10 @@ def execute_row(row, args):
             desktop.navigate("Begin Test", "Controller Layout",
                              probe_alive=lambda: probe.process.poll() is None)
             time.sleep(.35)
-            frame = desktop.capture()
+            frame = desktop.burst_capture()
         (attempt/"tester.ppm").write_bytes(frame.ppm_bytes())
         result["phase"] = "input calibration and measurement"
-        sync = Synchronizer(desktop,probe,attempt)
+        sync = Synchronizer(desktop,probe,attempt,neutral_reference=frame)
         ocr = desktop.ocr(frame)
         layout = layout_key(row, steam_build, frame, result["listing"])
         reused = load_regions(args.calibration_map, layout)
@@ -794,7 +884,7 @@ def execute_row(row, args):
             desktop.act("escape", next_role="Steam Settings")
         result["ping"] = ping(desktop,probe,created["journal"] and row["family"] != "switch-pro")
         if row["realization"] == "uinput":
-            result["ping"]["total_dropped_writes"] = 0
+            result["ping"]["drop_counter_applicable"] = False
         result["status"] = "completed"
     except Uncertain as error:
         result["error"] = str(error)
@@ -830,7 +920,9 @@ def main():
     parser.add_argument("--report",action="store_true")
     parser.add_argument("--allow-pointer",action="store_true")
     parser.add_argument("--activate-steam",action="store_true")
-    parser.add_argument("--start-paused",action="store_true")
+    start = parser.add_mutually_exclusive_group()
+    start.add_argument("--start-paused",action="store_true")
+    start.add_argument("--await-ready", action="store_true")
     parser.add_argument("--manual-navigation",action="store_true")
     parser.add_argument("--calibration-map", type=Path)
     trigger_options = parser.add_mutually_exclusive_group()

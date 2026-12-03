@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from desktop import Desktop, Gate, exact_label
+from desktop import Desktop, Gate, exact_label, stable_foreground
 from harness import (
     Attempts, Synchronizer, calibration_region, checkpoint_calibration, classify_ping, inspect_owned,
     layout_key, load_regions, measure,
@@ -218,12 +218,56 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(Frame.ppm((root / sample["frames"]["active"]).read_bytes()), highlighted)
             self.assertEqual(Frame.ppm((root / sample["frames"]["released"]).read_bytes()), neutral)
 
+    def test_foreground_requires_full_second_after_interruption(self):
+        ticks = [0]
+        checks = []
+
+        def sleep(interval):
+            self.assertEqual(interval, .1)
+            ticks[0] += 1
+
+        def check():
+            checks.append(ticks[0])
+            return ticks[0] != 7
+
+        self.assertEqual(stable_foreground(check, lambda: True, 3,
+                                          clock=lambda: ticks[0] / 10, sleep=sleep), 1000)
+        self.assertEqual(checks, list(range(19)))
+
+    def test_baseline_requires_two_consecutive_original_neutral_crops(self):
+        region = Rect(25, 20, 8, 9)
+        neutral = frame()
+        stale = frame(boxes=[(region, 235)])
+        outside = frame(boxes=[(Rect(90, 3, 3, 3), 235)])
+        desktop = Mock()
+        desktop.burst_capture.side_effect = [stale, neutral, stale, neutral, outside]
+        sync = Synchronizer(desktop, FakeProbe(), None, sleeper=lambda _: None, neutral_reference=neutral)
+        self.assertEqual(sync.wait_for_baseline(region), outside)
+        self.assertEqual(desktop.burst_capture.call_count, 5)
+
+    def test_dirty_baseline_never_sends_a_new_stimulus(self):
+        neutral = frame()
+        stale = frame(boxes=[(Rect(25, 20, 8, 9), 235)])
+        desktop = Mock()
+        desktop.burst_capture.return_value = stale
+        probe = FakeProbe()
+        sync = Synchronizer(desktop, probe, None, sleeper=lambda _: None, neutral_reference=neutral)
+        with patch("harness.time.monotonic", side_effect=[0, .1, 2.1]):
+            result = sync.tap("PS", "Guide", True, .145, None)
+        self.assertFalse(result["baseline_verified"])
+        self.assertEqual(result["verdict"], "inconclusive")
+        self.assertEqual(probe.commands, [])
+
     def test_failed_transition_requeries_ocr_before_retry(self):
         class FakeDesktop(Desktop):
             def __init__(self):
                 self.events = []
                 self.gate = Gate(Path(directory) / "STOP")
                 self.sent = 0
+
+            def await_settings_foreground(self, _):
+                self.events.append("foreground")
+                return 1000
 
             def capture(self):
                 return frame()
@@ -258,9 +302,9 @@ class LifecycleTests(unittest.TestCase):
             desk = FakeDesktop()
             desk.navigate("Details", "Steam Settings", "Begin Test")
             self.assertEqual(desk.events, [
-                ("click", (46, 7)), ("await", "Steam Settings", "Begin Test"),
+                "foreground", "foreground", ("click", (46, 7)), ("await", "Steam Settings", "Begin Test"),
                 "expected transition did not appear", ("screen", "Steam Settings", "Begin Test"),
-                ("click", (86, 7)), ("await", "Steam Settings", "Begin Test"),
+                "foreground", "foreground", ("click", (86, 7)), ("await", "Steam Settings", "Begin Test"),
                 "transition", ("saved", "Details"),
             ])
 

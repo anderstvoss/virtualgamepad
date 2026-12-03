@@ -72,7 +72,9 @@ impl Pad {
             return Err("set requires exactly one control".into());
         }
         let (key, value) = controls.iter().next().ok_or("missing control")?;
-        if let Some(update) = value.as_bool().and_then(|pressed| digital(key, pressed)) {
+        if matches!(self, Self::Wii(_)) {
+            self.native_button(key, value.as_bool().ok_or("button value must be boolean")?)?;
+        } else if let Some(update) = value.as_bool().and_then(|pressed| digital(key, pressed)) {
             each_pad!(self, pad => pad.set_digital(update))?;
         } else if matches!(key.as_str(), "LX" | "LY" | "RX" | "RY" | "LT" | "RT") {
             self.axis(
@@ -174,6 +176,12 @@ impl Pad {
             Self::Sony(pad) => pad.set_native(
                 match key {
                     "Guide" => DualSenseControl::PlayStation,
+                    "L1" => DualSenseControl::L1,
+                    "R1" => DualSenseControl::R1,
+                    "Create" => DualSenseControl::Create,
+                    "Options" => DualSenseControl::Options,
+                    "L3" => DualSenseControl::LeftStickPress,
+                    "R3" => DualSenseControl::RightStickPress,
                     "Mic" => DualSenseControl::MicrophoneMute,
                     "Touch" => DualSenseControl::TouchpadClick,
                     _ => return Err("unknown DualSense button".into()),
@@ -183,6 +191,12 @@ impl Pad {
             Self::Switch(pad) => pad.set_native(
                 match key {
                     "Guide" => SwitchProControl::Home,
+                    "L" => SwitchProControl::L,
+                    "R" => SwitchProControl::R,
+                    "-" => SwitchProControl::Minus,
+                    "+" => SwitchProControl::Plus,
+                    "L3" => SwitchProControl::LeftStickPress,
+                    "R3" => SwitchProControl::RightStickPress,
                     "Capture" => SwitchProControl::Capture,
                     _ => return Err("unknown Switch Pro button".into()),
                 },
@@ -197,6 +211,10 @@ impl Pad {
                     "+" => WiiRemoteButton::Plus,
                     "-" => WiiRemoteButton::Minus,
                     "Guide" => WiiRemoteButton::Home,
+                    "up" => WiiRemoteButton::Up,
+                    "right" => WiiRemoteButton::Right,
+                    "down" => WiiRemoteButton::Down,
+                    "left" => WiiRemoteButton::Left,
                     _ => return Err("unknown Wii button".into()),
                 },
                 pressed,

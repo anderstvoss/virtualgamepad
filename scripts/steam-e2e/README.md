@@ -26,6 +26,12 @@ The driver follows the verified Settings → Controller Layout transition and
 stops on other focus changes. Use `--manual-navigation` to open Details and
 Begin Test yourself while the harness waits for the verified tester window.
 
+Use `--await-ready` to create and verify the controller with the pointer idle.
+After typing `ready`, bring Steam Settings to the foreground and leave the
+pointer inside it. The harness samples focus and pointer ownership every
+100 ms and requires one uninterrupted second before moving the pointer.
+It repeats the check across navigation handoffs.
+
 Use `rows.json` for row IDs. `--resume` skips a completed row after checking
 for leftover devices. Each attempt receives a new directory. A report preview
 reads those records without posting anywhere.
@@ -51,12 +57,18 @@ Short taps use a persistent X11 capture helper so the first frame can arrive
 before the stimulus and subsequent frames can overlap it. KDE's
 active-window screenshot client is a fallback when X window capture fails
 on a KDE Wayland session. Pointer targeting still requires an X window the
-helper can verify. Tesseract uses the `eng` model and exact labels. Selected
-UHID rows use optional GDB instrumentation to read the internal drop counter
+helper can verify. Tesseract uses the `eng` model and exact labels. Rows that record host IDs use the existing SDL diagnostic probe,
+built with `cc -O2 -std=c11 -D_POSIX_C_SOURCE=200809L scripts/sdl3-gamepad-probe.c $(pkg-config --cflags --libs sdl3) -o target/steam-e2e/sdl-probe`.
+Selected UHID rows use optional GDB instrumentation to read the internal drop counter
 from a debug build. That instrumentation reports the count only. The
 public root diagnostics do not export the count.
 
 ## Review a row
+
+Before each stimulus the target region must match the initial tester
+neutral for two consecutive frames. Review a highlight that starts after
+release from the burst and confirm the correct glyph lit and cleared. Save
+`verified (delayed)` with the measured delay relative to release.
 
 Each step in `result.json` references its neutral, candidate active and
 release frames when available. Tap steps also reference the entire burst

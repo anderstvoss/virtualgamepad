@@ -44,6 +44,16 @@ static Window top_level(Display *display, Window root, Window window) {
     return None;
 }
 
+static bool under_pointer(Display *display, Window root, Window window) {
+    Window pointer_root, child;
+    int root_x, root_y, window_x, window_y;
+    unsigned int mask;
+    Window expected = top_level(display, root, window);
+    return expected != None &&
+           XQueryPointer(display, root, &pointer_root, &child, &root_x, &root_y,
+                         &window_x, &window_y, &mask) && child == expected;
+}
+
 static unsigned char color(unsigned long pixel, unsigned long mask) {
     unsigned long unit = mask & (0UL - mask);
     return (unsigned char)(((pixel & mask) / unit) * 255 / (mask / unit));
@@ -144,6 +154,8 @@ int main(int argc, char **argv) {
             }
         } else if (active_window(display, root, active) != window) {
             puts("focus-lost");
+        } else if (!strcmp(operation, "foreground")) {
+            puts(under_pointer(display, root, window) ? "sent" : "pointer-outside");
         } else if (!strcmp(operation, "click") || !strcmp(operation, "move")) {
             Window child;
             XWindowAttributes bounds;
