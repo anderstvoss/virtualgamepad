@@ -609,8 +609,67 @@ impl Drop for InputPort {
     }
 }
 
+fn parse_pipewire_listing(output: &str, direction: Direction) -> Vec<HostDevice> {
+    let section = match direction {
+        Direction::Playback => "Sinks:",
+        Direction::Capture => "Sources:",
+    };
+    let mut in_section = false;
+    let mut devices = Vec::new();
+    for line in output.lines() {
+        if line.trim().ends_with(section) {
+            in_section = true;
+            continue;
+        }
+        if in_section && line.trim().ends_with(':') {
+            break;
+        }
+        if !in_section {
+            continue;
+        }
+        let line = line
+            .rsplit('│')
+            .next()
+            .unwrap_or(line)
+            .trim()
+            .trim_start_matches('*')
+            .trim();
+        let Some((id, label)) = line.split_once('.') else {
+            continue;
+        };
+        let Ok(id) = id.trim().parse::<u32>() else {
+            continue;
+        };
+        let label = label
+            .split(" [vol:")
+            .next()
+            .unwrap_or(label)
+            .trim()
+            .to_owned();
+        if !label.is_empty() {
+            devices.push(HostDevice {
+                id: id.to_string(),
+                label,
+            });
+        }
+    }
+    devices
+}
+
+fn parse_alsa_listing(output: &str) -> Vec<HostDevice> {
+    output
+        .lines()
+        .filter(|line| !line.starts_with(char::is_whitespace))
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && *line != "default")
+        .map(|id| HostDevice {
+            id: id.to_owned(),
+            label: id.to_owned(),
+        })
+        .collect()
+}
+
 #[cfg(test)]
-#[allow(clippy::items_after_test_module)]
 mod tests {
     use super::*;
 
@@ -960,64 +1019,4 @@ mod tests {
         thread::sleep(Duration::from_millis(100));
         assert_eq!(output.error(), None);
     }
-}
-
-fn parse_pipewire_listing(output: &str, direction: Direction) -> Vec<HostDevice> {
-    let section = match direction {
-        Direction::Playback => "Sinks:",
-        Direction::Capture => "Sources:",
-    };
-    let mut in_section = false;
-    let mut devices = Vec::new();
-    for line in output.lines() {
-        if line.trim().ends_with(section) {
-            in_section = true;
-            continue;
-        }
-        if in_section && line.trim().ends_with(':') {
-            break;
-        }
-        if !in_section {
-            continue;
-        }
-        let line = line
-            .rsplit('│')
-            .next()
-            .unwrap_or(line)
-            .trim()
-            .trim_start_matches('*')
-            .trim();
-        let Some((id, label)) = line.split_once('.') else {
-            continue;
-        };
-        let Ok(id) = id.trim().parse::<u32>() else {
-            continue;
-        };
-        let label = label
-            .split(" [vol:")
-            .next()
-            .unwrap_or(label)
-            .trim()
-            .to_owned();
-        if !label.is_empty() {
-            devices.push(HostDevice {
-                id: id.to_string(),
-                label,
-            });
-        }
-    }
-    devices
-}
-
-fn parse_alsa_listing(output: &str) -> Vec<HostDevice> {
-    output
-        .lines()
-        .filter(|line| !line.starts_with(char::is_whitespace))
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && *line != "default")
-        .map(|id| HostDevice {
-            id: id.to_owned(),
-            label: id.to_owned(),
-        })
-        .collect()
 }
