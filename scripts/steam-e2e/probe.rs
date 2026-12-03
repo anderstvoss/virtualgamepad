@@ -8,13 +8,13 @@ use std::{
 };
 use virtualgamepad::{
     ControllerStatus, CreationOptions, DigitalControlUpdate, DpadDirection, DualSenseAxis,
-    DualSenseControl, DualSenseController, DualSenseHostCommand, DualSenseOptions,
-    DualSenseTrigger, FaceButton, HostForceFeedbackCommand, HostOutputCommand, HostOutputCursor,
-    HostOutputKind, HostOutputRead, HostOutputReadError, RealizationId, SwitchProAxis,
-    SwitchProControl, SwitchProController, SwitchProOptions, WiiRemoteButton, WiiRemoteController,
-    WiiRemoteHostCommand, WiiRemoteOptions, XboxSeriesBluetoothRumble, XboxSeriesButton,
-    XboxSeriesController, XboxSeriesInputs, XboxSeriesOptions, create_dualsense, create_switch_pro,
-    create_wii_remote, create_xbox_series,
+    DualSenseControl, DualSenseController, DualSenseHostCommand, DualSenseIdentity,
+    DualSenseOptions, DualSenseTrigger, FaceButton, HostForceFeedbackCommand, HostOutputCommand,
+    HostOutputCursor, HostOutputKind, HostOutputRead, HostOutputReadError, MotionSample,
+    RealizationId, SwitchProAxis, SwitchProControl, SwitchProController, SwitchProOptions,
+    WiiRemoteButton, WiiRemoteController, WiiRemoteHostCommand, WiiRemoteOptions,
+    XboxSeriesBluetoothRumble, XboxSeriesButton, XboxSeriesController, XboxSeriesInputs,
+    XboxSeriesOptions, create_dualsense, create_switch_pro, create_wii_remote, create_xbox_series,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -38,22 +38,29 @@ enum Pad {
 }
 
 impl Pad {
-    fn create(family: &str, realization: &str) -> Result<Self> {
+    fn create(family: &str, realization: &str, identity: Option<[u8; 6]>) -> Result<Self> {
         let target = match realization {
             "uinput" => RealizationId::LINUX_UINPUT,
             "bluetooth" => RealizationId::LINUX_UHID_BLUETOOTH,
             _ => return Err("unsupported realization".into()),
         };
+        if identity.is_some() && (family != "dualsense" || realization != "bluetooth") {
+            return Err("stable identity requires a Bluetooth DualSense".into());
+        }
         let options = CreationOptions::new(target);
         Ok(match family {
             "xbox-series" => Self::Xbox(Box::new(create_xbox_series(
                 options,
                 XboxSeriesOptions::default(),
             )?)),
-            "dualsense" => Self::Sony(Box::new(create_dualsense(
-                options,
-                DualSenseOptions::default(),
-            )?)),
+            "dualsense" => {
+                let mut family_options = DualSenseOptions::default();
+                if let Some(identity) = identity {
+                    family_options =
+                        family_options.with_identity(DualSenseIdentity::from_bytes(identity)?);
+                }
+                Self::Sony(Box::new(create_dualsense(options, family_options)?))
+            }
             "switch-pro" => Self::Switch(Box::new(create_switch_pro(
                 options,
                 SwitchProOptions::default(),
@@ -339,6 +346,7 @@ struct Session {
     pad: Pad,
     cursor: Option<HostOutputCursor>,
     closed: bool,
+    rest_motion: bool,
 }
 
 impl Session {
@@ -364,6 +372,14 @@ fn command(session: &mut Option<Session>, request: &Value) -> Result<Value> {
             request["realization"]
                 .as_str()
                 .ok_or("missing realization")?,
+            if request["identity"].is_null() {
+                None
+            } else {
+                Some(
+                    serde_json::from_value(request["identity"].clone())
+                        .map_err(|_| "invalid DualSense identity")?,
+                )
+            },
         )?;
         let cursor = each_pad!(&pad, pad => pad.host_output_cursor()).ok();
         let labels: Vec<_> = each_pad!(&pad, pad => pad.association())
@@ -375,6 +391,7 @@ fn command(session: &mut Option<Session>, request: &Value) -> Result<Value> {
             pad,
             cursor,
             closed: false,
+            rest_motion: false,
         });
         return Ok(json!({"owned_labels":labels,"journal":cursor.is_some()}));
     }
@@ -393,7 +410,14 @@ fn command(session: &mut Option<Session>, request: &Value) -> Result<Value> {
     }
     match operation {
         "set" => session.pad.set(&request["controls"])?,
+        "rest-motion" => {
+            if !matches!(session.pad, Pad::Sony(_)) {
+                return Err("resting motion requires a DualSense".into());
+            }
+            session.rest_motion = true;
+        }
         "neutral" => {
+            session.rest_motion = false;
             each_pad!(&mut session.pad, pad => pad.neutralize())?;
             each_pad!(&mut session.pad, pad => pad.commit())?;
         }
@@ -424,9 +448,24 @@ fn execute() -> Result<()> {
         }
     });
     let mut session: Option<Session> = None;
+    let mut motion_tick = 0_usize;
+    let mut next_motion = Instant::now();
+    let noise = [-2_i16, 1, 0, -1, 2, 0, 1, -1];
     loop {
         if let Some(session) = &mut session {
             if !session.closed {
+                if session.rest_motion && Instant::now() >= next_motion {
+                    if let Pad::Sony(pad) = &mut session.pad {
+                        let n = noise[motion_tick % noise.len()];
+                        pad.set_motion(MotionSample {
+                            accelerometer: [n, -n, 8192 + n],
+                            gyroscope: [n / 2, 0, -n / 2],
+                        })?;
+                        pad.commit()?;
+                    }
+                    motion_tick += 1;
+                    next_motion = Instant::now() + Duration::from_millis(10);
+                }
                 each_pad!(&mut session.pad, pad => pad.service(&mut |_| {}))?;
                 if let Some(cursor) = &mut session.cursor {
                     session.pad.journal(cursor, started)?;

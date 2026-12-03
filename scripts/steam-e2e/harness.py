@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import queue
 import re
+import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -701,6 +703,32 @@ def harness_version():
     return digest.hexdigest()
 
 
+def stable_dualsense_identity(scratch, row_id):
+    directory = scratch / "identities"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = directory / f"{row_id}.bin"
+    if not path.exists():
+        value = bytearray(secrets.token_bytes(6))
+        value[0] = (value[0] & 0xfc) | 0x02
+        with tempfile.NamedTemporaryFile(dir=directory) as pending:
+            pending.write(value)
+            pending.flush()
+            os.fsync(pending.fileno())
+            try:
+                os.link(pending.name, path)
+            except FileExistsError:
+                # The first completed writer owns the identity for this row.
+                pass
+    with path.open("rb") as identity:
+        info = os.fstat(identity.fileno())
+        value = identity.read(7)
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+        raise Uncertain("controller identity file must be private")
+    if len(value) != 6 or value[0] & 0x03 != 0x02:
+        raise Uncertain("invalid saved DualSense identity")
+    return list(value)
+
+
 def execute_row(row, args):
     begun = monotonic()
     attempt = Attempts(SCRATCH/"attempts").begin(row["id"],args.resume)
@@ -743,12 +771,16 @@ def execute_row(row, args):
         if row["profile"] == "input-lab":
             env["VIRTUALGAMEPAD_INPUT_LAB"] = "1"
         probe = Probe(probe_command(row,attempt),env,attempt/"probe.stderr")
-        created = probe.request("create",family=row["family"],realization=row["realization"])["detail"]
+        creation = {"family": row["family"], "realization": row["realization"]}
+        if row["family"] == "dualsense" and row["realization"] == "bluetooth":
+            creation["identity"] = stable_dualsense_identity(SCRATCH, row["id"])
+            result["identity_mode"] = "stable-per-row"
+        created = probe.request("create", **creation)["detail"]
         labels = created["owned_labels"]
         if not labels:
             raise Uncertain("public API supplied no controller ownership label")
         save_json(attempt/"owner.json",{"labels":labels})
-        probe.request("neutral")
+        probe.request("rest-motion" if args.calibrate_gyro else "neutral")
         if row.get("driver"):
             deadline = time.monotonic()+5
             while time.monotonic() < deadline:
@@ -763,11 +795,16 @@ def execute_row(row, args):
         if row.get("record_ids"):
             result["host_ids"] = host_ids(labels)
         if args.await_ready:
-            print("Controller created and binding checked. Waiting for ready.", flush=True)
+            if args.calibrate_gyro:
+                print("Resting motion is active. Calibrate the pad in Steam, return to Controller settings, then type ready.", flush=True)
+            else:
+                print("Controller created and binding checked. Waiting for ready.", flush=True)
             while not gate.ready() and not gate.stop.exists() and probe.process.poll() is None:
                 time.sleep(.1)
         if not gate.ready():
             raise Uncertain("desktop control paused or stopped")
+        if args.calibrate_gyro:
+            probe.request("neutral")
         desktop = Desktop(SCRATCH/"xtest",gate,SCRATCH,attempt)
         if args.await_ready:
             desktop.await_settings_foreground(lambda: probe.process.poll() is None, timeout=45)
@@ -930,6 +967,7 @@ def main():
     start = parser.add_mutually_exclusive_group()
     start.add_argument("--start-paused",action="store_true")
     start.add_argument("--await-ready", action="store_true")
+    parser.add_argument("--calibrate-gyro", action="store_true")
     parser.add_argument("--manual-navigation",action="store_true")
     parser.add_argument("--calibration-map", type=Path)
     trigger_options = parser.add_mutually_exclusive_group()
@@ -942,7 +980,12 @@ def main():
     manifest = {row["id"]:row for row in json.loads((HERE/"rows.json").read_text())}
     if args.row not in manifest or not args.steam_build or not args.allow_pointer:
         parser.error("a manifest row, --steam-build, and an explicit --allow-pointer are required")
-    return execute_row(manifest[args.row],args)
+    row = manifest[args.row]
+    if args.calibrate_gyro and not (
+        args.await_ready and row["family"] == "dualsense" and row["realization"] == "bluetooth"
+    ):
+        parser.error("--calibrate-gyro requires --await-ready and a DualSense Bluetooth row")
+    return execute_row(row,args)
 
 
 if __name__ == "__main__":

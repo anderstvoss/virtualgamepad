@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from desktop import Desktop, Gate, exact_label, identity_box, stable_foreground
 from harness import (
     Attempts, Synchronizer, calibration_region, checkpoint_calibration, classify_ping, inspect_owned,
-    layout_key, load_regions, measure, owned_event_nodes,
+    layout_key, load_regions, measure, owned_event_nodes, stable_dualsense_identity,
 )
 from vision import Frame, Rect, Uncertain, changed, numeric_region, numeric_value, stick_delta, trigger_fill, trigger_track
 
@@ -25,6 +25,31 @@ def frame(width=120, height=60, boxes=()):
                 i = (y * width + x) * 3
                 rgb[i:i+3] = bytes((value,)*3)
     return Frame(width,height,bytes(rgb))
+
+
+class StableIdentityTests(unittest.TestCase):
+    def test_create_and_reuse_private_row_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            with patch("harness.secrets.token_bytes", side_effect=[b"\x00abcde", b"\x01fghij"]) as rng:
+                first = stable_dualsense_identity(scratch, "dualsense-bt")
+                self.assertEqual(stable_dualsense_identity(scratch, "dualsense-bt"), first)
+                other = stable_dualsense_identity(scratch, "second-dualsense-bt")
+            self.assertNotEqual(first, other)
+            self.assertEqual(rng.call_count, 2)
+            self.assertEqual(first[0] & 3, 2)
+            self.assertEqual((scratch / "identities/dualsense-bt.bin").stat().st_mode & 0o777, 0o600)
+
+    def test_invalid_saved_identity_is_not_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            path = scratch / "identities/dualsense-bt.bin"
+            path.parent.mkdir()
+            path.write_bytes(b"bad")
+            path.chmod(0o600)
+            with self.assertRaisesRegex(Uncertain, "invalid saved DualSense identity"):
+                stable_dualsense_identity(scratch, "dualsense-bt")
+            self.assertEqual(path.read_bytes(), b"bad")
 
 
 class VisualTests(unittest.TestCase):

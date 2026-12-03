@@ -63,6 +63,29 @@ Selected UHID rows use optional GDB instrumentation to read the internal drop co
 from a debug build. That instrumentation reports the count only. The
 public root diagnostics do not export the count.
 
+## Keep the DualSense Bluetooth identity calibrated
+
+Steam build `1794536281` can omit a fresh virtual DualSense from Connected
+Controllers while logging a type-147 decoding error. A calibrated identity
+listed in the same Steam launch that failed with two fresh identities.
+The harness now keeps a private, locally generated identity per DualSense
+Bluetooth row in `target/steam-e2e/identities/`. Back up that directory if
+you want to preserve the association with Steam's per-device calibration.
+Keep those files private.
+
+In a Steam launch where the row lists, start the row once with both
+`--await-ready` and `--calibrate-gyro`. While the harness waits, it presents
+stationary motion with gravity on one axis. Open that pad's calibration
+controls in Steam's Controller settings and run Steam's gyro calibration.
+After it completes, return to Controller settings, type `ready`, and complete
+the normal row handoff. Later runs reuse that identity without the calibration
+flag. If the row is missing before calibration, try a normal Steam relaunch
+and verify Connected Controllers again before proceeding.
+
+For a listing preflight, check Connected Controllers at 3 and 15 seconds and
+require zero new type-147 errors. The calibration evidence applies to
+DualSense Bluetooth. See [the investigation](https://github.com/anderstvoss/virtualgamepad/issues/507).
+
 ## Review a row
 
 Before each stimulus the target region must match the initial tester
