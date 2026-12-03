@@ -44,6 +44,7 @@ mod tests {
         requests: Vec<ProviderOpenRequest>,
         frames: Vec<(usize, ProviderFrame)>,
         closes: Vec<usize>,
+        dropped_writes: [u64; 2],
         fail_open: bool,
         block_touch: bool,
     }
@@ -113,7 +114,7 @@ mod tests {
                 reverse_events_drained: 0,
                 write_failures: 0,
                 lifecycle_events: 0,
-                dropped_writes: 0,
+                dropped_writes: self.record.lock().unwrap().dropped_writes[self.id],
                 last_dropped_write: None,
                 last_error: None,
             }
@@ -530,6 +531,25 @@ mod tests {
         }
         assert_eq!(*factory.opened.lock().unwrap(), 6);
         assert_eq!(factory.observed.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn compound_diagnostics_sum_provider_dropped_writes_after_close() {
+        let record = Arc::new(Mutex::new(Record {
+            dropped_writes: [2, 5],
+            ..Default::default()
+        }));
+        let mut session = open(request(), Arc::new(Factory(Arc::clone(&record)))).unwrap();
+        let open = session.diagnostics();
+        assert_eq!(open.state, ProviderState::Open);
+        assert_eq!(open.dropped_writes, 7);
+
+        session.close().unwrap();
+        session.close().unwrap();
+        let closed = session.diagnostics();
+        assert_eq!(closed.state, ProviderState::Closed);
+        assert_eq!(closed.dropped_writes, 7);
+        assert_eq!(record.lock().unwrap().closes, [1, 0]);
     }
 
     #[test]
