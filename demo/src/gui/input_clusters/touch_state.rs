@@ -1,9 +1,9 @@
 use super::{HoldKey, InputEvent, InputUiState};
 use crate::gui::native_editor::TouchpadSource;
 use std::time::{Duration, Instant};
+use virtualgamepad::TouchpadActuation;
 #[cfg(test)]
 use virtualgamepad::{InputControlId, TouchpadInput};
-use virtualgamepad::TouchpadActuation;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // Independent contact lifecycle, hold, and translation state.
@@ -282,7 +282,11 @@ pub(super) fn normalize_touch_contacts(
     }
 }
 
-pub(super) fn touch_contact_selectable(index: usize, multitouch: bool, contacts: &[(bool, bool)]) -> bool {
+pub(super) fn touch_contact_selectable(
+    index: usize,
+    multitouch: bool,
+    contacts: &[(bool, bool)],
+) -> bool {
     index == 0
         || (multitouch
             && contacts
