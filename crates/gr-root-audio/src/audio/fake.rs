@@ -31,9 +31,7 @@ impl Fake {
         if self.is_closed() {
             return Err(AudioError::Closed);
         }
-        if self.access != AudioAccess::Samples {
-            return Err(AudioError::OwnershipMismatch);
-        }
+        super::backend::require_sample_access(self.access)?;
         if samples % 2 != 0 {
             return Err(AudioError::InvalidSampleBuffer);
         }
