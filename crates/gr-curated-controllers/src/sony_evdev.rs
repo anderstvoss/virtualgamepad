@@ -259,6 +259,9 @@ impl NativeProviderSession for Session {
             result.reverse_events_drained += component.provider.reverse_events_drained;
             result.write_failures += component.provider.write_failures;
             result.lifecycle_events += component.provider.lifecycle_events;
+            result.dropped_writes = result
+                .dropped_writes
+                .saturating_add(component.provider.dropped_writes);
             if component.provider.last_error.is_some() {
                 result.last_error = component.provider.last_error;
             }

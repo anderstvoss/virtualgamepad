@@ -348,7 +348,6 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
             Backend::Worker { dirty, .. } => *dirty,
         }
     }
-    #[allow(dead_code)] // Used by opt-in topology/resource wrappers.
     pub(crate) fn is_closed(&self) -> bool {
         match &self.backend {
             Backend::Native(runtime) => runtime.is_closed(),
@@ -359,7 +358,6 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
     /// Stage both candidates, validating before either is installed. The old
     /// protocol must also accept the neutralized state (detach policy). No I/O
     /// occurs between installation calls; `Protocol::validate` must be pure.
-    #[allow(dead_code)] // Opt-in topology seam; no fields added to fixed families.
     pub(crate) fn update_configuration(
         &mut self,
         edit_state: impl FnOnce(&mut D::State) -> Result<(), ControlError>,
