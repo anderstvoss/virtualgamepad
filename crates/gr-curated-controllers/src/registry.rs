@@ -211,10 +211,10 @@ pub(crate) trait ControllerFamily: RealizationControllerDefinition {
     fn realizations() -> &'static [FamilyRealization];
     fn manifest() -> RealizationManifest;
 }
-#[allow(dead_code)] // Reserved crate-internal contracts for steps 5-9; no runtime allocation.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FamilyKind {
     Controller,
+    #[allow(dead_code)] // Reserved receiver metadata; no receiver family is compiled yet.
     Receiver {
         hosted_families: &'static [ControllerId],
     },
@@ -227,15 +227,14 @@ pub struct FamilyEntry {
     pub topology: fn() -> &'static InputTopology,
     pub realizations: fn() -> &'static [FamilyRealization],
     pub manifest: fn() -> RealizationManifest,
-    #[allow(dead_code)]
+    #[allow(dead_code)] // Reserved live-topology bound; read only by registry tests today.
     pub(crate) max_topology: fn() -> &'static InputTopology,
-    #[allow(dead_code)]
     pub output_kinds: &'static [OutputKind],
     pub subsystems: &'static [FamilyOperation],
     pub persistent_resources: &'static [FamilyOperation],
     pub refused_operations: &'static [FamilyOperation],
     pub creation_toggles: &'static [CreationToggle],
-    #[allow(dead_code)]
+    #[allow(dead_code)] // Reserved family-kind seam; read only by receiver metadata tests today.
     pub(crate) kind: FamilyKind,
 }
 pub(crate) const fn family_entry<F: ControllerFamily>() -> FamilyEntry {
