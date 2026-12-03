@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -189,6 +190,31 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(len(list(root.glob("A-burst-*.ppm"))), len(evidence["burst"]))
             self.assertEqual(Frame.ppm((root / evidence["burst"][sample["candidate_index"]]["file"])
                                        .read_bytes()), pressed)
+
+    def test_guide_keeps_a_late_render_then_captures_release(self):
+        neutral = frame()
+        highlighted = frame(boxes=[(Rect(25, 20, 8, 9), 235)])
+
+        class Probe(FakeProbe):
+            released = None
+
+            def request(self, name, **fields):
+                if name == "neutral":
+                    self.released = time.monotonic()
+                return super().request(name, **fields)
+
+        class Window:
+            def burst_capture(self):
+                if probe.released is not None and .10 < time.monotonic() - probe.released < .30:
+                    return highlighted
+                return neutral
+
+        probe = Probe()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sample = Synchronizer(Window(), probe, root).tap("guide", "Guide", True, .02, None)
+            self.assertEqual(Frame.ppm((root / sample["frames"]["active"]).read_bytes()), highlighted)
+            self.assertEqual(Frame.ppm((root / sample["frames"]["released"]).read_bytes()), neutral)
 
     def test_failed_transition_requeries_ocr_before_retry(self):
         class FakeDesktop(Desktop):

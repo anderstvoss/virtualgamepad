@@ -251,6 +251,9 @@ class Synchronizer:
         stopped = threading.Event()
         errors = []
         begin = end = ack = release = None
+        # Steam can render Guide after release and leave it lit during the next baseline.
+        capture_tail = .45 if control == "Guide" else .12
+        candidate_tail_ns = 350_000_000 if control == "Guide" else 50_000_000
 
         def capture():
             try:
@@ -277,7 +280,7 @@ class Synchronizer:
             finally:
                 end = monotonic()
                 release = self.probe.request("neutral")
-            self.sleep(.12)
+            self.sleep(capture_tail)
         except Uncertain as error:
             errors.append(str(error))
             terminal = True
@@ -292,7 +295,7 @@ class Synchronizer:
         baseline = frames[0][2] if frames else None
         candidates = [(i, frame) for i, (start, timestamp, frame) in enumerate(frames)
                       if begin is not None and end is not None and timestamp >= begin
-                      and start <= end + 50_000_000
+                      and start <= end + candidate_tail_ns
                       and (frame.w, frame.h) == (baseline.w, baseline.h)]
         selected = max(candidates, key=lambda item: len(changed(baseline, item[1], region)), default=None)
         active = selected[1] if selected else None
