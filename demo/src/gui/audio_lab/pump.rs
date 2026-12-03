@@ -1,8 +1,8 @@
 use super::super::audio_topology::{AudioTopology, ControllerFamily};
-use super::router::HostSampleRouter;
 #[cfg(test)]
 use super::AudioRouter;
-use super::{default_host_backend, host_devices, HostBackend, HostDevice, RoutingState};
+use super::router::HostSampleRouter;
+use super::{HostBackend, HostDevice, RoutingState, default_host_backend, host_devices};
 use virtualgamepad::{AudioError, ControllerAudio, PcmFormat, SampleDirection};
 
 #[derive(Clone, Debug)]

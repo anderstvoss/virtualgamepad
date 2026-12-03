@@ -15,9 +15,9 @@ use virtualgamepad::PcmFormat;
 mod pump;
 mod router;
 
-#[cfg(test)]
-use pump::{ReadObservation, SampleIo, FRAMES};
 pub(super) use pump::{Action, Activity};
+#[cfg(test)]
+use pump::{FRAMES, ReadObservation, SampleIo};
 
 #[cfg(test)]
 use router::HostSampleRouter;
