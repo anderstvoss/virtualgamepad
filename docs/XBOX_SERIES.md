@@ -162,6 +162,27 @@ override. Both probes and their device nodes were removed, the override was
 removed, and the original xpadneo module setup was restored.
 See the [kalux evidence](https://github.com/anderstvoss/virtualgamepad/issues/160#issuecomment-7060633638).
 
+## Known limitation: xpadneo Xbox 360 HIDAPI routing
+
+This can occur with an Xbox Series Bluetooth-bus UHID controller bound to
+xpadneo when Steam or SDL opens its hidraw node through HIDAPI. xpadneo
+presents the HID identity `045e:028e`, which selects the Xbox 360 HIDAPI
+driver. The tester receives no input. Steam Ping sends eight-byte writes with
+report ID 0. Read the count through `controller.diagnostics().dropped_writes()`
+on the ordinary-root controller, including after close. `dropped_output_events()`
+counts losses from the optional application observation queue. The provider also
+retains event type 6, report ID 0, and length 8 for the last drop.
+
+The virtual controller stays open after these writes. The normal xpadneo
+configuration and the stock `microsoft` driver both decoded controls in Steam
+and retained Ping feedback in the kalux rerun. [#406](https://github.com/anderstvoss/virtualgamepad/pull/406)
+· [Original reproduction](https://github.com/anderstvoss/virtualgamepad/issues/160#issuecomment-7053039018)
+· [Gate B rerun](https://github.com/anderstvoss/virtualgamepad/issues/144#issuecomment-7304510194).
+
+For SDL applications, set `SDL_JOYSTICK_HIDAPI_XBOX_360=0` before SDL
+initializes. The system SDL probe then opened the same controller through evdev
+and decoded input. Steam offers no dedicated Xbox 360 HIDAPI toggle in the settings reviewed for this run. [SDL hint reference](https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_HIDAPI_XBOX_360).
+
 ## Alpha 2 host audit
 
 The [Alpha 2 host audit](ALPHA_2_HOST_AUDIT.md) covers the Series creator and

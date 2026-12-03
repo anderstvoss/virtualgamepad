@@ -59,6 +59,7 @@ struct Record {
     events: VecDeque<RawReverseEvent>,
     sent: Vec<ProviderFrame>,
     closes: usize,
+    dropped_writes: u64,
     fail_write: bool,
     fail_close: bool,
 }
@@ -107,7 +108,7 @@ impl NativeProviderSession for Fake {
             reverse_events_drained: 0,
             write_failures: 0,
             lifecycle_events: 0,
-            dropped_writes: 0,
+            dropped_writes: record.dropped_writes,
             last_dropped_write: None,
             last_error: None,
         }
@@ -124,6 +125,37 @@ impl NativeProviderSession for Fake {
         }
     }
 }
+#[test]
+fn controller_diagnostics_retain_provider_dropped_writes_after_close() {
+    let record = Arc::new(Mutex::new(Record::default()));
+    let inner = gr_curated_controllers::switch_pro::test_controller(Box::new(Fake(record.clone())))
+        .unwrap();
+    let options = CreationOptions::new(RealizationId::LINUX_UINPUT)
+        .internal()
+        .unwrap();
+    let association = ControllerAssociation::single(
+        ControllerId::new("virtualgamepad.switch-pro"),
+        options,
+        inner.association(),
+        inner.surface().common(),
+    );
+    let mut controller = SwitchProController::from_parts(association, inner);
+    assert_eq!(controller.diagnostics().dropped_writes(), 0);
+    record.lock().unwrap().dropped_writes = 3;
+    let open = controller.diagnostics();
+    assert_eq!(open.status(), ControllerStatus::Open);
+    assert_eq!(open.dropped_writes(), 3);
+    assert_eq!(open.dropped_output_events(), 0);
+
+    controller.close();
+    controller.close();
+    let closed = controller.diagnostics();
+    assert_eq!(closed.status(), ControllerStatus::Closed);
+    assert_eq!(closed.dropped_writes(), 3);
+    assert_eq!(closed.dropped_output_events(), 0);
+    assert_eq!(record.lock().unwrap().closes, 1);
+}
+
 fn effect() -> ForceFeedbackEffect {
     ForceFeedbackEffect::Rumble(RumbleEffect {
         id: 0,
