@@ -77,11 +77,10 @@ struct OutputDeviceGroup {
     channels: Vec<usize>,
 }
 
-fn output_device_groups(route: &OutputRoute) -> Vec<OutputDeviceGroup> {
+fn group_device_channels(count: usize, ids: &[String]) -> Vec<OutputDeviceGroup> {
     let mut groups: Vec<OutputDeviceGroup> = Vec::new();
-    for channel in 0..route.channels {
-        let device_id = route
-            .channel_device_ids
+    for channel in 0..count {
+        let device_id = ids
             .get(channel)
             .cloned()
             .unwrap_or_else(|| "default".into());
@@ -97,24 +96,12 @@ fn output_device_groups(route: &OutputRoute) -> Vec<OutputDeviceGroup> {
     groups
 }
 
+fn output_device_groups(route: &OutputRoute) -> Vec<OutputDeviceGroup> {
+    group_device_channels(route.channels, &route.channel_device_ids)
+}
+
 fn input_device_groups(route: &InputRoute) -> Vec<OutputDeviceGroup> {
-    let mut groups: Vec<OutputDeviceGroup> = Vec::new();
-    for channel in 0..route.source_channels {
-        let device_id = route
-            .channel_device_ids
-            .get(channel)
-            .cloned()
-            .unwrap_or_else(|| "default".into());
-        if let Some(group) = groups.iter_mut().find(|group| group.device_id == device_id) {
-            group.channels.push(channel);
-        } else {
-            groups.push(OutputDeviceGroup {
-                device_id,
-                channels: vec![channel],
-            });
-        }
-    }
-    groups
+    group_device_channels(route.source_channels, &route.channel_device_ids)
 }
 
 fn collect_input_channels(channels: usize, groups: &[(Vec<usize>, Vec<i16>)]) -> Option<Vec<i16>> {
@@ -2673,6 +2660,47 @@ while True:
                 OutputDeviceGroup {
                     device_id: "right-capture".into(),
                     channels: vec![1],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn device_channel_grouping_preserves_order_and_default_fallback() {
+        let ids = ["z", "default", "a", "z", ""].map(str::to_owned);
+        assert!(group_device_channels(0, &ids).is_empty());
+        assert_eq!(
+            group_device_channels(1, &ids),
+            [OutputDeviceGroup {
+                device_id: "z".into(),
+                channels: vec![0],
+            }]
+        );
+        assert_eq!(
+            group_device_channels(2, &[]),
+            [OutputDeviceGroup {
+                device_id: "default".into(),
+                channels: vec![0, 1],
+            }]
+        );
+        assert_eq!(
+            group_device_channels(6, &ids),
+            [
+                OutputDeviceGroup {
+                    device_id: "z".into(),
+                    channels: vec![0, 3],
+                },
+                OutputDeviceGroup {
+                    device_id: "default".into(),
+                    channels: vec![1, 5],
+                },
+                OutputDeviceGroup {
+                    device_id: "a".into(),
+                    channels: vec![2],
+                },
+                OutputDeviceGroup {
+                    device_id: String::new(),
+                    channels: vec![4],
                 },
             ]
         );
