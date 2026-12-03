@@ -274,8 +274,9 @@ impl NativeProviderSession for Session {
 )]
 mod linux_io {
     use gr_realization_api::{
-        EvdevEvent, ForceFeedbackEffect, NativeEvdevRealization, ProviderError, ProviderReverseEvent,
-        ProviderReverseEventSink, RawReverseEvent, RealizationSessionId, RumbleEffect,
+        EvdevEvent, ForceFeedbackEffect, NativeEvdevRealization, ProviderError,
+        ProviderReverseEvent, ProviderReverseEventSink, RawReverseEvent, RealizationSessionId,
+        RumbleEffect,
     };
     use std::collections::HashMap;
     use std::fs::{File, OpenOptions};
@@ -672,8 +673,8 @@ mod linux_io {
     #[cfg(test)]
     mod tests {
         use super::{
-            EV_SYN, FfErase, FfUpload, InputAbsinfo, InputEvent, InputId, SYN_REPORT, UinputAbsSetup,
-            UinputSetup, validate_frame,
+            EV_SYN, FfErase, FfUpload, InputAbsinfo, InputEvent, InputId, SYN_REPORT,
+            UinputAbsSetup, UinputSetup, validate_frame,
         };
         use gr_realization_api::{EvdevEvent, ProviderError};
 
@@ -787,6 +788,8 @@ mod seam_tests {
     #[cfg(target_os = "linux")]
     use super::linux_io;
     use super::{LinuxIo, LinuxIoFactory, LinuxUinputProvider, Session};
+    #[cfg(target_os = "linux")]
+    use gr_realization_api::RumbleEffect;
     use gr_realization_api::{
         ControllerId, EvdevEvent, ForceFeedbackEffect, NativeControllerRealization,
         NativeDeviceIdentity, NativeEvdevRealization, NativeProviderSession, ProviderError,
@@ -794,8 +797,6 @@ mod seam_tests {
         ProviderReverseEvent, ProviderReverseEventSink, RawReverseEvent, RealizationSelection,
         RealizationSessionId, RealizationTarget,
     };
-    #[cfg(target_os = "linux")]
-    use gr_realization_api::RumbleEffect;
     use std::collections::{HashSet, VecDeque};
     use std::sync::{Arc, Mutex};
 
@@ -1093,6 +1094,7 @@ mod linux_io {
         EvdevEvent, NativeEvdevRealization, ProviderError, ProviderReverseEventSink,
         RealizationSessionId,
     };
+    use std::collections::HashMap;
     use std::fs::File;
     #[derive(Clone, Copy)]
     pub struct FfUpload;

@@ -644,7 +644,9 @@ pub mod provider_support {
     #[cfg(test)]
     mod tests {
         use super::{basic_diagnostics, map_device_node_error};
-        use crate::{ProviderDiagnostics, ProviderPreflightError, ProviderState, RealizationTarget};
+        use crate::{
+            ProviderDiagnostics, ProviderPreflightError, ProviderState, RealizationTarget,
+        };
         use std::io::{Error, ErrorKind};
 
         #[test]

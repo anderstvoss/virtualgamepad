@@ -1,13 +1,13 @@
 //! Logical HID adapter; owns request IDs and kernel framing, never report meaning.
 use super::LinuxUhidProvider;
+use gr_hid::{
+    Command, Delivery, Error, HostEvent, Lifecycle, Readiness, Reply, ReplyError, Report,
+    ReportType, Request, RequestId, RequestKind, Transport,
+};
 use gr_realization_api::{
     EventReadiness, NativeControllerRealization, NativeProviderFactory, NativeProviderSession,
     ProviderDiagnostics, ProviderError, ProviderFrame, ProviderOpenRequest, RawReverseEvent,
     RealizationSessionId,
-};
-use gr_hid::{
-    Command, Delivery, Error, HostEvent, Lifecycle, Readiness, Reply, ReplyError, Report,
-    ReportType, Request, RequestId, RequestKind, Transport,
 };
 
 pub struct HidTransport {
