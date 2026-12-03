@@ -337,12 +337,26 @@ class Synchronizer:
             self.sleep(max(0, .05 - (time.monotonic() - start)))
         return observed, False, first_change, count
 
-    def sample(self, index, control, value, region=None):
+    def recover_numeric_neutral(self, region):
+        ack = self.probe.request("neutral")
+        candidate = None
+        for _ in range(5):
+            self.sleep(.1)
+            candidate = self.desktop.capture()
+            try:
+                if self.desktop.read_number(candidate, region) == 0:
+                    return candidate, True, monotonic(), ack
+            except Uncertain:
+                continue
+        return candidate, False, None, ack
+
+    def sample(self, index, control, value, region=None, numeric=False):
         expected_active = value not in (False, 0)
         self.last = (None, None)
         base = active = neutral = ack = neutral_ack = None
         result = step_result("inconclusive", "sample unavailable")
         first_change = restored_at = None
+        retried = False
         try:
             base = self.desktop.capture()
             ack = self.probe.request("set", controls={control:value})
@@ -354,6 +368,9 @@ class Synchronizer:
             finally:
                 neutral_ack = self.probe.request("neutral")
             neutral, restored, restored_at, _ = self._wait(base, region, False, time.monotonic()+1.5)
+            if not restored and numeric and region:
+                retried = True
+                neutral, restored, restored_at, neutral_ack = self.recover_numeric_neutral(region)
             self.last = (base, active or neutral)
             if not restored:
                 result.update(verdict="inconclusive", reason="neutral recovery unverified", terminal=True)
@@ -373,6 +390,7 @@ class Synchronizer:
             result = step_result("inconclusive", str(error), terminal=True)
             return result
         finally:
+            result["neutral_retry"] = retried
             result["frames"] = {"neutral": self._record_frame(index, "baseline", base),
                                 "active": self._record_frame(index, "active", active or neutral),
                                 "released": self._record_frame(index, "neutral", neutral)}
@@ -723,7 +741,7 @@ def execute_row(row, args):
             for index, value in enumerate(levels):
                 step_id = f"{control}-{index}"
                 if kind == "trigger":
-                    reading = sync.sample(step_id, control, value, region)
+                    reading = sync.sample(step_id, control, value, region, numeric=True)
                     if reading["verdict"] in {"verified", "no-change"} and region:
                         _, active = sync.last
                         try:

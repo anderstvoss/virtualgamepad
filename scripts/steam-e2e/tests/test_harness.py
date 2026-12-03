@@ -122,6 +122,29 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(result["verdict"],"inconclusive")
         self.assertTrue(result["terminal"])
 
+    def test_numeric_neutral_recovery_recommits_and_checks_zero(self):
+        zero = frame()
+        full = frame(boxes=[(Rect(25, 20, 8, 9), 235)])
+
+        class Window:
+            def capture(self):
+                return zero if len(probe.commands) != 2 else full
+
+            def read_number(self, candidate, _):
+                return 0 if candidate == zero else 32767
+
+        probe = FakeProbe()
+        sync = Synchronizer(Window(), probe, None, sleeper=lambda _: None)
+        active_result = (full, True, 1, 2)
+        missed_release = (None, False, None, 2)
+        waits = iter((active_result, missed_release))
+        sync._wait = lambda *_: next(waits)
+        sample = sync.sample("RT", "RT", 100, Rect(25, 20, 8, 9), numeric=True)
+        self.assertEqual([name for name, _ in probe.commands], ["set", "neutral", "neutral"])
+        self.assertTrue(sample["neutral_retry"])
+        self.assertEqual(sample["verdict"], "verified")
+        self.assertEqual(sync.last, (zero, full))
+
     def test_tap_starts_capture_before_input_and_retains_pair_and_burst(self):
         class Window:
             def burst_capture(self):
