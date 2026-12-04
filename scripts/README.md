@@ -26,6 +26,7 @@ See [Alpha 2 polish cleanup](../docs/ALPHA2_POLISH_CLEANUP.md) for the operator 
 
 | Script | Purpose |
 |---|---|
+| [feature-matrix.py](feature-matrix.py) | Run `cargo clippy -D warnings` for every feature cell CI's all-features lint skips: `python3 scripts/feature-matrix.py`. `--list` prints the cells and their count without running them; `--fail-fast` and `--target-dir DIR` are optional. |
 | [deep-scan.sh](deep-scan.sh) | Full-history gitleaks across every branch and tag (`--log-opts=--all`). Run ad-hoc before publishing or merging anything that matters. The pre-commit and pre-push hooks only scan staged content and the current ref's history; this closes the un-merged-branch gap. |
 
 The deep scan requires `gitleaks` on PATH.

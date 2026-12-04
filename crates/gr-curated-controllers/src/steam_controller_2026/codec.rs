@@ -315,7 +315,11 @@ impl SteamProtocol {
         let mut next = self.outputs.clone();
         match b[0] {
             // hid-steam v7.3-rc1, lines 667–685: current request and documented historical length.
-            0xae if matches!(b[1], 0x15 | 0x16) && b[2] == 1 => self.query = Some(Query::Serial),
+            // steam-alpha2-ae-selector1-short-form / steam-alpha2-ae-virtual-length-rejection:
+            // selector 1 also accepts the observed short declared length.
+            0xae if matches!(b[1], 1 | 0x15 | 0x16) && b[2] == 1 => {
+                self.query = Some(Query::Serial);
+            }
             0x83 if b[1] == 0 => self.query = Some(Query::Attributes),
             // steam-d9-feature-response-framing: these exact two-byte SET
             // bodies completed successfully. No semantics or retained state

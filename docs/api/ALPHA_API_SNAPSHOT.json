@@ -1930,6 +1930,7 @@
           "declarations": [
             "pub struct DualSenseIdentity(/* private fields */);",
             "pub fn generate() -> Result<DualSenseIdentity, ProviderError>",
+            "pub fn derive(key: impl AsRef<[u8]>) -> DualSenseIdentity",
             "pub fn from_bytes(bytes: [u8; 6]) -> Result<DualSenseIdentity, ProviderError>",
             "pub const fn bytes(self) -> [u8; 6]"
           ],
@@ -2234,6 +2235,7 @@
           "declarations": [
             "pub struct DualShock4Identity(/* private fields */);",
             "pub fn generate() -> Result<DualShock4Identity, ProviderError>",
+            "pub fn derive(key: impl AsRef<[u8]>) -> DualShock4Identity",
             "pub fn from_bytes(bytes: [u8; 6]) -> Result<DualShock4Identity, ProviderError>",
             "pub const fn bytes(self) -> [u8; 6]"
           ],
@@ -3201,6 +3203,7 @@
             "pub struct SwitchProIdentity(/* private fields */);",
             "pub fn from_bytes(address: [u8; 6]) -> Result<SwitchProIdentity, ProviderError>",
             "pub fn generate() -> Result<SwitchProIdentity, ProviderError>",
+            "pub fn derive(key: impl AsRef<[u8]>) -> SwitchProIdentity",
             "pub const fn bytes(self) -> [u8; 6]"
           ],
           "traits": [
@@ -6213,6 +6216,7 @@
           "declarations": [
             "pub struct DualSenseIdentity(/* private fields */);",
             "pub fn generate() -> Result<DualSenseIdentity, ProviderError>",
+            "pub fn derive(key: impl AsRef<[u8]>) -> DualSenseIdentity",
             "pub fn from_bytes(bytes: [u8; 6]) -> Result<DualSenseIdentity, ProviderError>",
             "pub const fn bytes(self) -> [u8; 6]"
           ],
@@ -6517,6 +6521,7 @@
           "declarations": [
             "pub struct DualShock4Identity(/* private fields */);",
             "pub fn generate() -> Result<DualShock4Identity, ProviderError>",
+            "pub fn derive(key: impl AsRef<[u8]>) -> DualShock4Identity",
             "pub fn from_bytes(bytes: [u8; 6]) -> Result<DualShock4Identity, ProviderError>",
             "pub const fn bytes(self) -> [u8; 6]"
           ],
@@ -7484,6 +7489,7 @@
             "pub struct SwitchProIdentity(/* private fields */);",
             "pub fn from_bytes(address: [u8; 6]) -> Result<SwitchProIdentity, ProviderError>",
             "pub fn generate() -> Result<SwitchProIdentity, ProviderError>",
+            "pub fn derive(key: impl AsRef<[u8]>) -> SwitchProIdentity",
             "pub const fn bytes(self) -> [u8; 6]"
           ],
           "traits": [
