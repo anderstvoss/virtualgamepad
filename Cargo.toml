@@ -72,6 +72,7 @@ audio-pipewire = ["gr-root-audio/audio-pipewire"]
 audio-usbip = ["gr-root-audio/audio-usbip"]
 
 [dev-dependencies]
+serde_json = "1"
 gr-root-audio = { path = "crates/gr-root-audio", version = "0.1", features = ["test-support"] }
 gr-curated-controllers = { path = "crates/gr-curated-controllers", version = "0.1", features = ["test-support"] }
 
@@ -106,3 +107,7 @@ alsa = "0.12.1"
 
 gr-audio-worker = { path = "crates/gr-audio-worker", version = "0.1" }
 gr-privileged-broker = { path = "crates/gr-privileged-broker", version = "0.1" }
+
+[[example]]
+name = "host_output_monitor"
+test = true

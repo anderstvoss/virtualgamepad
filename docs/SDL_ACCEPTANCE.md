@@ -114,6 +114,25 @@ Use the actual private SDL prefix in place of `<shortrev>`. The test refuses to
 send contacts if the opt-in is absent or any created event node lacks the
 process-owned seat and libinput-ignore properties.
 
+## Steam type-147 controller listing
+
+On Steam build `1794536281`, Steam can discover a virtual controller through
+HIDAPI while the Connected Controllers UI stays empty. The webhelper logs
+a type-147 decode error. For a captured Bluetooth DualSense, Steam sent a
+malformed Boolean for `use_gyro_sw_biases`. The source of that value inside
+Steam is unconfirmed.
+
+For a new Bluetooth DualSense slot, use a Steam launch that lists it and run
+Steam's gyro calibration while the pad reports stationary motion. Save the
+caller's `DualSenseIdentity` per slot and supply it again at creation. In
+the observed bad launch, the calibrated identity listed with zero type-147
+errors while fresh identities failed before and after it. If a fresh identity
+is needed, relaunch Steam until the listing preflight passes.
+
+Verify Connected Controllers at 3 and 15 seconds and require zero new
+type-147 log lines before accepting a Steam UI result.
+[Investigation and paired test](https://github.com/anderstvoss/virtualgamepad/issues/507)
+
 ## Steam physical/virtual A/B
 
 With Steam running and its `console_log.txt` available, run the opt-in virtual

@@ -1,0 +1,11 @@
+[
+  {"id": "smoke","family": "xbox-series","realization": "uinput","names": ["Xbox Series Controller","Xbox Series X Controller"],"profile": "normal","expected_creation": "created","stimulus": "individual"},
+  {"id": "gate-a","family": "xbox-series","realization": "bluetooth","driver": "microsoft","input_lab": true,"audit_drops": true,"names": ["Xbox Series X Controller"],"profile": "input-lab","expected_creation": "created","stimulus": "individual"},
+  {"id": "gate-b","family": "xbox-series","realization": "bluetooth","driver": "xpadneo","audit_drops": true,"names": ["Xbox 360 Controller"],"profile": "normal","expected_creation": "created","stimulus": "individual"},
+  {"id": "dualsense-bt", "stable_identity": true,"record_ids": true,"family": "dualsense","realization": "bluetooth","driver": "playstation","audit_drops": true,"names": ["DualSense Wireless Controller"],"profile": "normal","expected_creation": "created","stimulus": "individual"},
+  {"id": "switch-pro-bt", "stable_identity": true,"record_ids": true,"family": "switch-pro","realization": "bluetooth","driver": "nintendo","audit_drops": true,"names": ["Nintendo Switch Pro Controller"],"profile": "normal","expected_creation": "created","stimulus": "individual"},
+  {"id": "dualsense-usb", "stable_identity": true, "family": "dualsense", "realization": "usb", "names": ["DualSense Wireless Controller"], "profile": "normal", "expected_creation": "created", "stimulus": "listing"},
+  {"id": "dualshock4-usb", "stable_identity": true, "family": "dualshock4", "realization": "usb", "names": ["PS4 Controller", "PlayStation 4 Controller", "DualShock 4"], "profile": "normal", "expected_creation": "created", "stimulus": "listing"},
+  {"id": "dualshock4-bt", "stable_identity": true, "family": "dualshock4", "realization": "bluetooth", "names": ["PS4 Controller", "PlayStation 4 Controller", "DualShock 4"], "profile": "normal", "expected_creation": "created", "stimulus": "listing"},
+  {"id": "wii-uinput","record_ids": true,"family": "wii-remote","realization": "uinput","names": ["Nintendo Wii Remote"],"ocr_aliases": {"Nintendo Wii Remote": ["Nintendo Wil Remote"]},"profile": "normal","expected_creation": "created","stimulus": "native-wii"}
+]
