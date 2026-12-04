@@ -4,6 +4,7 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -12,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from desktop import Desktop, Gate, exact_label, identity_box, stable_foreground
 from harness import (
     Attempts, Synchronizer, calibration_region, checkpoint_calibration, classify_ping, inspect_owned,
-    layout_key, load_regions, measure, owned_event_nodes, stable_dualsense_identity,
+    execute_listing_row, layout_key, listing_name, load_regions, measure, owned_event_nodes, probe_creation, stable_row_identity,
 )
 from vision import Frame, Rect, Uncertain, changed, numeric_region, numeric_value, stick_delta, trigger_fill, trigger_track
 
@@ -32,13 +33,69 @@ class StableIdentityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             scratch = Path(directory)
             with patch("harness.secrets.token_bytes", side_effect=[b"\x00abcde", b"\x01fghij"]) as rng:
-                first = stable_dualsense_identity(scratch, "dualsense-bt")
-                self.assertEqual(stable_dualsense_identity(scratch, "dualsense-bt"), first)
-                other = stable_dualsense_identity(scratch, "second-dualsense-bt")
+                first = stable_row_identity(scratch, "dualsense-bt")
+                self.assertEqual(stable_row_identity(scratch, "dualsense-bt"), first)
+                other = stable_row_identity(scratch, "second-dualsense-bt")
             self.assertNotEqual(first, other)
             self.assertEqual(rng.call_count, 2)
             self.assertEqual(first[0] & 3, 2)
             self.assertEqual((scratch / "identities/dualsense-bt.bin").stat().st_mode & 0o777, 0o600)
+
+    def test_manifest_stable_identity_is_scoped_to_the_row(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            rows = [
+                {"id": "usb", "family": "dualshock4", "realization": "usb", "stable_identity": True},
+                {"id": "bt", "family": "dualshock4", "realization": "bluetooth", "stable_identity": True},
+            ]
+            with patch("harness.secrets.token_bytes", side_effect=[b"\x00abcde", b"\x01fghij"]):
+                usb = probe_creation(rows[0], scratch)
+                bluetooth = probe_creation(rows[1], scratch)
+            self.assertEqual(probe_creation(rows[0], scratch), usb)
+            self.assertNotEqual(usb["identity"], bluetooth["identity"])
+            self.assertNotIn("identity", probe_creation(
+                {"family": "xbox-series", "realization": "uinput"}, scratch
+            ))
+
+    def test_priming_uses_default_idle_then_closes_without_desktop_control(self):
+        row = {"id": "dualshock4-bt", "family": "dualshock4", "realization": "bluetooth",
+               "stable_identity": True, "names": ["PS4 Controller"], "stimulus": "listing"}
+        args = SimpleNamespace(prime_identity=True, resume=False, activate_steam=False)
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            attempt = scratch / "attempt"
+            attempt.mkdir()
+            with (patch("harness.SCRATCH", scratch),
+                  patch("harness.Attempts") as attempts,
+                  patch("harness.Probe") as probe,
+                  patch("harness.Desktop") as desktop,
+                  patch("harness.probe_command", return_value=["probe"]),
+                  patch("harness.subprocess.run", return_value=SimpleNamespace(returncode=0)),
+                  patch("harness.wait_removed", return_value=True),
+                  patch("harness.time.monotonic", return_value=10),
+                  patch("harness.time.sleep") as sleep,
+                  patch("builtins.print")):
+                attempts.return_value.begin.return_value = attempt
+                instance = probe.return_value
+                instance.request.return_value = {"detail": {"owned_labels": ["test-label"]}}
+                instance.process.poll.return_value = None
+                instance.finish.return_value = (0, 2, [])
+                self.assertEqual(execute_listing_row(row, args), 0)
+                self.assertEqual([call.args[0] for call in instance.request.call_args_list],
+                                 ["create", "neutral"])
+                sleep.assert_called_once_with(5)
+                instance.finish.assert_called_once()
+                desktop.assert_not_called()
+            receipt = json.loads((attempt / "result.json").read_text())
+            self.assertEqual(receipt["status"], "primed")
+            self.assertTrue(receipt["cleanup"]["owned_removed"])
+
+    def test_listing_name_requires_a_unique_match(self):
+        row = {"names": ["PS4 Controller"]}
+        text = [("Ps4", Rect(300, 221, 14, 9)), ("Controller", Rect(320, 221, 43, 9))]
+        self.assertEqual(listing_name([[("Controller", Rect(1, 1, 35, 8))], text], row), "PS4 Controller")
+        self.assertIsNone(listing_name([text, text], row))
+        self.assertIsNone(listing_name([], row))
 
     def test_invalid_saved_identity_is_not_replaced(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -47,8 +104,8 @@ class StableIdentityTests(unittest.TestCase):
             path.parent.mkdir()
             path.write_bytes(b"bad")
             path.chmod(0o600)
-            with self.assertRaisesRegex(Uncertain, "invalid saved DualSense identity"):
-                stable_dualsense_identity(scratch, "dualsense-bt")
+            with self.assertRaisesRegex(Uncertain, "invalid saved controller identity"):
+                stable_row_identity(scratch, "dualsense-bt")
             self.assertEqual(path.read_bytes(), b"bad")
 
 

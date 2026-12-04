@@ -703,7 +703,7 @@ def harness_version():
     return digest.hexdigest()
 
 
-def stable_dualsense_identity(scratch, row_id):
+def stable_row_identity(scratch, row_id):
     directory = scratch / "identities"
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = directory / f"{row_id}.bin"
@@ -725,8 +725,110 @@ def stable_dualsense_identity(scratch, row_id):
     if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
         raise Uncertain("controller identity file must be private")
     if len(value) != 6 or value[0] & 0x03 != 0x02:
-        raise Uncertain("invalid saved DualSense identity")
+        raise Uncertain("invalid saved controller identity")
     return list(value)
+
+
+def probe_creation(row, scratch):
+    creation = {"family": row["family"], "realization": row["realization"]}
+    if row.get("stable_identity"):
+        creation["identity"] = stable_row_identity(scratch, row["id"])
+    return creation
+
+
+def listing_name(lines, row):
+    folded = [[(word.casefold(), bounds) for word, bounds in line] for line in lines]
+    for name in row["names"]:
+        spellings = [name, *row.get("ocr_aliases", {}).get(name, [])]
+        try:
+            identity_box(folded, [spelling.casefold() for spelling in spellings])
+        except Uncertain:
+            continue
+        return name
+    return None
+
+
+def record_listing(desktop, probe, row, attempt, started, log, offset, result):
+    result["listing_frames"] = {}
+    for second in (3, 15):
+        time.sleep(max(0, started + second - time.monotonic()))
+        if probe.process.poll() is not None:
+            raise Uncertain("probe exited during listing")
+        frame = desktop.capture()
+        lines = desktop.ocr(frame)
+        exact_label(lines, "Connected Controllers")
+        path = attempt / f"listing-{second}s.ppm"
+        path.write_bytes(frame.ppm_bytes())
+        result["listing_frames"][str(second)] = {"path": path.name,
+                                                  "ocr_name": listing_name(lines, row)}
+    with log.open("rb") as stream:
+        current = os.fstat(stream.fileno())
+        if current.st_ino != offset.st_ino or current.st_size < offset.st_size:
+            raise Uncertain("Steam webhelper log rotated during listing")
+        stream.seek(offset.st_size)
+        result["type147"] = sum(bool(re.search(rb"message body of type 147\b", line))
+                                for line in stream)
+    if result["type147"] or not all(frame["ocr_name"]
+                                   for frame in result["listing_frames"].values()):
+        raise Uncertain("listing preflight failed")
+    result["listing"] = result["listing_frames"]["15"]["ocr_name"]
+
+
+def execute_listing_row(row, args):
+    prime = args.prime_identity
+    attempt = Attempts(SCRATCH / "attempts").begin(row["id"], args.resume and not prime)
+    if attempt is None:
+        print(f"Skipping completed row {row['id']}")
+        return 0
+    result = {"row": row["id"], "fixture": row, "steps": [], "status": "interrupted",
+              "operation": "prime-identity" if prime else "listing"}
+    labels = []
+    probe = desktop = None
+    gate = Gate(SCRATCH / "STOP")
+    log = Path.home() / ".local/share/Steam/logs/webhelper_js.txt"
+    try:
+        if not gate.ready():
+            raise Uncertain("identity row stopped before creation")
+        if prime:
+            if subprocess.run(["pgrep", "-x", "steam"], stdout=subprocess.DEVNULL).returncode:
+                raise Uncertain("Steam must be running before priming an identity")
+        else:
+            offset = log.stat()
+            desktop = Desktop(SCRATCH / "xtest", gate, SCRATCH, attempt)
+            desktop.select(args.activate_steam)
+            exact_label(desktop.ocr(desktop.capture()), "Connected Controllers")
+        env = os.environ.copy()
+        env.pop("VIRTUALGAMEPAD_INPUT_LAB", None)
+        probe = Probe(probe_command(row, attempt), env, attempt / "probe.stderr")
+        request = probe_creation(row, SCRATCH)
+        detail = probe.request("create", **request)["detail"]
+        started = time.monotonic()
+        labels = detail["owned_labels"]
+        if not labels:
+            raise Uncertain("controller ownership label unavailable")
+        save_json(attempt / "owner.json", {"labels": labels})
+        probe.request("neutral")
+        if prime:
+            time.sleep(max(0, started + 5 - time.monotonic()))
+            if probe.process.poll() is not None or not gate.ready():
+                raise Uncertain("identity priming was interrupted")
+            result["status"] = "primed"
+        else:
+            record_listing(desktop, probe, row, attempt, started, log, offset, result)
+            result["status"] = "completed"
+    except (Uncertain, OSError) as error:
+        result["error"] = str(error)
+    finally:
+        exit_code, close_count, errors = probe.finish() if probe else (None, 0, [])
+        if desktop:
+            desktop.close()
+        result["cleanup"] = {"exit": exit_code, "close_twice": close_count == 2,
+                             "owned_removed": bool(labels) and wait_removed(labels),
+                             "errors": errors}
+        save_json(attempt / "result.json", result)
+        print(attempt)
+    return int(result["status"] not in {"completed", "primed"} or close_count != 2 or
+               bool(errors) or exit_code != 0 or not result["cleanup"]["owned_removed"])
 
 
 def execute_row(row, args):
@@ -771,16 +873,15 @@ def execute_row(row, args):
         if row["profile"] == "input-lab":
             env["VIRTUALGAMEPAD_INPUT_LAB"] = "1"
         probe = Probe(probe_command(row,attempt),env,attempt/"probe.stderr")
-        creation = {"family": row["family"], "realization": row["realization"]}
-        if row["family"] == "dualsense" and row["realization"] == "bluetooth":
-            creation["identity"] = stable_dualsense_identity(SCRATCH, row["id"])
+        creation = probe_creation(row, SCRATCH)
+        if row.get("stable_identity"):
             result["identity_mode"] = "stable-per-row"
         created = probe.request("create", **creation)["detail"]
         labels = created["owned_labels"]
         if not labels:
             raise Uncertain("public API supplied no controller ownership label")
         save_json(attempt/"owner.json",{"labels":labels})
-        probe.request("rest-motion" if args.calibrate_gyro else "neutral")
+        probe.request("neutral")
         if row.get("driver"):
             deadline = time.monotonic()+5
             while time.monotonic() < deadline:
@@ -795,16 +896,11 @@ def execute_row(row, args):
         if row.get("record_ids"):
             result["host_ids"] = host_ids(labels)
         if args.await_ready:
-            if args.calibrate_gyro:
-                print("Resting motion is active. Calibrate the pad in Steam, return to Controller settings, then type ready.", flush=True)
-            else:
-                print("Controller created and binding checked. Waiting for ready.", flush=True)
+            print("Controller created and binding checked. Waiting for ready.", flush=True)
             while not gate.ready() and not gate.stop.exists() and probe.process.poll() is None:
                 time.sleep(.1)
         if not gate.ready():
             raise Uncertain("desktop control paused or stopped")
-        if args.calibrate_gyro:
-            probe.request("neutral")
         desktop = Desktop(SCRATCH/"xtest",gate,SCRATCH,attempt)
         if args.await_ready:
             desktop.await_settings_foreground(lambda: probe.process.poll() is None, timeout=45)
@@ -967,7 +1063,8 @@ def main():
     start = parser.add_mutually_exclusive_group()
     start.add_argument("--start-paused",action="store_true")
     start.add_argument("--await-ready", action="store_true")
-    parser.add_argument("--calibrate-gyro", action="store_true")
+    parser.add_argument("--prime-identity", "--calibrate-gyro", action="store_true",
+                        help="connect the row's stable identity for five seconds and disconnect")
     parser.add_argument("--manual-navigation",action="store_true")
     parser.add_argument("--calibration-map", type=Path)
     trigger_options = parser.add_mutually_exclusive_group()
@@ -978,13 +1075,15 @@ def main():
         report((SCRATCH/"attempts").glob("*/result.json"),detailed=True)
         return 0
     manifest = {row["id"]:row for row in json.loads((HERE/"rows.json").read_text())}
-    if args.row not in manifest or not args.steam_build or not args.allow_pointer:
-        parser.error("a manifest row, --steam-build, and an explicit --allow-pointer are required")
+    if args.row not in manifest or not args.steam_build:
+        parser.error("a manifest row and --steam-build are required")
     row = manifest[args.row]
-    if args.calibrate_gyro and not (
-        args.await_ready and row["family"] == "dualsense" and row["realization"] == "bluetooth"
-    ):
-        parser.error("--calibrate-gyro requires --await-ready and a DualSense Bluetooth row")
+    if args.prime_identity and not row.get("stable_identity"):
+        parser.error("--prime-identity requires a stable-identity row")
+    if args.prime_identity or row["stimulus"] == "listing":
+        return execute_listing_row(row, args)
+    if not args.allow_pointer:
+        parser.error("an explicit --allow-pointer is required for tester rows")
     return execute_row(row,args)
 
 

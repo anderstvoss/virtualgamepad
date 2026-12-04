@@ -63,28 +63,30 @@ Selected UHID rows use optional GDB instrumentation to read the internal drop co
 from a debug build. That instrumentation reports the count only. The
 public root diagnostics do not export the count.
 
-## Keep the DualSense Bluetooth identity calibrated
+## Prime a stable Steam controller identity
 
-Steam build `1794536281` can omit a fresh virtual DualSense from Connected
-Controllers while logging a type-147 decoding error. A calibrated identity
-listed in the same Steam launch that failed with two fresh identities.
-The harness now keeps a private, locally generated identity per DualSense
-Bluetooth row in `target/steam-e2e/identities/`. Back up that directory if
-you want to preserve the association with Steam's per-device calibration.
-Keep those files private.
+Steam build `1794536281` can omit a newly seen DualSense, DualShock 4, or
+Switch Pro from Connected Controllers and log a type-147 decoding error.
+One five-second connection and disconnect let Steam create the basic gyro
+record. Reusing that identity let the affected pads list in a bad launch.
+See [the investigation](https://github.com/anderstvoss/virtualgamepad/issues/511).
 
-In a Steam launch where the row lists, start the row once with both
-`--await-ready` and `--calibrate-gyro`. While the harness waits, it presents
-stationary motion with gravity on one axis. Open that pad's calibration
-controls in Steam's Controller settings and run Steam's gyro calibration.
-After it completes, return to Controller settings, type `ready`, and complete
-the normal row handoff. Later runs reuse that identity without the calibration
-flag. If the row is missing before calibration, try a normal Steam relaunch
-and verify Connected Controllers again before proceeding.
+The affected native HID rows keep private identities by row under
+`target/steam-e2e/identities/`. With Steam running, prime a new row once:
 
-For a listing preflight, check Connected Controllers at 3 and 15 seconds and
-require zero new type-147 errors. The calibration evidence applies to
-DualSense Bluetooth. See [the investigation](https://github.com/anderstvoss/virtualgamepad/issues/507).
+```sh
+python3 scripts/steam-e2e/harness.py dualsense-bt --steam-build YOUR_BUILD --prime-identity
+```
+
+Priming connects the device at default idle for five seconds and waits for
+cleanup. Then run the row normally with the same scratch directory. Use the
+listing preflight at 3 and 15 seconds and require zero new type-147 errors.
+If priming and reconnecting fails, relaunch Steam normally and repeat the
+preflight. Keep the identity files private.
+
+The `dualsense-usb`, `dualshock4-usb`, and `dualshock4-bt` rows check
+listing without entering Steam's input tester. Bring the Controller page
+to the foreground before running them, and review both saved frames.
 
 ## Review a row
 

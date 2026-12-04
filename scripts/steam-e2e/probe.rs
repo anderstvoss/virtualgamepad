@@ -9,12 +9,13 @@ use std::{
 use virtualgamepad::{
     ControllerStatus, CreationOptions, DigitalControlUpdate, DpadDirection, DualSenseAxis,
     DualSenseControl, DualSenseController, DualSenseHostCommand, DualSenseIdentity,
-    DualSenseOptions, DualSenseTrigger, FaceButton, HostForceFeedbackCommand, HostOutputCommand,
-    HostOutputCursor, HostOutputKind, HostOutputRead, HostOutputReadError, MotionSample,
-    RealizationId, SwitchProAxis, SwitchProControl, SwitchProController, SwitchProOptions,
-    WiiRemoteButton, WiiRemoteController, WiiRemoteHostCommand, WiiRemoteOptions,
-    XboxSeriesBluetoothRumble, XboxSeriesButton, XboxSeriesController, XboxSeriesInputs,
-    XboxSeriesOptions, create_dualsense, create_switch_pro, create_wii_remote, create_xbox_series,
+    DualSenseOptions, DualSenseTrigger, DualShock4Controller, DualShock4Identity,
+    DualShock4Options, FaceButton, HostForceFeedbackCommand, HostOutputCommand, HostOutputCursor,
+    HostOutputKind, HostOutputRead, HostOutputReadError, RealizationId, SwitchProAxis,
+    SwitchProControl, SwitchProController, SwitchProIdentity, SwitchProOptions, WiiRemoteButton,
+    WiiRemoteController, WiiRemoteHostCommand, WiiRemoteOptions, XboxSeriesBluetoothRumble,
+    XboxSeriesButton, XboxSeriesController, XboxSeriesInputs, XboxSeriesOptions, create_dualsense,
+    create_dualshock4, create_switch_pro, create_wii_remote, create_xbox_series,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -24,6 +25,7 @@ macro_rules! each_pad {
         match $value {
             Pad::Xbox($pad) => $body,
             Pad::Sony($pad) => $body,
+            Pad::Ds4($pad) => $body,
             Pad::Switch($pad) => $body,
             Pad::Wii($pad) => $body,
         }
@@ -33,6 +35,7 @@ macro_rules! each_pad {
 enum Pad {
     Xbox(Box<XboxSeriesController>),
     Sony(Box<DualSenseController>),
+    Ds4(Box<DualShock4Controller>),
     Switch(Box<SwitchProController>),
     Wii(Box<WiiRemoteController>),
 }
@@ -42,10 +45,14 @@ impl Pad {
         let target = match realization {
             "uinput" => RealizationId::LINUX_UINPUT,
             "bluetooth" => RealizationId::LINUX_UHID_BLUETOOTH,
+            "usb" => RealizationId::LINUX_UHID_USB,
             _ => return Err("unsupported realization".into()),
         };
-        if identity.is_some() && (family != "dualsense" || realization != "bluetooth") {
-            return Err("stable identity requires a Bluetooth DualSense".into());
+        if identity.is_some()
+            && (!matches!(family, "dualsense" | "dualshock4" | "switch-pro")
+                || realization == "uinput")
+        {
+            return Err("stable identity requires a supported native HID family".into());
         }
         let options = CreationOptions::new(target);
         Ok(match family {
@@ -61,10 +68,22 @@ impl Pad {
                 }
                 Self::Sony(Box::new(create_dualsense(options, family_options)?))
             }
-            "switch-pro" => Self::Switch(Box::new(create_switch_pro(
-                options,
-                SwitchProOptions::default(),
-            )?)),
+            "dualshock4" => {
+                let mut family_options = DualShock4Options::default();
+                if let Some(identity) = identity {
+                    family_options =
+                        family_options.with_identity(DualShock4Identity::from_bytes(identity)?);
+                }
+                Self::Ds4(Box::new(create_dualshock4(options, family_options)?))
+            }
+            "switch-pro" => {
+                let mut family_options = SwitchProOptions::default();
+                if let Some(identity) = identity {
+                    family_options =
+                        family_options.with_identity(SwitchProIdentity::from_bytes(identity)?);
+                }
+                Self::Switch(Box::new(create_switch_pro(options, family_options)?))
+            }
             "wii-remote" => Self::Wii(Box::new(create_wii_remote(
                 options,
                 WiiRemoteOptions::default(),
@@ -159,6 +178,7 @@ impl Pad {
                     pad.set_left_stick(x, y)?;
                 }
             }
+            Self::Ds4(_) => return Err("DualShock 4 row only checks listing".into()),
             Self::Wii(_) => return Err("Wii uinput has no stick or trigger".into()),
         }
         Ok(())
@@ -209,6 +229,7 @@ impl Pad {
                 },
                 pressed,
             )?,
+            Self::Ds4(_) => return Err("DualShock 4 row only checks listing".into()),
             Self::Wii(pad) => pad.set_button(
                 match key {
                     "A" => WiiRemoteButton::A,
@@ -249,6 +270,7 @@ impl Pad {
             Self::Sony(pad) => emit!(pad, |r: DualSenseHostCommand| {
                 motors(r.left_motor, r.right_motor)
             }),
+            Self::Ds4(_) => Ok(()),
             Self::Switch(pad) => emit!(pad, |_| None),
             Self::Wii(pad) => emit!(pad, |r: WiiRemoteHostCommand| Some(r.rumble)),
         }
@@ -346,7 +368,6 @@ struct Session {
     pad: Pad,
     cursor: Option<HostOutputCursor>,
     closed: bool,
-    rest_motion: bool,
 }
 
 impl Session {
@@ -391,7 +412,6 @@ fn command(session: &mut Option<Session>, request: &Value) -> Result<Value> {
             pad,
             cursor,
             closed: false,
-            rest_motion: false,
         });
         return Ok(json!({"owned_labels":labels,"journal":cursor.is_some()}));
     }
@@ -410,14 +430,7 @@ fn command(session: &mut Option<Session>, request: &Value) -> Result<Value> {
     }
     match operation {
         "set" => session.pad.set(&request["controls"])?,
-        "rest-motion" => {
-            if !matches!(session.pad, Pad::Sony(_)) {
-                return Err("resting motion requires a DualSense".into());
-            }
-            session.rest_motion = true;
-        }
         "neutral" => {
-            session.rest_motion = false;
             each_pad!(&mut session.pad, pad => pad.neutralize())?;
             each_pad!(&mut session.pad, pad => pad.commit())?;
         }
@@ -448,24 +461,9 @@ fn execute() -> Result<()> {
         }
     });
     let mut session: Option<Session> = None;
-    let mut motion_tick = 0_usize;
-    let mut next_motion = Instant::now();
-    let noise = [-2_i16, 1, 0, -1, 2, 0, 1, -1];
     loop {
         if let Some(session) = &mut session {
             if !session.closed {
-                if session.rest_motion && Instant::now() >= next_motion {
-                    if let Pad::Sony(pad) = &mut session.pad {
-                        let n = noise[motion_tick % noise.len()];
-                        pad.set_motion(MotionSample {
-                            accelerometer: [n, -n, 8192 + n],
-                            gyroscope: [n / 2, 0, -n / 2],
-                        })?;
-                        pad.commit()?;
-                    }
-                    motion_tick += 1;
-                    next_motion = Instant::now() + Duration::from_millis(10);
-                }
                 each_pad!(&mut session.pad, pad => pad.service(&mut |_| {}))?;
                 if let Some(cursor) = &mut session.cursor {
                     session.pad.journal(cursor, started)?;
