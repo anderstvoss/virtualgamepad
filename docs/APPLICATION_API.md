@@ -141,9 +141,12 @@ See [typed haptic records](RUMBLE_RECORDS.md).
 TODO(alpha2-final): VG-2 journal family wiring and acceptance.
 
 Close is terminal and idempotent. Diagnostics remain available after closure,
-including cleanup failure and observation loss. Recreate a new controller instead
-of resetting/reopening a closed session. Host OPEN/CLOSE observations are distinct
-from library session lifetime.
+including cleanup failures and both loss counters. `diagnostics().dropped_writes()`
+counts malformed, unacknowledged host writes discarded by the provider without
+failing the session. `diagnostics().dropped_output_events()` counts optional
+application observations lost from the bounded output queue. Create a new controller
+for another session. Host OPEN/CLOSE observations are distinct from library session
+lifetime.
 
 ## Input transactions and error handling
 

@@ -529,7 +529,8 @@
         },
         "enum.HostForceFeedbackCommand.html": {
           "declarations": [
-            "#[non_exhaustive]pub enum HostForceFeedbackCommand { Upload { effect: RumbleEffect, }, Play { effect: RumbleEffect, repetitions: u32, }, Stop { effect: RumbleEffect, }, Erase { effect_id: u32, }, }"
+            "#[non_exhaustive]pub enum HostForceFeedbackCommand { Upload { effect: RumbleEffect, }, Play { effect: RumbleEffect, repetitions: u32, }, Stop { effect: RumbleEffect, }, Erase { effect_id: u32, }, }",
+            "pub fn playback_event(&self) -> Option<ForceFeedbackEvent>"
           ],
           "traits": [
             "impl Clone for HostForceFeedbackCommand",
@@ -580,7 +581,7 @@
         },
         "enum.HostHidPartialRejection.html": {
           "declarations": [
-            "#[non_exhaustive]pub enum HostHidPartialRejection { SwitchSubcommand { subcommand: u8, error: ReplyError, }, WiiSpeakerDataUnsupported, WiiMemoryWrite { result: u8, }, WiiMemoryRead { result: Option<u8>, }, }"
+            "#[non_exhaustive]pub enum HostHidPartialRejection { SwitchSubcommand { subcommand: u8, error: ReplyError, }, WiiSpeakerDataInvalid, WiiMemoryWrite { result: u8, }, WiiMemoryRead { result: Option<u8>, }, }"
           ],
           "traits": [
             "impl Clone for HostHidPartialRejection",
@@ -982,7 +983,8 @@
         },
         "enum.SwitchProHostCommand.html": {
           "declarations": [
-            "#[non_exhaustive]pub enum SwitchProHostCommand { UsbHandshake { command: u8, }, Rumble(SwitchProRumble), Subcommand { rumble: SwitchProRumble, operation: SwitchProHostSubcommand, }, }"
+            "#[non_exhaustive]pub enum SwitchProHostCommand { UsbHandshake { command: u8, }, Rumble(SwitchProRumble), Subcommand { rumble: SwitchProRumble, operation: SwitchProHostSubcommand, }, }",
+            "pub fn rumble(&self) -> Option<SwitchProRumble>"
           ],
           "traits": [
             "impl Clone for SwitchProHostCommand",
@@ -1136,7 +1138,7 @@
         },
         "enum.WiiRemoteHostOperation.html": {
           "declarations": [
-            "#[non_exhaustive]pub enum WiiRemoteHostOperation { Rumble, PlayerLeds { leds: [bool; 4], }, ReportMode { mode: u8, continuous: bool, }, Infrared { channel: u8, enabled: bool, }, SpeakerEnable { enabled: bool, }, SpeakerMute { muted: bool, }, RequestStatus, MemoryWrite { space: u8, slave: u8, address: u16, length: u8, }, MemoryRead { space: u8, slave: u8, address: u16, length: u16, }, }"
+            "#[non_exhaustive]pub enum WiiRemoteHostOperation { Rumble, PlayerLeds { leds: [bool; 4], }, ReportMode { mode: u8, continuous: bool, }, Infrared { channel: u8, enabled: bool, }, SpeakerEnable { enabled: bool, }, SpeakerMute { muted: bool, }, SpeakerConfiguration { configuration: WiiSpeakerConfiguration, }, SpeakerData { configuration: WiiSpeakerConfiguration, disposition: WiiSpeakerDataDisposition, enabled: bool, muted: bool, length: u8, samples: [i16; 40], sample_count: u8, }, RequestStatus, MemoryWrite { space: u8, slave: u8, address: u16, length: u8, }, MemoryRead { space: u8, slave: u8, address: u16, length: u16, }, }"
           ],
           "traits": [
             "impl Clone for WiiRemoteHostOperation",
@@ -1202,6 +1204,40 @@
             "impl Sync for WiiResourceDisposition",
             "impl Unpin for WiiResourceDisposition",
             "impl UnwindSafe for WiiResourceDisposition"
+          ]
+        },
+        "enum.WiiSpeakerDataDisposition.html": {
+          "declarations": [
+            "pub enum WiiSpeakerDataDisposition { Decoded, DecodedWhileDisabled, Muted, Empty, Oversized, Unconfigured, UnknownFormat, }"
+          ],
+          "traits": [
+            "impl Clone for WiiSpeakerDataDisposition",
+            "impl Copy for WiiSpeakerDataDisposition",
+            "impl Debug for WiiSpeakerDataDisposition",
+            "impl Eq for WiiSpeakerDataDisposition",
+            "impl PartialEq for WiiSpeakerDataDisposition",
+            "impl RefUnwindSafe for WiiSpeakerDataDisposition",
+            "impl Send for WiiSpeakerDataDisposition",
+            "impl Sync for WiiSpeakerDataDisposition",
+            "impl Unpin for WiiSpeakerDataDisposition",
+            "impl UnwindSafe for WiiSpeakerDataDisposition"
+          ]
+        },
+        "enum.WiiSpeakerFormat.html": {
+          "declarations": [
+            "pub enum WiiSpeakerFormat { YamahaAdpcm, SignedPcm8, Unknown(u8), }"
+          ],
+          "traits": [
+            "impl Clone for WiiSpeakerFormat",
+            "impl Copy for WiiSpeakerFormat",
+            "impl Debug for WiiSpeakerFormat",
+            "impl Eq for WiiSpeakerFormat",
+            "impl PartialEq for WiiSpeakerFormat",
+            "impl RefUnwindSafe for WiiSpeakerFormat",
+            "impl Send for WiiSpeakerFormat",
+            "impl Sync for WiiSpeakerFormat",
+            "impl Unpin for WiiSpeakerFormat",
+            "impl UnwindSafe for WiiSpeakerFormat"
           ]
         },
         "enum.Xbox360Control.html": {
@@ -1646,6 +1682,7 @@
             "pub const fn reverse_events_drained(&self) -> u64",
             "pub const fn write_failures(&self) -> u64",
             "pub const fn lifecycle_events(&self) -> u64",
+            "pub const fn dropped_writes(&self) -> u64",
             "pub const fn dropped_output_events(&self) -> u64",
             "pub fn last_error(&self) -> Option<&str>"
           ],
@@ -1873,7 +1910,8 @@
         },
         "struct.DualSenseHostCommand.html": {
           "declarations": [
-            "#[non_exhaustive]pub struct DualSenseHostCommand {Show 19 fields pub valid_flag0: u8, pub valid_flag1: u8, pub valid_flag2: u8, pub right_motor: Option<u8>, pub left_motor: Option<u8>, pub right_trigger_effect: [u8; 11], pub left_trigger_effect: [u8; 11], pub mute_button_led: Option<DualSenseMuteLed>, pub microphone_muted: Option<bool>, pub audio_path: Option<DualSenseAudioPath>, pub speaker_volume: Option<u8>, pub microphone_volume: Option<u8>, pub speaker_preamp: Option<u8>, pub led_brightness: u8, pub lightbar_setup: Option<u8>, pub release_leds: Option<bool>, pub player_leds: Option<u8>, pub player_led_instant: Option<bool>, pub lightbar_rgb: Option<[u8; 3]>, }"
+            "#[non_exhaustive]pub struct DualSenseHostCommand {Show 19 fields pub valid_flag0: u8, pub valid_flag1: u8, pub valid_flag2: u8, pub right_motor: Option<u8>, pub left_motor: Option<u8>, pub right_trigger_effect: [u8; 11], pub left_trigger_effect: [u8; 11], pub mute_button_led: Option<DualSenseMuteLed>, pub microphone_muted: Option<bool>, pub audio_path: Option<DualSenseAudioPath>, pub speaker_volume: Option<u8>, pub microphone_volume: Option<u8>, pub speaker_preamp: Option<u8>, pub led_brightness: u8, pub lightbar_setup: Option<u8>, pub release_leds: Option<bool>, pub player_leds: Option<u8>, pub player_led_instant: Option<bool>, pub lightbar_rgb: Option<[u8; 3]>, }",
+            "pub fn trigger_effects( &self, ) -> (DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate)"
           ],
           "traits": [
             "impl Clone for DualSenseHostCommand",
@@ -2437,7 +2475,8 @@
         "struct.HostHidReport.html": {
           "declarations": [
             "pub struct HostHidReport { pub submission: HostHidSubmission, pub report_type: ReportType, pub report_id: Option<u8>, /* private fields */ }",
-            "pub fn wire(&self) -> &[u8] \u24d8"
+            "pub fn wire(&self) -> &[u8] \u24d8",
+            "pub fn decode_payload<T>( &self, decoder: fn(Option<u8>, &[u8]) -> Option<T>, ) -> Option<T>"
           ],
           "traits": [
             "impl Clone for HostHidReport",
@@ -3846,6 +3885,23 @@
             "impl Sync for WiiRemoteStatus",
             "impl Unpin for WiiRemoteStatus",
             "impl UnwindSafe for WiiRemoteStatus"
+          ]
+        },
+        "struct.WiiSpeakerConfiguration.html": {
+          "declarations": [
+            "pub struct WiiSpeakerConfiguration { pub raw: [u8; 10], pub format: WiiSpeakerFormat, pub divisor: u16, pub sample_rate_hz: Option<u32>, pub volume: u8, }"
+          ],
+          "traits": [
+            "impl Clone for WiiSpeakerConfiguration",
+            "impl Copy for WiiSpeakerConfiguration",
+            "impl Debug for WiiSpeakerConfiguration",
+            "impl Eq for WiiSpeakerConfiguration",
+            "impl PartialEq for WiiSpeakerConfiguration",
+            "impl RefUnwindSafe for WiiSpeakerConfiguration",
+            "impl Send for WiiSpeakerConfiguration",
+            "impl Sync for WiiSpeakerConfiguration",
+            "impl Unpin for WiiSpeakerConfiguration",
+            "impl UnwindSafe for WiiSpeakerConfiguration"
           ]
         },
         "struct.Xbox360Axis.html": {
@@ -4756,7 +4812,8 @@
         },
         "enum.HostForceFeedbackCommand.html": {
           "declarations": [
-            "#[non_exhaustive]pub enum HostForceFeedbackCommand { Upload { effect: RumbleEffect, }, Play { effect: RumbleEffect, repetitions: u32, }, Stop { effect: RumbleEffect, }, Erase { effect_id: u32, }, }"
+            "#[non_exhaustive]pub enum HostForceFeedbackCommand { Upload { effect: RumbleEffect, }, Play { effect: RumbleEffect, repetitions: u32, }, Stop { effect: RumbleEffect, }, Erase { effect_id: u32, }, }",
+            "pub fn playback_event(&self) -> Option<ForceFeedbackEvent>"
           ],
           "traits": [
             "impl Clone for HostForceFeedbackCommand",
@@ -4807,7 +4864,7 @@
         },
         "enum.HostHidPartialRejection.html": {
           "declarations": [
-            "#[non_exhaustive]pub enum HostHidPartialRejection { SwitchSubcommand { subcommand: u8, error: ReplyError, }, WiiSpeakerDataUnsupported, WiiMemoryWrite { result: u8, }, WiiMemoryRead { result: Option<u8>, }, }"
+            "#[non_exhaustive]pub enum HostHidPartialRejection { SwitchSubcommand { subcommand: u8, error: ReplyError, }, WiiSpeakerDataInvalid, WiiMemoryWrite { result: u8, }, WiiMemoryRead { result: Option<u8>, }, }"
           ],
           "traits": [
             "impl Clone for HostHidPartialRejection",
@@ -5209,7 +5266,8 @@
         },
         "enum.SwitchProHostCommand.html": {
           "declarations": [
-            "#[non_exhaustive]pub enum SwitchProHostCommand { UsbHandshake { command: u8, }, Rumble(SwitchProRumble), Subcommand { rumble: SwitchProRumble, operation: SwitchProHostSubcommand, }, }"
+            "#[non_exhaustive]pub enum SwitchProHostCommand { UsbHandshake { command: u8, }, Rumble(SwitchProRumble), Subcommand { rumble: SwitchProRumble, operation: SwitchProHostSubcommand, }, }",
+            "pub fn rumble(&self) -> Option<SwitchProRumble>"
           ],
           "traits": [
             "impl Clone for SwitchProHostCommand",
@@ -5363,7 +5421,7 @@
         },
         "enum.WiiRemoteHostOperation.html": {
           "declarations": [
-            "#[non_exhaustive]pub enum WiiRemoteHostOperation { Rumble, PlayerLeds { leds: [bool; 4], }, ReportMode { mode: u8, continuous: bool, }, Infrared { channel: u8, enabled: bool, }, SpeakerEnable { enabled: bool, }, SpeakerMute { muted: bool, }, RequestStatus, MemoryWrite { space: u8, slave: u8, address: u16, length: u8, }, MemoryRead { space: u8, slave: u8, address: u16, length: u16, }, }"
+            "#[non_exhaustive]pub enum WiiRemoteHostOperation { Rumble, PlayerLeds { leds: [bool; 4], }, ReportMode { mode: u8, continuous: bool, }, Infrared { channel: u8, enabled: bool, }, SpeakerEnable { enabled: bool, }, SpeakerMute { muted: bool, }, SpeakerConfiguration { configuration: WiiSpeakerConfiguration, }, SpeakerData { configuration: WiiSpeakerConfiguration, disposition: WiiSpeakerDataDisposition, enabled: bool, muted: bool, length: u8, samples: [i16; 40], sample_count: u8, }, RequestStatus, MemoryWrite { space: u8, slave: u8, address: u16, length: u8, }, MemoryRead { space: u8, slave: u8, address: u16, length: u16, }, }"
           ],
           "traits": [
             "impl Clone for WiiRemoteHostOperation",
@@ -5429,6 +5487,40 @@
             "impl Sync for WiiResourceDisposition",
             "impl Unpin for WiiResourceDisposition",
             "impl UnwindSafe for WiiResourceDisposition"
+          ]
+        },
+        "enum.WiiSpeakerDataDisposition.html": {
+          "declarations": [
+            "pub enum WiiSpeakerDataDisposition { Decoded, DecodedWhileDisabled, Muted, Empty, Oversized, Unconfigured, UnknownFormat, }"
+          ],
+          "traits": [
+            "impl Clone for WiiSpeakerDataDisposition",
+            "impl Copy for WiiSpeakerDataDisposition",
+            "impl Debug for WiiSpeakerDataDisposition",
+            "impl Eq for WiiSpeakerDataDisposition",
+            "impl PartialEq for WiiSpeakerDataDisposition",
+            "impl RefUnwindSafe for WiiSpeakerDataDisposition",
+            "impl Send for WiiSpeakerDataDisposition",
+            "impl Sync for WiiSpeakerDataDisposition",
+            "impl Unpin for WiiSpeakerDataDisposition",
+            "impl UnwindSafe for WiiSpeakerDataDisposition"
+          ]
+        },
+        "enum.WiiSpeakerFormat.html": {
+          "declarations": [
+            "pub enum WiiSpeakerFormat { YamahaAdpcm, SignedPcm8, Unknown(u8), }"
+          ],
+          "traits": [
+            "impl Clone for WiiSpeakerFormat",
+            "impl Copy for WiiSpeakerFormat",
+            "impl Debug for WiiSpeakerFormat",
+            "impl Eq for WiiSpeakerFormat",
+            "impl PartialEq for WiiSpeakerFormat",
+            "impl RefUnwindSafe for WiiSpeakerFormat",
+            "impl Send for WiiSpeakerFormat",
+            "impl Sync for WiiSpeakerFormat",
+            "impl Unpin for WiiSpeakerFormat",
+            "impl UnwindSafe for WiiSpeakerFormat"
           ]
         },
         "enum.Xbox360Control.html": {
@@ -5873,6 +5965,7 @@
             "pub const fn reverse_events_drained(&self) -> u64",
             "pub const fn write_failures(&self) -> u64",
             "pub const fn lifecycle_events(&self) -> u64",
+            "pub const fn dropped_writes(&self) -> u64",
             "pub const fn dropped_output_events(&self) -> u64",
             "pub fn last_error(&self) -> Option<&str>"
           ],
@@ -6100,7 +6193,8 @@
         },
         "struct.DualSenseHostCommand.html": {
           "declarations": [
-            "#[non_exhaustive]pub struct DualSenseHostCommand {Show 19 fields pub valid_flag0: u8, pub valid_flag1: u8, pub valid_flag2: u8, pub right_motor: Option<u8>, pub left_motor: Option<u8>, pub right_trigger_effect: [u8; 11], pub left_trigger_effect: [u8; 11], pub mute_button_led: Option<DualSenseMuteLed>, pub microphone_muted: Option<bool>, pub audio_path: Option<DualSenseAudioPath>, pub speaker_volume: Option<u8>, pub microphone_volume: Option<u8>, pub speaker_preamp: Option<u8>, pub led_brightness: u8, pub lightbar_setup: Option<u8>, pub release_leds: Option<bool>, pub player_leds: Option<u8>, pub player_led_instant: Option<bool>, pub lightbar_rgb: Option<[u8; 3]>, }"
+            "#[non_exhaustive]pub struct DualSenseHostCommand {Show 19 fields pub valid_flag0: u8, pub valid_flag1: u8, pub valid_flag2: u8, pub right_motor: Option<u8>, pub left_motor: Option<u8>, pub right_trigger_effect: [u8; 11], pub left_trigger_effect: [u8; 11], pub mute_button_led: Option<DualSenseMuteLed>, pub microphone_muted: Option<bool>, pub audio_path: Option<DualSenseAudioPath>, pub speaker_volume: Option<u8>, pub microphone_volume: Option<u8>, pub speaker_preamp: Option<u8>, pub led_brightness: u8, pub lightbar_setup: Option<u8>, pub release_leds: Option<bool>, pub player_leds: Option<u8>, pub player_led_instant: Option<bool>, pub lightbar_rgb: Option<[u8; 3]>, }",
+            "pub fn trigger_effects( &self, ) -> (DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate)"
           ],
           "traits": [
             "impl Clone for DualSenseHostCommand",
@@ -6664,7 +6758,8 @@
         "struct.HostHidReport.html": {
           "declarations": [
             "pub struct HostHidReport { pub submission: HostHidSubmission, pub report_type: ReportType, pub report_id: Option<u8>, /* private fields */ }",
-            "pub fn wire(&self) -> &[u8] \u24d8"
+            "pub fn wire(&self) -> &[u8] \u24d8",
+            "pub fn decode_payload<T>( &self, decoder: fn(Option<u8>, &[u8]) -> Option<T>, ) -> Option<T>"
           ],
           "traits": [
             "impl Clone for HostHidReport",
@@ -8073,6 +8168,23 @@
             "impl Sync for WiiRemoteStatus",
             "impl Unpin for WiiRemoteStatus",
             "impl UnwindSafe for WiiRemoteStatus"
+          ]
+        },
+        "struct.WiiSpeakerConfiguration.html": {
+          "declarations": [
+            "pub struct WiiSpeakerConfiguration { pub raw: [u8; 10], pub format: WiiSpeakerFormat, pub divisor: u16, pub sample_rate_hz: Option<u32>, pub volume: u8, }"
+          ],
+          "traits": [
+            "impl Clone for WiiSpeakerConfiguration",
+            "impl Copy for WiiSpeakerConfiguration",
+            "impl Debug for WiiSpeakerConfiguration",
+            "impl Eq for WiiSpeakerConfiguration",
+            "impl PartialEq for WiiSpeakerConfiguration",
+            "impl RefUnwindSafe for WiiSpeakerConfiguration",
+            "impl Send for WiiSpeakerConfiguration",
+            "impl Sync for WiiSpeakerConfiguration",
+            "impl Unpin for WiiSpeakerConfiguration",
+            "impl UnwindSafe for WiiSpeakerConfiguration"
           ]
         },
         "struct.Xbox360Axis.html": {
