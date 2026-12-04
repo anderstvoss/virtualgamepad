@@ -61,7 +61,7 @@ status = "virtual-live"
 test_id = "host_requests_reply_for_each_report_class_and_keep_valid_rumble"
 evidence = ["xbox-series-sdl-bluetooth-rumble", "xbox-cgap-descriptor-example"]
 live_evidence = "docs/XBOX_SERIES_CHECKPOINT.md#rebased-product-candidate"
-reason = "Integrated SDL produced native output 0x03 and the controller retained both main motor amplitudes. Decode sub-check: series_native_rumble_decode; supplemental xbox-series-rumble-native-fields (research PR 155, pending pin); source only. Level: Native HID."
+reason = "Integrated SDL produced native output 0x03 and the controller retained both main motor amplitudes. Decode sub-check: series_native_rumble_decode; supplemental xbox-series-rumble-native-fields (research PR 155, pending pin); source only. Level: Native HID. SDL 3.4.20 also matched 25/50 in the accepted journal through stock evdev. See docs/RUMBLE_RECORDS.md#kalux-sdl-and-steam-haptics."
 
 [[functions]]
 id = "identity-and-enumeration"

@@ -87,7 +87,7 @@ id = "rumble"
 id = "live-rumble-consumer"
 [functions.cells]
 "linux.uinput" = { status = "virtual-live", live_evidence = "docs/WII_REMOTE.md#p6-retail-uinput-rumble-probe", test_id = "wii_remote::native_tests::native_rumble_gets_exact_replies_and_persists_beyond_observation_capacity", evidence = [], reason = "Two bounded stock uinput FF consumer probes on 2e18a9c3 completed upload/play/stop/erase, retained rumble off/on/off and exact removal of all three owned nodes after two closes. Software intent only, not physical motor delivery. Level: Generic." }
-"linux.uhid.bluetooth" = { status = "virtual-live", live_evidence = "docs/WII_REMOTE.md#bounded-host-evidence", test_id = "wii_remote::live_tests::bluetooth_host_binding_extensions_outputs_and_battery_probe", evidence = ["wii-c5-bt-host-binding"], reason = "Virtual bus 5 kernel evdev upload/play/stop/erase succeeded and retained native rumble was seen. This is software intent delivery, not physical vibration. Level: Native HID." }
+"linux.uhid.bluetooth" = { status = "virtual-live", live_evidence = "docs/WII_REMOTE.md#bounded-host-evidence", test_id = "wii_remote::live_tests::bluetooth_host_binding_extensions_outputs_and_battery_probe", evidence = ["wii-c5-bt-host-binding"], reason = "Virtual bus 5 kernel evdev upload/play/stop/erase succeeded and retained native rumble was seen. This is software intent delivery, not physical vibration. Level: Native HID. SDL 3.4.20 also drove and stopped the accepted native rumble bit. See docs/RUMBLE_RECORDS.md#kalux-sdl-and-steam-haptics." }
 
 [[functions]]
 id = "battery"
