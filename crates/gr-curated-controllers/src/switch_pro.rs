@@ -1114,6 +1114,22 @@ impl SwitchProIdentity {
         common::creation_identity().map(Self)
     }
 
+    /// Derive a synthetic identity stable for the same key across runs and vg versions.
+    ///
+    /// Use an app-scoped key such as `"com.example.app/player-1"`. Two live
+    /// controllers of this family must not share a key: vg does not arbitrate
+    /// duplicate identities, and host drivers or consumers may reject or
+    /// conflate them. Hash collisions are also possible.
+    /// See [#511](https://github.com/anderstvoss/virtualgamepad/issues/511)
+    /// for the Steam workaround.
+    #[must_use]
+    pub fn derive(key: impl AsRef<[u8]>) -> Self {
+        Self(common::ControllerSession::<SwitchProDefinition>::derived_identity(
+            "switch-pro",
+            key.as_ref(),
+        ))
+    }
+
     #[must_use]
     pub const fn bytes(self) -> [u8; 6] {
         self.0

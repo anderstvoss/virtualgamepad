@@ -8,6 +8,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Alpha 2 (in progress)
 
+- **Added:** Stable, key-derived identities for DualSense, DualShock 4 and Switch
+  Pro as an opt-in Steam listing workaround (#511); random defaults unchanged.
 - **Added:** Three local Bluetooth-bus UHID realizations (DualSense, DualShock 4,
   Switch Pro). These provide native HID over UHID, **not** Bluetooth pairing
   or a radio transport. Wii Remote and Xbox Series also expose their previously

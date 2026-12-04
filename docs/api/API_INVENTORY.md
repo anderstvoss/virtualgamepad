@@ -2836,6 +2836,7 @@ Owner/source: `../src/gr_curated_controllers/dualsense.rs.html`
 ```rust
 pub struct DualSenseIdentity(/* private fields */);
 pub fn generate() -> Result<DualSenseIdentity, ProviderError>
+pub fn derive(key: impl AsRef<[u8]>) -> DualSenseIdentity
 pub fn from_bytes(bytes: [u8; 6]) -> Result<DualSenseIdentity, ProviderError>
 pub const fn bytes(self) -> [u8; 6]
 ```
@@ -3264,6 +3265,7 @@ Owner/source: `../src/gr_curated_controllers/dualshock4.rs.html`
 ```rust
 pub struct DualShock4Identity(/* private fields */);
 pub fn generate() -> Result<DualShock4Identity, ProviderError>
+pub fn derive(key: impl AsRef<[u8]>) -> DualShock4Identity
 pub fn from_bytes(bytes: [u8; 6]) -> Result<DualShock4Identity, ProviderError>
 pub const fn bytes(self) -> [u8; 6]
 ```
@@ -4657,6 +4659,7 @@ Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
 pub struct SwitchProIdentity(/* private fields */);
 pub fn from_bytes(address: [u8; 6]) -> Result<SwitchProIdentity, ProviderError>
 pub fn generate() -> Result<SwitchProIdentity, ProviderError>
+pub fn derive(key: impl AsRef<[u8]>) -> SwitchProIdentity
 pub const fn bytes(self) -> [u8; 6]
 ```
 

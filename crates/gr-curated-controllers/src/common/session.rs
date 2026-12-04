@@ -914,6 +914,53 @@ mod identity_tests {
         );
         assert!(read_identity(&mut &[1, 2][..]).is_err());
     }
+
+    #[test]
+    fn derived_identities_have_pinned_vectors_and_valid_flags() {
+        use crate::{
+            dualsense::DualSenseIdentity, dualshock4::DualShock4Identity,
+            switch_pro::SwitchProIdentity,
+        };
+
+        let keys = ["", "com.example.app/player-1", "com.example.app/player-2"];
+        let mut seen = std::collections::BTreeSet::new();
+        let expected = [
+            [18, 206, 92, 128, 95, 181],
+            [106, 220, 39, 91, 196, 146],
+            [30, 222, 39, 91, 196, 147],
+        ];
+        for (key, bytes) in keys.into_iter().zip(expected) {
+            let identity = DualSense::derive(key);
+            assert_eq!(identity, DualSense::derive(key.as_bytes()));
+            assert_eq!(identity.bytes(), bytes);
+            assert_eq!(DualSense::from_bytes(bytes).unwrap(), identity);
+            assert!(seen.insert(bytes));
+        }
+        let expected = [
+            [154, 124, 178, 62, 254, 98],
+            [6, 97, 125, 57, 152, 56],
+            [238, 91, 125, 57, 152, 53],
+        ];
+        for (key, bytes) in keys.into_iter().zip(expected) {
+            let identity = DualShock4::derive(key);
+            assert_eq!(identity, DualShock4::derive(key.as_bytes()));
+            assert_eq!(identity.bytes(), bytes);
+            assert_eq!(DualShock4::from_bytes(bytes).unwrap(), identity);
+            assert!(seen.insert(bytes));
+        }
+        let expected = [
+            [78, 212, 184, 92, 23, 88],
+            [230, 214, 68, 66, 245, 222],
+            [154, 216, 68, 66, 245, 223],
+        ];
+        for (key, bytes) in keys.into_iter().zip(expected) {
+            let identity = SwitchPro::derive(key);
+            assert_eq!(identity, SwitchPro::derive(key.as_bytes()));
+            assert_eq!(identity.bytes(), bytes);
+            assert_eq!(SwitchPro::from_bytes(bytes).unwrap(), identity);
+            assert!(seen.insert(bytes));
+        }
+    }
 }
 
 #[cfg(test)]

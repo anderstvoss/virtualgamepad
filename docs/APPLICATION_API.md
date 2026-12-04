@@ -84,6 +84,37 @@ resolved identity on either realization. Wired Xbox 360 uses options with no
 persistent identity. Use distinct identities for simultaneously connected controllers. Storage belongs to the
 application.
 
+### Identities and Steam
+
+For DualSense, DualShock 4 and Switch Pro, choose the identity method according
+to the intended lifetime:
+
+- `generate()`: create a fresh random identity (the default creation policy).
+- `derive(key)`: derive a deterministic identity from an application-scoped key.
+- `from_bytes(bytes)`: validate and restore previously stored identity bytes.
+
+Steam-facing applications should derive one stable identity per logical player
+slot, then reuse it on subsequent connections. For example:
+
+```rust
+use virtualgamepad::{DualSenseIdentity, DualSenseOptions};
+let options = DualSenseOptions::default()
+    .with_identity(DualSenseIdentity::derive("com.example.app/player-1"));
+```
+
+Use distinct keys for simultaneously connected controllers of the same family.
+vg does not arbitrate duplicate identities; host drivers may reject them or
+consumers may conflate them. Derived identities are stable across vg versions,
+but the finite identity space permits collisions. Creation still starts a fresh
+protocol session.
+
+Steam client build `1794536281` may fail to list a newly seen native-HID
+controller during an affected launch ([#511](https://github.com/anderstvoss/virtualgamepad/issues/511)).
+The very first connection of a derived identity can still be missed. Once Steam
+has seen that identity in a successful connection, subsequent connections were
+observed to list reliably across launches and USB/Bluetooth UHID presentations.
+This is a workaround for the observed Steam bug, not an upstream fix.
+
 For opt-in acceptance tests only, `VIRTUALGAMEPAD_INPUT_LAB=1` relabels
 DualSense/DS4 UHID or uinput `phys` into the corresponding
 `virtualgamepad/input-lab/{uhid,uinput}/` namespace.
