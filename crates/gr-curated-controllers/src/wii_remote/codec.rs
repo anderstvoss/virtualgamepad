@@ -1,6 +1,8 @@
 //! Wii C5 source-only compatibility codec. Every wire table is anchored in
 //! wii-c5-report-layouts / wii-c5-memory-errors / wii-c5-synthetic-fixtures.
-use super::{RuntimeState, WiiRemoteOutputs};
+use super::{
+    RuntimeState, WiiRemoteHostOperation, WiiRemoteOutputs, WiiSpeakerDecoder, WiiSpeakerOutput,
+};
 use crate::host_output::{
     HostHidPartialRejection, HostHidSubmission, HostOutputDiagnostic, Journal,
 };
@@ -37,6 +39,8 @@ enum Reporting {
 struct SpeakerControl {
     enabled: bool,
     muted: bool,
+    decoder: WiiSpeakerDecoder,
+    operation: Option<WiiRemoteHostOperation>,
 }
 
 #[derive(Clone)]
@@ -50,7 +54,7 @@ pub(crate) struct WiiProtocol {
     pub(super) memory: super::memory::Memory,
     read: Option<super::memory::Read>,
     ir_enabled: [bool; 2],
-    // Host control intent only; there is no speaker playback subsystem.
+    // Accepted speaker control and decode state; no playback subsystem.
     speaker: SpeakerControl,
     pending: VecDeque<Report>,
     next: Option<u64>,
@@ -354,11 +358,8 @@ impl WiiProtocol {
         let before = self.outputs;
         let mut rejection = None;
         match id {
-            // Only the shared rumble bit is honored below for speaker data.
-            // No audio bytes are decoded, queued or played; bits 1/2 do not
-            // request an ACK for 0x18.
-            0x10 => {}
-            0x18 => rejection = Some(HostHidPartialRejection::WiiSpeakerDataUnsupported),
+            // Bits 1/2 do not request an ACK for speaker data.
+            0x10 | 0x14 | 0x18 | 0x19 => {}
             0x11 => self.outputs.leds = std::array::from_fn(|i| p[0] & (1 << (i + 4)) != 0),
             0x12 => {
                 if !MODES.iter().any(|(mode, _)| *mode == p[1]) {
@@ -370,11 +371,6 @@ impl WiiProtocol {
                 self.reporting = Reporting::Running;
             }
             0x13 => self.ir_enabled[0] = p[0] & 4 != 0,
-            // wii-gap-wiibrew-speaker-control-reports /
-            // audio-wii-dolphin-control-and-stream-reports: retain control
-            // state and acknowledge it, without claiming audio delivery.
-            0x14 => self.speaker.enabled = p[0] & 4 != 0,
-            0x19 => self.speaker.muted = p[0] & 4 != 0,
             0x1a => self.ir_enabled[1] = p[0] & 4 != 0,
             0x15 => {
                 self.outputs.rumble = p[0] & 1 != 0;
@@ -389,6 +385,10 @@ impl WiiProtocol {
             0x17 => rejection = self.schedule_memory_read(p),
             _ => unreachable!(),
         }
+        self.speaker.operation = None;
+        if rejection.is_none() {
+            rejection = self.accept_speaker(id, p);
+        }
         // Validate the complete candidate before accepting a host transition.
         // An ACK must never be queued behind an unencodable input frame.
         data(self.mode, &self.state, self.ir_enabled[0]).map_err(|_| ReplyError::Invalid)?;
@@ -401,6 +401,44 @@ impl WiiProtocol {
         }
         self.next = Some(now);
         Ok(rejection)
+    }
+    // Called only on the cloned protocol candidate after memory admission.
+    // Full rejection discards the decoder transition and the typed operation.
+    fn accept_speaker(&mut self, id: u8, payload: &[u8]) -> Option<HostHidPartialRejection> {
+        if !matches!(id, 0x14 | 0x16 | 0x18 | 0x19) {
+            return None;
+        }
+        let Some((next, output)) = self.speaker.decoder.decode(id, payload) else {
+            // Unrelated memory writes have no speaker operation. If the speaker
+            // decoder refuses a natively admitted data report, preserve rumble.
+            return (id == 0x18).then_some(HostHidPartialRejection::WiiSpeakerDataInvalid);
+        };
+        self.speaker.decoder = next;
+        self.speaker.operation = match output {
+            WiiSpeakerOutput::Enable(control) | WiiSpeakerOutput::Mute(control) => {
+                self.speaker.enabled = control.enabled;
+                self.speaker.muted = control.muted;
+                None
+            }
+            WiiSpeakerOutput::Configuration { configuration, .. } => {
+                Some(WiiRemoteHostOperation::SpeakerConfiguration { configuration })
+            }
+            WiiSpeakerOutput::Data(data) => {
+                let mut samples = [0; 40];
+                samples[..data.samples.len()].copy_from_slice(&data.samples);
+                Some(WiiRemoteHostOperation::SpeakerData {
+                    configuration: data.configuration,
+                    disposition: data.disposition,
+                    enabled: data.enabled,
+                    muted: data.muted,
+                    length: data.length,
+                    samples,
+                    sample_count: u8::try_from(data.samples.len())
+                        .expect("speaker decoder is bounded to 40 samples"),
+                })
+            }
+        };
+        None
     }
     fn write_memory(&mut self, payload: &[u8], reattach: bool) -> Option<HostHidPartialRejection> {
         let before = self.memory.mp_mode;
@@ -457,6 +495,8 @@ impl WiiProtocol {
         let p = report.payload();
         let operation = if rejection.is_some() {
             Operation::Rumble
+        } else if let Some(operation) = self.speaker.operation {
+            operation
         } else {
             match report.id().expect("accepted numbered report") {
                 0x10 => Operation::Rumble,
