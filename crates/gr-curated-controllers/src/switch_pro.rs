@@ -1124,10 +1124,12 @@ impl SwitchProIdentity {
     /// for the Steam workaround.
     #[must_use]
     pub fn derive(key: impl AsRef<[u8]>) -> Self {
-        Self(common::ControllerSession::<SwitchProDefinition>::derived_identity(
-            "switch-pro",
-            key.as_ref(),
-        ))
+        Self(
+            common::ControllerSession::<SwitchProDefinition>::derived_identity(
+                "switch-pro",
+                key.as_ref(),
+            ),
+        )
     }
 
     #[must_use]

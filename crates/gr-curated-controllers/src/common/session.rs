@@ -880,8 +880,10 @@ pub(crate) fn derived_identity(family_tag: &str, key: &[u8]) -> [u8; 6] {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    let [a, b, c, d, e, f, _, _] = hash.to_le_bytes();
-    [(a & 0xfc) | 0x02, b, c, d, e, f]
+    let mut identity = [0; 6];
+    identity.copy_from_slice(&hash.to_le_bytes()[..6]);
+    identity[0] = (identity[0] & 0xfc) | 0x02;
+    identity
 }
 
 // The session module is private; the already re-exported session type
@@ -930,10 +932,10 @@ mod identity_tests {
             [30, 222, 39, 91, 196, 147],
         ];
         for (key, bytes) in keys.into_iter().zip(expected) {
-            let identity = DualSense::derive(key);
-            assert_eq!(identity, DualSense::derive(key.as_bytes()));
+            let identity = DualSenseIdentity::derive(key);
+            assert_eq!(identity, DualSenseIdentity::derive(key.as_bytes()));
             assert_eq!(identity.bytes(), bytes);
-            assert_eq!(DualSense::from_bytes(bytes).unwrap(), identity);
+            assert_eq!(DualSenseIdentity::from_bytes(bytes).unwrap(), identity);
             assert!(seen.insert(bytes));
         }
         let expected = [
@@ -942,10 +944,10 @@ mod identity_tests {
             [238, 91, 125, 57, 152, 53],
         ];
         for (key, bytes) in keys.into_iter().zip(expected) {
-            let identity = DualShock4::derive(key);
-            assert_eq!(identity, DualShock4::derive(key.as_bytes()));
+            let identity = DualShock4Identity::derive(key);
+            assert_eq!(identity, DualShock4Identity::derive(key.as_bytes()));
             assert_eq!(identity.bytes(), bytes);
-            assert_eq!(DualShock4::from_bytes(bytes).unwrap(), identity);
+            assert_eq!(DualShock4Identity::from_bytes(bytes).unwrap(), identity);
             assert!(seen.insert(bytes));
         }
         let expected = [
@@ -954,10 +956,10 @@ mod identity_tests {
             [154, 216, 68, 66, 245, 223],
         ];
         for (key, bytes) in keys.into_iter().zip(expected) {
-            let identity = SwitchPro::derive(key);
-            assert_eq!(identity, SwitchPro::derive(key.as_bytes()));
+            let identity = SwitchProIdentity::derive(key);
+            assert_eq!(identity, SwitchProIdentity::derive(key.as_bytes()));
             assert_eq!(identity.bytes(), bytes);
-            assert_eq!(SwitchPro::from_bytes(bytes).unwrap(), identity);
+            assert_eq!(SwitchProIdentity::from_bytes(bytes).unwrap(), identity);
             assert!(seen.insert(bytes));
         }
     }

@@ -1203,10 +1203,12 @@ impl DualShock4Identity {
     /// for the Steam workaround.
     #[must_use]
     pub fn derive(key: impl AsRef<[u8]>) -> Self {
-        Self(common::ControllerSession::<DualShock4Definition>::derived_identity(
-            "dualshock4",
-            key.as_ref(),
-        ))
+        Self(
+            common::ControllerSession::<DualShock4Definition>::derived_identity(
+                "dualshock4",
+                key.as_ref(),
+            ),
+        )
     }
     /// Restore pairing-feature bytes with locally administered unicast flags.
     pub fn from_bytes(bytes: [u8; 6]) -> Result<Self, ProviderError> {

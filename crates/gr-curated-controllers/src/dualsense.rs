@@ -2360,10 +2360,12 @@ impl DualSenseIdentity {
     /// for the Steam workaround.
     #[must_use]
     pub fn derive(key: impl AsRef<[u8]>) -> Self {
-        Self(common::ControllerSession::<DualSenseDefinition>::derived_identity(
-            "dualsense",
-            key.as_ref(),
-        ))
+        Self(
+            common::ControllerSession::<DualSenseDefinition>::derived_identity(
+                "dualsense",
+                key.as_ref(),
+            ),
+        )
     }
     /// Restore pairing-feature bytes with locally administered unicast flags.
     pub fn from_bytes(bytes: [u8; 6]) -> Result<Self, ProviderError> {
