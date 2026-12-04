@@ -1,8 +1,8 @@
 use super::axis_editors::emit_axis_slider;
 use super::touch_state::{
     TouchKeyboardCommand, clear_touchpad_input, configure_touchpad_lockout, emit_touch_move,
-    normalize_touch_contacts, select_touch_contact, touch_contact_persists, touch_contact_selectable,
-    touchpad_lockout_expired, update_touch_keyboard,
+    normalize_touch_contacts, select_touch_contact, touch_contact_persists,
+    touch_contact_selectable, touchpad_lockout_expired, update_touch_keyboard,
 };
 use super::{
     CONTROL_HEIGHT, HoldKey, InputEvent, InputUiState, TOUCHPAD_WIDTH, holdable_button_sized,

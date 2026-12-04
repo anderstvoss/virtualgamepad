@@ -71,7 +71,10 @@ pub(in crate::gui) fn draw_motion(
     });
 }
 
-pub(super) fn momentary_axis_interaction_finished(ui: &egui::Ui, response: &egui::Response) -> bool {
+pub(super) fn momentary_axis_interaction_finished(
+    ui: &egui::Ui,
+    response: &egui::Response,
+) -> bool {
     // egui's lost_focus edge can be consumed before the next draw when a
     // containing view surrenders focus. Retain our own previous-frame evidence.
     let focused = response.has_focus() && ui.is_enabled();
@@ -124,7 +127,11 @@ pub(super) fn emit_axis_slider(
     }
 }
 
-pub(super) fn motion_should_neutralize(released: bool, hold: bool, interaction_finished: bool) -> bool {
+pub(super) fn motion_should_neutralize(
+    released: bool,
+    hold: bool,
+    interaction_finished: bool,
+) -> bool {
     released || (!hold && interaction_finished)
 }
 

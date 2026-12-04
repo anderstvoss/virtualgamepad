@@ -13,8 +13,8 @@ mod axis_editors;
 mod touch_state;
 mod touch_ui;
 
-pub(super) use axis_editors::{draw_extra_axis, draw_motion};
 use axis_editors::emit_axis_slider;
+pub(super) use axis_editors::{draw_extra_axis, draw_motion};
 #[cfg(test)]
 use axis_editors::{momentary_axis_interaction_finished, motion_should_neutralize};
 pub(super) use touch_state::TouchContactState;
@@ -22,7 +22,8 @@ use touch_state::TouchpadState;
 #[cfg(test)]
 use touch_state::{
     clear_touchpad_input, configure_touchpad_lockout, emit_touch_move, select_touch_contact,
-    touch_contact_persists, touch_contact_selectable, touchpad_lockout_expired, update_touch_keyboard,
+    touch_contact_persists, touch_contact_selectable, touchpad_lockout_expired,
+    update_touch_keyboard,
 };
 pub(super) use touch_ui::draw_touchpad;
 #[cfg(test)]
