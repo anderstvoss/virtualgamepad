@@ -866,6 +866,32 @@ pub(crate) fn creation_identity() -> Result<[u8; 6], ProviderError> {
     read_identity(&mut &entropy[..])
 }
 
+/// Stable identity v1: FNV-1a 64-bit over a version prefix, family tag,
+/// separator and key. Keep the input encoding and little-endian extraction
+/// fixed for compatibility; this is not a cryptographic hash.
+pub(crate) fn derived_identity(family_tag: &str, key: &[u8]) -> [u8; 6] {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in b"vg-identity-v1\0"
+        .iter()
+        .chain(family_tag.as_bytes())
+        .chain(b"\0")
+        .chain(key)
+    {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    let [a, b, c, d, e, f, _, _] = hash.to_le_bytes();
+    [(a & 0xfc) | 0x02, b, c, d, e, f]
+}
+
+// The session module is private; the already re-exported session type
+// provides crate-internal access without changing the common module surface.
+impl<D: HidDriver> ControllerSession<D> {
+    pub(crate) fn derived_identity(family_tag: &str, key: &[u8]) -> [u8; 6] {
+        derived_identity(family_tag, key)
+    }
+}
+
 fn read_identity(source: &mut impl std::io::Read) -> Result<[u8; 6], ProviderError> {
     let mut identity = [0; 6];
     source
