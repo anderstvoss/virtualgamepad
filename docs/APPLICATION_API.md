@@ -86,8 +86,8 @@ application.
 
 ### Identities and Steam
 
-For DualSense, DualShock 4 and Switch Pro, choose the identity method according
-to the intended lifetime:
+For `DualSenseIdentity`, `DualShock4Identity` and `SwitchProIdentity`, choose
+the identity method according to the intended lifetime:
 
 - `generate()`: create a fresh random identity (the default creation policy).
 - `derive(key)`: derive a deterministic identity from an application-scoped key.
