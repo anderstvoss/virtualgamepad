@@ -250,6 +250,13 @@ pub(crate) struct Pcm {
     bridge: Option<crate::usb_audio_bridge::Bridge>,
 }
 impl Pcm {
+    #[cfg_attr(
+        not(feature = "audio-pipewire"),
+        allow(
+            clippy::unnecessary_wraps,
+            reason = "PipeWire startup can fail; keep the same constructor and error handling across feature sets"
+        )
+    )]
     pub(crate) fn new(
         streams: SampleStreams,
         access: AudioOptions,
