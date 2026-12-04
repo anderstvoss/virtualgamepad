@@ -3237,6 +3237,7 @@ dependencies = [
  "gr-privileged-broker",
  "gr-realization-api",
  "gr-root-audio",
+ "serde_json",
 ]
 
 [[package]]
