@@ -274,8 +274,7 @@ fn touch_lockout_seconds_supports_whole_keyboard_steps_bounds_and_disabled_state
                 },
             );
             named |= output.platform_output.events.iter().any(|event| {
-                event.widget_info().label.as_deref()
-                    == Some("Touchpad lockout duration in seconds")
+                event.widget_info().label.as_deref() == Some("Touchpad lockout duration in seconds")
             });
         }
         assert_eq!(seconds, expected, "whole-second adjustment/bounds");
