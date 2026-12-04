@@ -34,6 +34,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- `scripts/feature-matrix.py` lists or runs clippy for every feature cell
+  (workspace defaults and all features, plus each package with no defaults,
+  each feature alone and all features), which CI's all-features lint misses.
 - `ControllerDiagnostics::dropped_writes()` exposes the provider's count of
   discarded malformed host writes, including after close.
 - The ordinary root now includes Wii Remote and Steam Controller 2026 handles
