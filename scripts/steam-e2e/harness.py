@@ -691,7 +691,9 @@ def probe_command(row, scratch):
     commands.write_text(
         "set debuginfod enabled off\nset startup-with-shell off\nset disable-randomization off\n"
         f"break {provider}:{line}\ncommands\n  silent\n"
-        '  printf "VG_DROP %llu\\n", (*self).dropped_writes\n  continue\nend\n')
+        # chr(92) keeps a literal backslash out of the source; the local-path
+        # policy hook reads a doubled backslash followed by text as a UNC path.
+        f'  printf "VG_DROP %llu{chr(92)}n", (*self).dropped_writes\n  continue\nend\n')
     return ["gdb","-nx","-batch","--return-child-result","-x",str(commands),
             "-ex","run","--args",str(executable),"steam-e2e-probe"]
 

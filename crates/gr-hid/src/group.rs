@@ -4,9 +4,10 @@ use crate::{Error, Protocol, Readiness, Runtime, Transport};
 /// Implement on a controller-owned enum to compose different personalities.
 /// Service must be bounded, and close terminal/idempotent. Required replies belong
 /// to each component; outputs are optional observations returned after servicing.
-#[allow(clippy::missing_errors_doc)]
 pub trait ServicedComponent {
     type Output;
+    /// # Errors
+    /// Returns an error if the component cannot complete its service cycle.
     fn service(&mut self, now: u64) -> Result<Vec<Self::Output>, Error>;
     /// Drain observations retained when service failed after processing input.
     fn take_observations(&mut self) -> Vec<Self::Output> {
@@ -16,6 +17,8 @@ pub trait ServicedComponent {
     fn readiness(&self) -> Option<Readiness>;
     fn wants_write(&self) -> bool;
     fn is_closed(&self) -> bool;
+    /// # Errors
+    /// Returns an error if terminal component cleanup fails.
     fn close(&mut self) -> Result<(), Error>;
     fn cleanup_error(&self) -> Option<Error> {
         None
