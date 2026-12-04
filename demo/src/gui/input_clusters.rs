@@ -1225,7 +1225,6 @@ fn motion_should_neutralize(released: bool, hold: bool, interaction_finished: bo
     released || (!hold && interaction_finished)
 }
 
-#[allow(dead_code)] // Exercised by the synthetic surface until a curated controller declares one.
 pub(super) fn draw_extra_axis(
     ui: &mut egui::Ui,
     input: &ExtraAxisInput,
