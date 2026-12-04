@@ -7,7 +7,7 @@ per-feature dispositions in
 [`acceptance/virtualgamepad.wii-remote.toml`](../acceptance/virtualgamepad.wii-remote.toml).
 It is not physical-reference or whole-controller acceptance.
 
-TODO(alpha2-final): Wii speaker journal/wiring (G6) and P6 retail SDL/Dolphin reruns.
+TODO(alpha2-final): Wii speaker Dolphin host run (G6) and P6 retail SDL/Dolphin reruns.
 
 ### Realization levels
 
@@ -42,7 +42,8 @@ is the source of the compiled bytes; the historical C5 synthetic fixture is
 not modified. The descriptor is reused by Original and TR realizations as a
 compatibility choice; the single observed Plus unit does not validate those
 other revisions. W8 speaker configuration/data decode and acknowledgements
-remain, while speaker audio is explicitly refused. hid-wiimote, SDL and Dolphin
+remain; decoded speaker journal records are source-model evidence only, while
+playback remains unavailable. hid-wiimote, SDL and Dolphin
 must be rerun locally against the merged commit; prior results do not qualify
 this replacement.
 
@@ -141,21 +142,22 @@ retain error 7: the cited register records establish writes but do not decide
 the read contract here. Out-of-block and straddling writes keep error 7 without
 storing a prefix. These controls do not create an audio stream or audio endpoint.
 
-For `0x18`, live protocol acceptance still applies only the shared rumble bit;
-the raw observation is optional and no audio ACK, mixer, sink or playback is
-provided. Brief 16 step S1 now supplies a pure supporting-API decoder for the
-later acceptance/journal integration, with typed control, configuration and
-bounded data records. See [Wii speaker decode](WII_SPEAKER_DECODE.md). Transport
-success is not speaker-audio acceptance; D7 and journal integration remain
-gates. Uinput has no HID output or addressed register channel; its rumble is
-unchanged.
+For `0x18`, live protocol admission advances the S1 decoder on the accepted
+candidate and journals source-model configuration, disposition and bounded
+samples alongside the shared rumble and original report. Accepted speaker
+register writes are typed configuration records; enable/mute remain typed
+control operations. Rejected writes do not advance the decoder. The journal
+reports explicit gaps under pressure. No audio ACK, mixer, sink or playback is
+provided. See [Wii speaker decode](WII_SPEAKER_DECODE.md). This is source
+evidence only, not physically verified; the Dolphin host run is pending.
+Uinput has no HID output or addressed register channel; its rumble is unchanged.
 Evidence: [wii-gap-wiibrew-speaker-control-reports](https://github.com/anderstvoss/controller-protocol-research/blob/a67781e2412eceea9440d20dbb350ad5d3352c25/records/claim/wii-gap-wiibrew-speaker-control-reports.json),
 [audio-wii-dolphin-control-and-stream-reports](https://github.com/anderstvoss/controller-protocol-research/blob/a67781e2412eceea9440d20dbb350ad5d3352c25/records/claim/audio-wii-dolphin-control-and-stream-reports.json),
 [wii-gap-wiibrew-speaker-init-config-registers](https://github.com/anderstvoss/controller-protocol-research/blob/a67781e2412eceea9440d20dbb350ad5d3352c25/records/claim/wii-gap-wiibrew-speaker-init-config-registers.json), and
 [audio-wii-dolphin-speaker-register-model](https://github.com/anderstvoss/controller-protocol-research/blob/a67781e2412eceea9440d20dbb350ad5d3352c25/records/claim/audio-wii-dolphin-speaker-register-model.json). The speaker-enabled status flag
 `0x04` cites `wii-gap-wiibrew-status-20-resend`; it retains accepted enable
-intent and does not establish audio playback. The pure S1 decoder is supporting
-API only, not an ordinary-root or live stream API.
+intent and does not establish audio playback. The journal is a source-model
+accepted-output stream; the pure decoder remains a supporting API.
 
 The demo creates Wii handles and provides native controls, extension selection
 and typed IR editing. Battery metadata uses `controller.battery()` and
@@ -211,11 +213,11 @@ The final input/status contract and neutralization rules are recorded in
   visible extended/full IR blob metadata remain **No evidence**. Basic point
   coordinates and no-point data shapes are implemented; unsupported visible
   blobs reject rather than silently disappear.
-- Speaker playback and journal integration remain separately gated under D7,
+- Speaker playback and physical validation remain separately gated under D7,
   Brief 16 S1 and ADR-0023. USB-bus UHID is a fixture-only experiment, outside this production
   package. Actual Bluetooth remains deferred to #164.
 
-For Brief 16 S1 (planned; not run in this audit), the pinned Dolphin-source
+For Brief 16 S1 (journal source evidence; Dolphin host run pending), the pinned Dolphin-source
 records [audio-wii-dolphin-pcm-adpcm-rate](https://github.com/anderstvoss/controller-protocol-research/blob/a67781e2412eceea9440d20dbb350ad5d3352c25/records/claim/audio-wii-dolphin-pcm-adpcm-rate.json) and
 [audio-wii-dolphin-yamaha-adpcm-nibbles](https://github.com/anderstvoss/controller-protocol-research/blob/a67781e2412eceea9440d20dbb350ad5d3352c25/records/claim/audio-wii-dolphin-yamaha-adpcm-nibbles.json) describe the emulator's
 sample decoding and state, not a physical Wii Remote timing reference.
@@ -226,7 +228,8 @@ and [output handling, lines 362–399](https://github.com/dolphin-emu/dolphin/bl
 input pacing, not hardware speaker acceptance. Keep
 [audio-wii-dolphin-volume-range-discrepancy](https://github.com/anderstvoss/controller-protocol-research/blob/a67781e2412eceea9440d20dbb350ad5d3352c25/records/claim/audio-wii-dolphin-volume-range-discrepancy.json) unresolved and
 [audio-wii-speaker-physical-acceptance-unknown](https://github.com/anderstvoss/controller-protocol-research/blob/a67781e2412eceea9440d20dbb350ad5d3352c25/records/claim/audio-wii-speaker-physical-acceptance-unknown.json) unknown.
-The existing control ACK evidence does not qualify decoded or delivered PCM.
+The source-model journal is backed by these decode claims and deterministic
+fake-provider tests, not by a physical run. No delivered PCM or playback claim.
 
 ## Bounded host evidence
 
@@ -750,7 +753,7 @@ independent physical readback. The project still aims at a full faithful model.
 | Register behaviour | Class and records | Remaining limit |
 | --- | --- | --- |
 | Unencrypted child initialization/identity, known MP selectors and identity | Faithful: `wii-kernel-extension-init`, `wii-c5-extension-identifiers`, `wii-kernel-motionplus-pass-through` | Revision and physical fidelity remain separately bounded |
-| IR and speaker control-register writes | Faithful control layout: `wii-c5-camera-no-points`, `wii-gap-wiibrew-speaker-init-config-registers` | No camera blob metadata or speaker audio acceptance |
+| IR and speaker control-register writes | Faithful control layout: `wii-c5-camera-no-points`, `wii-gap-wiibrew-speaker-init-config-registers` | No camera blob metadata or physical speaker playback |
 | Caller EEPROM storage and imported calibration windows | Compat source-model resource policy: `wii-dolphin-memory-routing`, `wii-gap-dolphin-motionplus-crc32-calibration` and child layout records | No factory defaults, physical writable-map or calibrated-rate claim |
 | Unsupported active MP selector deactivation | Compat existing bounded policy: `wii-gap-wiibrew-motionplus-deactivation` | Only known documented deactivation is faithful; other selectors are not a retail claim |
 | Active F6 child-ID mirror, fixed F7 | Compat: `wii-gap-dolphin-attach-passthrough-four-byte-id-f6`, `wii-w9-f7-fixed-preparing-compat` | F7 is always 0x02 when served, never 0x00 or a readiness value. No challenge; 0x50 stays error 7 |

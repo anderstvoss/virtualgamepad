@@ -1,13 +1,9 @@
-#![allow(dead_code)] // Intentionally unwired until the V2a controller-family integration.
-
 //! Crate-private, controller-owned host-output replay journal (ADR-0024).
 //!
 //! This is an in-process storage primitive, not a host protocol or a delivery
 //! acknowledgment. A family decides when an operation is accepted, supplies its
 //! own typed command/diagnostic and accounts for the complete native payload.
-//! V2a must set reviewed, finite per-family record, byte, maximum-record and
-//! read-batch limits; these limits are validated at construction, not tuned by
-//! readers. No worker/USB/IP or controller-family integration is provided here.
+//! The family fixes the limits before opening the provider.
 
 use std::collections::VecDeque;
 use std::num::NonZeroU64;
@@ -20,7 +16,7 @@ static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
 /// Atomically allocated tokens cannot collide among any live/recreated
 /// instances in this process. The token is never serialized as a persistent ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct StreamEpoch(NonZeroU64);
+pub struct StreamEpoch(NonZeroU64);
 
 impl StreamEpoch {
     fn fresh() -> Result<Self, JournalCreateError> {
@@ -36,23 +32,23 @@ impl StreamEpoch {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HostOutputPosition {
-    pub(crate) epoch: StreamEpoch,
-    pub(crate) sequence: u64,
+pub struct HostOutputPosition {
+    pub epoch: StreamEpoch,
+    pub sequence: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HostOutputCursor {
-    pub(crate) epoch: StreamEpoch,
-    pub(crate) next_sequence: u64,
+pub struct HostOutputCursor {
+    pub epoch: StreamEpoch,
+    pub next_sequence: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SequenceGap {
+pub struct SequenceGap {
     /// Inclusive beginning of the irrecoverable interval.
-    pub(crate) first_missing: u64,
+    pub first_missing: u64,
     /// Exclusive end of the gap; either a retained record or the next position.
-    pub(crate) first_available: u64,
+    pub first_available: u64,
 }
 
 /// Implemented by each family for the full owned payload byte count, including
@@ -63,18 +59,9 @@ pub(crate) trait JournalPayload {
 
 /// A diagnostic is ordered but never counted as an accepted command.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum HostOutputKind<C, D> {
+pub enum HostOutputKind<C, D> {
     Accepted(C),
     Diagnostic(D),
-}
-
-impl<C: JournalPayload, D: JournalPayload> HostOutputKind<C, D> {
-    fn payload_bytes(&self) -> usize {
-        match self {
-            Self::Accepted(command) => command.payload_bytes(),
-            Self::Diagnostic(diagnostic) => diagnostic.payload_bytes(),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,7 +100,7 @@ pub(crate) enum JournalCreateError {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StreamCloseReason {
+pub enum StreamCloseReason {
     OrderlyClose,
     ProtocolReset,
     UncertainDelivery,
@@ -129,22 +116,22 @@ impl StreamCloseReason {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct StreamTerminal {
-    pub(crate) reason: StreamCloseReason,
+pub struct StreamTerminal {
+    pub reason: StreamCloseReason,
     /// The final assigned position, independent of whether the ring retains it.
-    pub(crate) high_water: Option<u64>,
+    pub high_water: Option<u64>,
     /// Unknown/unobserved host tail is never asserted to have been captured.
-    pub(crate) potentially_incomplete: bool,
+    pub potentially_incomplete: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct JournalCounters {
+pub struct JournalCounters {
     /// Formerly stored positions removed by overwrite-oldest pressure.
-    pub(crate) evicted_records: u64,
+    pub evicted_records: u64,
     /// Assigned positions that could not be stored at all.
-    pub(crate) unstored_positions: u64,
+    pub unstored_positions: u64,
     /// Accepted commands, not diagnostics, whether or not still replayable.
-    pub(crate) accepted_commands: u64,
+    pub accepted_commands: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,7 +156,9 @@ pub(crate) enum AppendError {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ReadError {
+#[non_exhaustive]
+pub enum HostOutputReadError {
+    Unsupported(gr_realization_api::RealizationId),
     EpochMismatch {
         expected: StreamEpoch,
         found: StreamEpoch,
@@ -232,10 +221,12 @@ impl<C: JournalPayload, D: JournalPayload> HostOutputJournal<C, D> {
 
     /// Allocate a different incarnation without destroying this journal's
     /// drainable final ring. The owner must close the old instance separately.
+    #[cfg(test)]
     pub(crate) fn new_epoch(&self) -> Result<Self, JournalCreateError> {
         Self::new(self.limits)
     }
 
+    #[cfg(test)]
     pub(crate) fn epoch(&self) -> StreamEpoch {
         self.epoch
     }
@@ -247,6 +238,7 @@ impl<C: JournalPayload, D: JournalPayload> HostOutputJournal<C, D> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn tail_cursor(&self) -> HostOutputCursor {
         HostOutputCursor {
             epoch: self.epoch,
@@ -260,6 +252,7 @@ impl<C: JournalPayload, D: JournalPayload> HostOutputJournal<C, D> {
             .map_or(self.next_sequence, |record| record.position.sequence)
     }
 
+    #[cfg(test)]
     pub(crate) fn next_sequence(&self) -> u64 {
         self.next_sequence
     }
@@ -272,6 +265,7 @@ impl<C: JournalPayload, D: JournalPayload> HostOutputJournal<C, D> {
         self.counters
     }
 
+    #[cfg(test)]
     pub(crate) fn terminal(&self) -> Option<StreamTerminal> {
         self.terminal
     }
@@ -284,14 +278,19 @@ impl<C: JournalPayload, D: JournalPayload> HostOutputJournal<C, D> {
         kind: HostOutputKind<C, D>,
         retained_revision_after: Option<u64>,
     ) -> Result<AppendOutcome, AppendError> {
-        self.append_inner(kind, retained_revision_after, false)
+        self.append_inner(
+            kind,
+            retained_revision_after,
+            #[cfg(test)]
+            false,
+        )
     }
 
     fn append_inner(
         &mut self,
         kind: HostOutputKind<C, D>,
         retained_revision_after: Option<u64>,
-        force_capacity_failure: bool,
+        #[cfg(test)] force_capacity_failure: bool,
     ) -> Result<AppendOutcome, AppendError> {
         if let Some(terminal) = self.terminal {
             return Err(AppendError::Closed(terminal));
@@ -313,10 +312,16 @@ impl<C: JournalPayload, D: JournalPayload> HostOutputJournal<C, D> {
         if matches!(&kind, HostOutputKind::Accepted(_)) {
             self.counters.accepted_commands = self.counters.accepted_commands.saturating_add(1);
         }
-        let bytes = kind.payload_bytes();
+        let bytes = match &kind {
+            HostOutputKind::Accepted(command) => command.payload_bytes(),
+            HostOutputKind::Diagnostic(diagnostic) => diagnostic.payload_bytes(),
+        };
+        let capacity_failure = self.records.capacity() < self.limits.max_records;
+        #[cfg(test)]
+        let capacity_failure = capacity_failure || force_capacity_failure;
         let unavailable = if bytes > self.limits.largest_record_bytes {
             Some(UnstoredReason::PayloadExceedsReviewedMaximum)
-        } else if force_capacity_failure || self.records.capacity() < self.limits.max_records {
+        } else if capacity_failure {
             Some(UnstoredReason::InternalCapacityFailure)
         } else {
             None
@@ -364,24 +369,24 @@ impl<C: JournalPayload, D: JournalPayload> HostOutputJournal<C, D> {
         &self,
         cursor: HostOutputCursor,
         max_batch: usize,
-    ) -> Result<StreamRead<'_, C, D>, ReadError> {
+    ) -> Result<StreamRead<'_, C, D>, HostOutputReadError> {
         if cursor.epoch != self.epoch {
-            return Err(ReadError::EpochMismatch {
+            return Err(HostOutputReadError::EpochMismatch {
                 expected: self.epoch,
                 found: cursor.epoch,
             });
         }
         if cursor.next_sequence == 0 {
-            return Err(ReadError::InvalidCursor);
+            return Err(HostOutputReadError::InvalidCursor);
         }
         if cursor.next_sequence > self.next_sequence {
-            return Err(ReadError::FutureCursor {
+            return Err(HostOutputReadError::FutureCursor {
                 requested: cursor.next_sequence,
                 next_sequence: self.next_sequence,
             });
         }
         if max_batch == 0 || max_batch > self.limits.max_read_batch {
-            return Err(ReadError::InvalidBatch {
+            return Err(HostOutputReadError::InvalidBatch {
                 requested: max_batch,
                 maximum: self.limits.max_read_batch,
             });

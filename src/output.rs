@@ -246,6 +246,7 @@ mod tests {
             right_motor: 17,
             left_motor: 42,
             lightbar_rgb: None,
+            blink: None,
         };
         assert_eq!(
             dualshock4(gr_curated_controllers::DualShock4OutputEvent::HidOutput(

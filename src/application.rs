@@ -244,6 +244,7 @@ pub struct ControllerDiagnostics {
     reverse_events_drained: u64,
     write_failures: u64,
     lifecycle_events: u64,
+    dropped_writes: u64,
     dropped_output_events: u64,
     last_error: Option<String>,
 }
@@ -268,6 +269,16 @@ impl ControllerDiagnostics {
     pub const fn lifecycle_events(&self) -> u64 {
         self.lifecycle_events
     }
+    /// Malformed, unacknowledged host writes the provider discarded without
+    /// failing the session. The count is retained after close.
+    ///
+    /// [`Self::dropped_output_events`] counts losses from the bounded queue of
+    /// optional application observations later in the output path.
+    #[must_use]
+    pub const fn dropped_writes(&self) -> u64 {
+        self.dropped_writes
+    }
+    /// Optional output observations lost from the bounded application queue.
     #[must_use]
     pub const fn dropped_output_events(&self) -> u64 {
         self.dropped_output_events
@@ -303,6 +314,7 @@ impl ControllerDiagnostics {
             reverse_events_drained: value.reverse_events_drained,
             write_failures: value.write_failures,
             lifecycle_events: value.lifecycle_events,
+            dropped_writes: value.dropped_writes,
             dropped_output_events: dropped,
             last_error: value.last_error,
         }
@@ -483,6 +495,7 @@ mod tests {
             reverse_events_drained: 2,
             write_failures: 1,
             lifecycle_events: 3,
+            dropped_writes: 0,
             dropped_output_events: 4,
             last_error: Some("HID cleanup failed".into()),
         };

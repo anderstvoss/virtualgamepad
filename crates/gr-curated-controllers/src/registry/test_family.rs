@@ -151,6 +151,7 @@ impl TargetAwareControllerDriver for Fifth {
     }
 }
 impl HidDriver for Fifth {
+    type HostCommand = std::convert::Infallible;
     type Hid = FifthProtocol;
     fn neutralize_state(state: &mut Self::State) {
         Xbox360Definition::neutralize_state(state);

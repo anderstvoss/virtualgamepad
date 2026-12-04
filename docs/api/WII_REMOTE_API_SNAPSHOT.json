@@ -34,6 +34,23 @@
         "impl UnwindSafe for WiiRemoteButton"
       ]
     },
+    "enum.WiiRemoteHostOperation.html": {
+      "declarations": [
+        "#[non_exhaustive]pub enum WiiRemoteHostOperation { Rumble, PlayerLeds { leds: [bool; 4], }, ReportMode { mode: u8, continuous: bool, }, Infrared { channel: u8, enabled: bool, }, SpeakerEnable { enabled: bool, }, SpeakerMute { muted: bool, }, SpeakerConfiguration { configuration: WiiSpeakerConfiguration, }, SpeakerData { configuration: WiiSpeakerConfiguration, disposition: WiiSpeakerDataDisposition, enabled: bool, muted: bool, length: u8, samples: [i16; 40], sample_count: u8, }, RequestStatus, MemoryWrite { space: u8, slave: u8, address: u16, length: u8, }, MemoryRead { space: u8, slave: u8, address: u16, length: u16, }, }"
+      ],
+      "traits": [
+        "impl Clone for WiiRemoteHostOperation",
+        "impl Copy for WiiRemoteHostOperation",
+        "impl Debug for WiiRemoteHostOperation",
+        "impl Eq for WiiRemoteHostOperation",
+        "impl PartialEq for WiiRemoteHostOperation",
+        "impl RefUnwindSafe for WiiRemoteHostOperation",
+        "impl Send for WiiRemoteHostOperation",
+        "impl Sync for WiiRemoteHostOperation",
+        "impl Unpin for WiiRemoteHostOperation",
+        "impl UnwindSafe for WiiRemoteHostOperation"
+      ]
+    },
     "enum.WiiRemoteRevision.html": {
       "declarations": [
         "#[non_exhaustive]pub enum WiiRemoteRevision { Original, EarlyIntegratedPlus, Tr, }",
@@ -173,7 +190,7 @@
         "pub fn import(bytes: Vec<u8>) -> Result<Self, ControlError>",
         "pub fn with_extension_calibration( self, calibration: WiiExtensionCalibration, ) -> Self",
         "pub fn extension_calibration(&self) -> &WiiExtensionCalibration",
-        "pub fn bytes(&self) -> &[u8] \u24d8"
+        "pub fn bytes(&self) -> &[u8] ⓘ"
       ],
       "traits": [
         "impl Clone for WiiEepromImage",
@@ -308,6 +325,8 @@
         "pub fn set_extension(&mut self, value: WiiExtension) -> Result<(), ControlError>",
         "pub fn set_motion_plus( &mut self, gyroscope: [u16; 3], slow: [bool; 3], ) -> Result<(), ControlError>",
         "pub fn host_outputs(&self) -> Result<WiiRemoteOutputs, ControlError>",
+        "pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>",
+        "pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<WiiRemoteHostCommand>, HostOutputReadError>",
         "pub fn set_digital( &mut self, update: DigitalControlUpdate, ) -> Result<(), ControlError>",
         "pub fn neutralize(&mut self) -> Result<(), ControlError>",
         "pub fn commit(&mut self) -> Result<(), CommitError>",
@@ -342,6 +361,23 @@
         "impl TargetAwareControllerDriver for WiiRemoteDefinition",
         "impl Unpin for WiiRemoteDefinition",
         "impl UnwindSafe for WiiRemoteDefinition"
+      ]
+    },
+    "struct.WiiRemoteHostCommand.html": {
+      "declarations": [
+        "#[non_exhaustive]pub struct WiiRemoteHostCommand { pub rumble: bool, pub operation: WiiRemoteHostOperation, }"
+      ],
+      "traits": [
+        "impl Clone for WiiRemoteHostCommand",
+        "impl Copy for WiiRemoteHostCommand",
+        "impl Debug for WiiRemoteHostCommand",
+        "impl Eq for WiiRemoteHostCommand",
+        "impl PartialEq for WiiRemoteHostCommand",
+        "impl RefUnwindSafe for WiiRemoteHostCommand",
+        "impl Send for WiiRemoteHostCommand",
+        "impl Sync for WiiRemoteHostCommand",
+        "impl Unpin for WiiRemoteHostCommand",
+        "impl UnwindSafe for WiiRemoteHostCommand"
       ]
     },
     "struct.WiiRemoteIdentity.html": {

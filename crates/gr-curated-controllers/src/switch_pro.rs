@@ -1152,6 +1152,8 @@ impl SwitchProController {
         self.0.retained_outputs()
     }
 
+    crate::host_output::journal_reads!(0, SwitchProHostCommand);
+
     #[must_use]
     pub fn stream_enabled(&self) -> bool {
         self.0
@@ -1993,6 +1995,47 @@ mod rumble_decode_tests {
             assert_eq!(decoded.right, decode_switch_pro_rumble_word(right));
         }
     }
+}
+
+/// Accepted Switch Pro native command and its rumble words when present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SwitchProHostCommand {
+    UsbHandshake {
+        command: u8,
+    },
+    Rumble(SwitchProRumble),
+    Subcommand {
+        rumble: SwitchProRumble,
+        operation: SwitchProHostSubcommand,
+    },
+}
+
+impl SwitchProHostCommand {
+    /// Extract the original motor words; USB handshakes have no rumble update.
+    /// Use `SwitchProRumble::decode` for source-supported motor intent.
+    #[must_use]
+    pub fn rumble(&self) -> Option<SwitchProRumble> {
+        match self {
+            Self::Rumble(rumble) | Self::Subcommand { rumble, .. } => Some(*rumble),
+            Self::UsbHandshake { .. } => None,
+        }
+    }
+}
+
+/// Switch Pro operations with a family-defined response or output meaning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SwitchProHostSubcommand {
+    DeviceInfo,
+    ReportMode { mode: u8 },
+    TriggerElapsed,
+    SpiRead { address: u32, length: u8 },
+    UsbMcuConfiguration,
+    PlayerLights { mask: u8 },
+    HomeLight(SwitchProHomeLight),
+    Imu { enabled: bool },
+    Vibration { enabled: bool },
 }
 
 /// Source-only HOME light request via subcommand 0x38.

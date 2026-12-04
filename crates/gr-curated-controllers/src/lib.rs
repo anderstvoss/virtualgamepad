@@ -30,6 +30,8 @@
 
 pub mod audio;
 mod common;
+pub mod host_output;
+mod sony_crc;
 mod sony_device_data;
 mod sony_evdev;
 pub mod steam_controller_2026;
