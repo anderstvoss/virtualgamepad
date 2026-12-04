@@ -279,6 +279,13 @@ last accepted intent atomically, including last-write-wins for duplicate keys;
 restore-settings invalidates known intent without inventing factory defaults.
 Malformed settings and unreviewed keys still fail atomically. Serial identity
 remains synthetic or validated caller-set; its reply behavior is unchanged.
+Selector-1 feature command `0xae` accepts declared lengths 1, 21 and 22 in
+64-byte numbered SET buffers, regardless of the Steam client profile. Other
+declared lengths and selectors remain rejected. The existing descriptor-sized
+synthetic serial GET is unchanged. Research #156 records the bounded physical
+shape comparison and prior virtual rejection:
+[`steam-alpha2-ae-selector1-short-form`](https://github.com/anderstvoss/controller-protocol-research/blob/25169014095ec7360554c8d690f7c977ffc652a8/records/claim/steam-alpha2-ae-selector1-short-form.json) and
+[`steam-alpha2-ae-virtual-length-rejection`](https://github.com/anderstvoss/controller-protocol-research/blob/25169014095ec7360554c8d690f7c977ffc652a8/records/claim/steam-alpha2-ae-virtual-length-rejection.json).
 The profile also acknowledges the exact observed DC/E2 two-byte SET bodies
 without retaining state. ED accepts only the exact NUL-terminated protocol
 names `user/wireless_transport`, `esb/bond` and `esb/bond_2`. The transport reply

@@ -1,5 +1,16 @@
 # Pre-alpha API refinement migration
 
+## Alpha 2 — stable controller identity derivation (#511)
+
+Additive ordinary-root and curated API: `DualSenseIdentity::derive(key)`,
+`DualShock4Identity::derive(key)` and `SwitchProIdentity::derive(key)` each take
+`impl AsRef<[u8]>` and return the corresponding identity without opening a
+provider. The default and all-feature API snapshots add these three methods.
+Existing callers require no change; the random per-creation default and
+`generate()` / `from_bytes()` remain unchanged. Steam-facing apps should use
+one stable key per player slot with `with_identity()`; see
+[Identities and Steam](APPLICATION_API.md#identities-and-steam).
+
 ## Provider dropped writes
 
 The ordinary-root `ControllerDiagnostics` adds

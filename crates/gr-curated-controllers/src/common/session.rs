@@ -866,6 +866,34 @@ pub(crate) fn creation_identity() -> Result<[u8; 6], ProviderError> {
     read_identity(&mut &entropy[..])
 }
 
+/// Stable identity v1: FNV-1a 64-bit over a version prefix, family tag,
+/// separator and key. Keep the input encoding and little-endian extraction
+/// fixed for compatibility; this is not a cryptographic hash.
+pub(crate) fn derived_identity(family_tag: &str, key: &[u8]) -> [u8; 6] {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in b"vg-identity-v1\0"
+        .iter()
+        .chain(family_tag.as_bytes())
+        .chain(b"\0")
+        .chain(key)
+    {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    let mut identity = [0; 6];
+    identity.copy_from_slice(&hash.to_le_bytes()[..6]);
+    identity[0] = (identity[0] & 0xfc) | 0x02;
+    identity
+}
+
+// The session module is private; the already re-exported session type
+// provides crate-internal access without changing the common module surface.
+impl<D: HidDriver> ControllerSession<D> {
+    pub(crate) fn derived_identity(family_tag: &str, key: &[u8]) -> [u8; 6] {
+        derived_identity(family_tag, key)
+    }
+}
+
 fn read_identity(source: &mut impl std::io::Read) -> Result<[u8; 6], ProviderError> {
     let mut identity = [0; 6];
     source
@@ -887,6 +915,53 @@ mod identity_tests {
             [254, 1, 2, 3, 4, 5]
         );
         assert!(read_identity(&mut &[1, 2][..]).is_err());
+    }
+
+    #[test]
+    fn derived_identities_have_pinned_vectors_and_valid_flags() {
+        use crate::{
+            dualsense::DualSenseIdentity, dualshock4::DualShock4Identity,
+            switch_pro::SwitchProIdentity,
+        };
+
+        let keys = ["", "com.example.app/player-1", "com.example.app/player-2"];
+        let mut seen = std::collections::BTreeSet::new();
+        let expected = [
+            [18, 206, 92, 128, 95, 181],
+            [106, 220, 39, 91, 196, 146],
+            [30, 222, 39, 91, 196, 147],
+        ];
+        for (key, bytes) in keys.into_iter().zip(expected) {
+            let identity = DualSenseIdentity::derive(key);
+            assert_eq!(identity, DualSenseIdentity::derive(key.as_bytes()));
+            assert_eq!(identity.bytes(), bytes);
+            assert_eq!(DualSenseIdentity::from_bytes(bytes).unwrap(), identity);
+            assert!(seen.insert(bytes));
+        }
+        let expected = [
+            [154, 124, 178, 62, 254, 98],
+            [6, 97, 125, 57, 152, 56],
+            [238, 91, 125, 57, 152, 53],
+        ];
+        for (key, bytes) in keys.into_iter().zip(expected) {
+            let identity = DualShock4Identity::derive(key);
+            assert_eq!(identity, DualShock4Identity::derive(key.as_bytes()));
+            assert_eq!(identity.bytes(), bytes);
+            assert_eq!(DualShock4Identity::from_bytes(bytes).unwrap(), identity);
+            assert!(seen.insert(bytes));
+        }
+        let expected = [
+            [78, 212, 184, 92, 23, 88],
+            [230, 214, 68, 66, 245, 222],
+            [154, 216, 68, 66, 245, 223],
+        ];
+        for (key, bytes) in keys.into_iter().zip(expected) {
+            let identity = SwitchProIdentity::derive(key);
+            assert_eq!(identity, SwitchProIdentity::derive(key.as_bytes()));
+            assert_eq!(identity.bytes(), bytes);
+            assert_eq!(SwitchProIdentity::from_bytes(bytes).unwrap(), identity);
+            assert!(seen.insert(bytes));
+        }
     }
 }
 

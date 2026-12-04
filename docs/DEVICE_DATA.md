@@ -2,7 +2,7 @@
 
 **Scope.** This is a source-only audit of curated realizations; it is not a physical-device conformance finding. The audited default is synthetic. **Identity** must vary for independently created sessions and permit caller restoration where exposed; **inert factory data** (calibration, firmware and descriptive capability constants) does not need variation. Caller-supplied bytes are read at runtime and must never be added to either public repository.
 
-A transport-only `physical_path` suffix is not a controller-reported identity. Only UHID has a `uniq` field in this set; uinput does not expose that field. UHID Bluetooth is a locally synthesized kernel HID device, not discoverable radio pairing.
+A transport-only `physical_path` suffix is not a controller-reported identity. For stable Steam-facing identities, see [Identities and Steam](APPLICATION_API.md#identities-and-steam). Only UHID has a `uniq` field in this set; uinput does not expose that field. UHID Bluetooth is a locally synthesized kernel HID device, not discoverable radio pairing.
 
 ## Emitted data by field and realization
 

@@ -35,6 +35,8 @@ labels. Callers choosing persistence should generate/store an identity and use
 the explicit family identity option from the first creation. The current default is preserved
 for compatibility, not declared a permanent persistence policy.
 
+For deterministic slot-based derivation, see [Identities and Steam](../APPLICATION_API.md#identities-and-steam).
+
 Use distinct identities for concurrently connected logical controllers. Deliberate
 reuse in simultaneous sessions may collide in host-driver/consumer identity
 registries; the library does not provide global arbitration or promise that such

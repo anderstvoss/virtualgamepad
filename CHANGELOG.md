@@ -8,6 +8,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Alpha 2 (in progress)
 
+- **Added:** Stable, key-derived identities for DualSense, DualShock 4 and Switch
+  Pro as an opt-in Steam listing workaround (#511); random defaults unchanged.
 - **Added:** Three local Bluetooth-bus UHID realizations (DualSense, DualShock 4,
   Switch Pro). These provide native HID over UHID, **not** Bluetooth pairing
   or a radio transport. Wii Remote and Xbox Series also expose their previously
@@ -34,6 +36,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- `scripts/feature-matrix.py` lists or runs clippy for every feature cell
+  (workspace defaults and all features, plus each package with no defaults,
+  each feature alone and all features), which CI's all-features lint misses.
 - `ControllerDiagnostics::dropped_writes()` exposes the provider's count of
   discarded malformed host writes, including after close.
 - The ordinary root now includes Wii Remote and Steam Controller 2026 handles
