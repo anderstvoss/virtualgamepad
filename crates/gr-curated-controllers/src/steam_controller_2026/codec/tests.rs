@@ -1173,9 +1173,12 @@ fn serial_selector1_short_form_completes_each_poll_and_closes_once() {
         .unwrap();
         let mut expected_wire = [0; 64];
         expected_wire[..23].copy_from_slice(b"\x01\xae\x14\x01VGP-TEST-0123456789");
-        let serial_reply = Reply::Get(Ok(
-            Report::from_wire(ReportType::Feature, true, &expected_wire).unwrap(),
-        ));
+        let serial_reply = Reply::Get(Ok(Report::from_wire(
+            ReportType::Feature,
+            true,
+            &expected_wire,
+        )
+        .unwrap()));
         runtime.service(0).unwrap();
         let mut ordinal = 1;
         for (length, selector, accepted) in [
