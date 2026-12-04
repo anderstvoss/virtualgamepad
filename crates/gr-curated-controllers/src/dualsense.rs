@@ -1466,21 +1466,28 @@ impl DualSenseHidOutput {
         else {
             return None;
         };
-        let right_valid = valid_flag0 & 0x04 != 0;
-        let left_valid = valid_flag0 & 0x08 != 0;
-        Some((
-            DualSenseTriggerEffectUpdate {
-                valid: right_valid,
-                raw: *right_trigger_effect,
-                effect: right_valid.then(|| decode_dualsense_trigger_effect(*right_trigger_effect)),
-            },
-            DualSenseTriggerEffectUpdate {
-                valid: left_valid,
-                raw: *left_trigger_effect,
-                effect: left_valid.then(|| decode_dualsense_trigger_effect(*left_trigger_effect)),
-            },
+        Some(decode_trigger_updates(
+            *valid_flag0,
+            *right_trigger_effect,
+            *left_trigger_effect,
         ))
     }
+}
+
+fn decode_trigger_updates(
+    valid_flag0: u8,
+    right: [u8; 11],
+    left: [u8; 11],
+) -> (DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate) {
+    let update = |raw: [u8; 11], valid: bool| DualSenseTriggerEffectUpdate {
+        valid,
+        raw,
+        effect: valid.then(|| decode_dualsense_trigger_effect(raw)),
+    };
+    (
+        update(right, valid_flag0 & 0x04 != 0),
+        update(left, valid_flag0 & 0x08 != 0),
+    )
 }
 
 #[cfg(test)]
@@ -1761,6 +1768,17 @@ pub struct DualSenseHostCommand {
     pub lightbar_rgb: Option<[u8; 3]>,
 }
 impl DualSenseHostCommand {
+    /// Decode the (right, left) trigger updates of this accepted command.
+    /// An unset validity bit preserves the raw block but means no update, not Off.
+    #[must_use]
+    pub fn trigger_effects(&self) -> (DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate) {
+        decode_trigger_updates(
+            self.valid_flag0,
+            self.right_trigger_effect,
+            self.left_trigger_effect,
+        )
+    }
+
     fn decode(report: &gr_hid::Report) -> Self {
         let DualSenseHidOutput::UsbOutput {
             valid_flag0,

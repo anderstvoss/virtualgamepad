@@ -112,6 +112,47 @@ fn create_with_options(image: WiiEepromImage, options: Compat) -> (WiiRemoteCont
     .unwrap();
     (controller, fake)
 }
+#[test]
+fn wii_journal_rumble_bit_and_payload_match_output_observations() {
+    use crate::host_output::{HostOutputCommand, HostOutputKind};
+
+    let (mut controller, fake) = create(WiiEepromImage::default());
+    let start = controller.host_output_cursor().unwrap();
+    controller.service(&mut |_| {}).unwrap();
+    let mut cursor = controller.read_host_output(start, 12).unwrap().next_cursor;
+    for (id, flags) in [(0x10, 0), (0x10, 1), (0x11, 0x10), (0x11, 0x11)] {
+        fake.0
+            .lock()
+            .unwrap()
+            .events
+            .push_back(RawReverseEvent::HidOutput {
+                report_id: Some(id),
+                bytes: vec![flags],
+            });
+        let mut output = None;
+        controller
+            .service(&mut |event| {
+                if let RawReverseEvent::HidOutput { report_id, bytes } = event {
+                    output = Some((report_id, bytes));
+                }
+            })
+            .unwrap();
+        let read = controller.read_host_output(cursor, 1).unwrap();
+        let HostOutputKind::Accepted(HostOutputCommand::Hid { command, report }) =
+            &read.records[0].kind
+        else {
+            panic!("expected accepted Wii Remote output");
+        };
+        assert_eq!(command.rumble, flags & 1 != 0);
+        assert_eq!(
+            report.decode_payload(|id, payload| Some((id, payload.to_vec()))),
+            output
+        );
+        assert!(output.is_some());
+        cursor = read.next_cursor;
+    }
+}
+
 #[cfg(not(target_os = "linux"))]
 #[test]
 fn public_creation_rejects_an_unsupported_platform_before_identity_generation() {

@@ -2011,6 +2011,18 @@ pub enum SwitchProHostCommand {
     },
 }
 
+impl SwitchProHostCommand {
+    /// Extract the original motor words; USB handshakes have no rumble update.
+    /// Use `SwitchProRumble::decode` for source-supported motor intent.
+    #[must_use]
+    pub fn rumble(&self) -> Option<SwitchProRumble> {
+        match self {
+            Self::Rumble(rumble) | Self::Subcommand { rumble, .. } => Some(*rumble),
+            Self::UsbHandshake { .. } => None,
+        }
+    }
+}
+
 /// Switch Pro operations with a family-defined response or output meaning.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

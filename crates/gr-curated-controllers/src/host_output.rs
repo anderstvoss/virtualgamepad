@@ -63,6 +63,18 @@ impl HostHidReport {
         &self.wire
     }
 
+    /// Decode the original ID-excluded payload with a caller-supplied pure decoder.
+    /// The report has already passed journal admission; this does not replay it.
+    #[must_use]
+    pub fn decode_payload<T>(&self, decoder: fn(Option<u8>, &[u8]) -> Option<T>) -> Option<T> {
+        let payload = if self.report_id.is_some() {
+            self.wire.get(1..)?
+        } else {
+            self.wire.as_ref()
+        };
+        decoder(self.report_id, payload)
+    }
+
     fn new(submission: HostHidSubmission, report: &Report) -> Self {
         Self {
             submission,
@@ -98,6 +110,29 @@ pub enum HostForceFeedbackCommand {
     Erase {
         effect_id: u32,
     },
+}
+
+impl HostForceFeedbackCommand {
+    /// Return the conventional playback view of an accepted play or stop.
+    /// Upload and erase are not playback. This is a value conversion, not
+    /// a new host observation; all effect fields remain unchanged.
+    #[must_use]
+    pub fn playback_event(&self) -> Option<ForceFeedbackEvent> {
+        match self {
+            Self::Play {
+                effect,
+                repetitions,
+            } => Some(ForceFeedbackEvent::Playback {
+                effect: *effect,
+                repetitions: *repetitions,
+            }),
+            Self::Stop { effect } => Some(ForceFeedbackEvent::Playback {
+                effect: *effect,
+                repetitions: 0,
+            }),
+            Self::Upload { .. } | Self::Erase { .. } => None,
+        }
+    }
 }
 
 /// Semantic refusal within a HID report whose rumble was committed.
