@@ -101,3 +101,72 @@ Full results: [cleanup 2 host evidence](https://github.com/anderstvoss/controlle
   HIDAPI-off evdev fallback mapped 1/8, 1/8 and 4/8.
 - Bluetooth timing: every N1 and N3 batch reached all endpoints (50/50 and
   150/150 for create, appear, direct open, SDL open and removal).
+
+## Cleanup 3 outcomes
+
+Virtualgamepad source revision `3a6169cbf4bbbfa47e32d9142425028f5bc7b19b`.
+The host used Linux 7.3.0-1-mainline, SDL 3.4.20, and Dolphin 2609.
+The operator ran the privileged steps because the agent shell reported
+`NoNewPrivs=1`. Both virtual device nodes were accessible.
+[Cleanup 3 research evidence](https://github.com/anderstvoss/controller-protocol-research/blob/c8b4903f995e6667d4032900df2770d51f56cf02/docs/alpha2-polish-cleanup-3.md).
+
+### Wii retail descriptor
+
+Original and Plus completed the Wiimote probe after memory compaction.
+Each HID parent's uniq matched its typed identity. Each device returned
+four matching synthetic EEPROM chunks, listed one owned SDL default evdev
+joystick with no owned SDL HIDAPI claim, and connected in Dolphin as a real
+Remote. The operator restored both exact-node ACLs and both devices were
+removed. The shared observations matched cleanup 1's synthetic-descriptor
+Original baseline. Cleanup 1 had no Dolphin result in its baseline receipt.
+
+### Generic USB driver
+
+All three sessions per family bound to `hid-generic` with
+`hid.ignore_special_drivers` set to `1`. Each exposed one openable evdev
+node and opened in SDL evdev. SDL HIDAPI recorded zero exact-path opens
+for all nine generic sessions and for the three stock controls in this run.
+The parameter returned to its original value of `0`. Fresh devices bound to
+`playstation` for DualSense and DS4 and `nintendo` for Switch Pro.
+
+Steam opened the owned generic Switch Pro hidraw node after a qualifying
+DualSense preflight. The Switch Pro did not appear in the Controller page,
+and two new type `147` decode errors occurred while it was connected. The
+listing and neutral-state result remains inconclusive.
+[Steam controller-list issue](https://github.com/anderstvoss/virtualgamepad/issues/511).
+
+### Steam DualSense gyro
+
+After a qualifying stock-driver Steam preflight, both USB and Bluetooth
+Gyro Calibration screens moved during a sustained stimulus and returned to
+zero on all three axes. Each measured connection reused a private synthetic
+identity after a five-second priming connection. Successful feature
+`0x05` replies, advancing timestamps and one-byte sequence counters, and
+sustained nonzero gyro reports were observed on both transports. No dedicated
+motion-enable or rate request was identified. The reason the cleanup 2
+display stayed neutral remains inconclusive.
+
+### First-generation DS4
+
+The physical first-generation DS4 was unavailable. The USB and Bluetooth
+version and mapping comparisons are deferred until after Alpha 2.
+
+### Rendered matrix
+
+Render these rows with
+`scripts/alpha2-polish-report.py ATTEMPT_DIR SHA --row-prefix cleanup3-`.
+The gyro rows describe the unresolved investigation, including the verified
+screen response in their counts.
+
+| Row | Step | Family | Realization | Result |
+| --- | --- | --- | --- | --- |
+| `cleanup3-wii-original` | 1 | wii-remote-original | linux.uhid.bluetooth | verified (acl restored 1, dolphin connections 1, driver probe 1, eeprom matches 4, removed 1, sdl evdev joysticks 1, sdl hidapi claims 0, typed uniq match 1) |
+| `cleanup3-wii-plus` | 1 | wii-remote-plus | linux.uhid.bluetooth | verified (acl restored 1, dolphin connections 1, driver probe 1, eeprom matches 4, removed 1, sdl evdev joysticks 1, sdl hidapi claims 0, typed uniq match 1) |
+| `cleanup3-generic-dualsense` | 2 | dualsense | linux.uhid.usb | verified (evdev opens 3, generic binds 3, removed 3, sdl evdev opens 3, sdl hidapi opens 0, stock bind after restoration 1) |
+| `cleanup3-generic-dualshock4` | 2 | dualshock4 | linux.uhid.usb | verified (evdev opens 3, generic binds 3, removed 3, sdl evdev opens 3, sdl hidapi opens 0, stock bind after restoration 1) |
+| `cleanup3-generic-switch-pro` | 2 | switch-pro | linux.uhid.usb | verified (evdev opens 3, generic binds 3, removed 3, sdl evdev opens 3, sdl hidapi opens 0, stock bind after restoration 1) |
+| `cleanup3-steam-switch-generic` | 2 | switch-pro | linux.uhid.usb | inconclusive (generic binds 1, listed 0, removed 1, steam owned hidraw opens 1, type 147 errors 2) |
+| `cleanup3-steam-dualsense-gyro-usb` | 3 | dualsense | linux.uhid.usb | inconclusive (feature replies 7, matched gyro frames 1957, removed 1, returned neutral 1, screen moved 1) |
+| `cleanup3-steam-dualsense-gyro-bluetooth` | 3 | dualsense | linux.uhid.bluetooth | inconclusive (feature replies 6, matched gyro frames 7021, removed 1, returned neutral 1, screen moved 1) |
+| `cleanup3-ds4-version-usb` | 4 | dualshock4 | linux.uhid.usb | unavailable |
+| `cleanup3-ds4-version-bluetooth` | 4 | dualshock4 | linux.uhid.bluetooth | unavailable |
