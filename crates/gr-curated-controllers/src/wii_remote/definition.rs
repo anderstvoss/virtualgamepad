@@ -86,7 +86,7 @@ static RESTRICTIONS: &[TargetRestriction] = &[
     },
     TargetRestriction {
         feature: "speaker audio",
-        reason: "control reports and register writes are acknowledged without audio; speaker data is discarded except for shared rumble; playback remains gated under D7 and ADR-0023",
+        reason: "speaker control, configuration and decoded data are journaled as source-model records; playback remains gated under D7 and ADR-0023",
     },
     TargetRestriction {
         feature: "early integrated Plus identity",
@@ -238,7 +238,7 @@ impl ControllerFamily for WiiRemoteDefinition {
     const SUBSYSTEMS: &'static [FamilyOperation] = &[FamilyOperation {
         name: "speaker_control",
         targets: WII_HID,
-        detail: "Acknowledges speaker control and register writes. Playback is unavailable.",
+        detail: "Acknowledges speaker control and register writes; journals source-model speaker data. Playback is unavailable.",
     }];
     const PERSISTENT_RESOURCES: &'static [FamilyOperation] = &[FamilyOperation {
         name: "eeprom",
@@ -254,7 +254,7 @@ impl ControllerFamily for WiiRemoteDefinition {
         FamilyOperation {
             name: "speaker_playback",
             targets: WII_HID,
-            detail: "Speaker data is discarded while preserving the shared rumble bit.",
+            detail: "Speaker data is journaled; no audio endpoint or playback is provided.",
         },
         FamilyOperation {
             name: "eeprom",
@@ -370,7 +370,13 @@ impl common::HidDriver for Configured {
         Some(crate::host_output::FamilyJournalLimits {
             records: 96,
             bytes: 8192,
-            record_bytes: 112,
+            // 20 ADPCM bytes produce at most 40 i16 samples (80 bytes), stored
+            // inline in the command. The envelope includes the command and HID
+            // metadata; add the maximum 22 original wire bytes. Use the exact
+            // target layout rather than guessing alignment or double-counting samples.
+            record_bytes: std::mem::size_of::<
+                crate::host_output::HostOutputCommand<super::WiiRemoteHostCommand>,
+            >() + 22,
             batch: 24,
             hid_wire_bytes: 22,
         });

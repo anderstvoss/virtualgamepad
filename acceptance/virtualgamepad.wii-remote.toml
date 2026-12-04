@@ -2,7 +2,7 @@ schema_version = 1
 controller = "virtualgamepad.wii-remote"
 research_revision = "07bfb6ca38537fabf056be628e53d1c9898608fb"
 realizations = ["linux.uinput", "linux.uhid.bluetooth"]
-refused_operations = ["speaker-audio", "real-bluetooth", "usb-uhid", "early-plus-identity", "classic-pro-wire-identity", "encrypted-extensions", "factory-calibration-defaults", "visible-extended-full-ir"]
+refused_operations = ["speaker-playback", "real-bluetooth", "usb-uhid", "early-plus-identity", "classic-pro-wire-identity", "encrypted-extensions", "factory-calibration-defaults", "visible-extended-full-ir"]
 persistent_resources = ["caller-imported-eeprom", "caller-imported-extension-calibration"]
 
 [[functions]]
@@ -201,13 +201,13 @@ id = "dolphin"
 id = "speaker-audio"
 [functions.cells]
 "linux.uinput" = { status = "not-supported", test_id = "not_applicable", evidence = [], reason = "No HID output-report channel or audio endpoint; playback remains gated under D7/ADR-0023. Level: Generic." }
-"linux.uhid.bluetooth" = { status = "not-supported", test_id = "not_applicable", evidence = [], reason = "Speaker audio bytes are discarded; control acknowledgement is separate from playback, which remains gated under D7/ADR-0023. Level: Native HID." }
+"linux.uhid.bluetooth" = { status = "source-evidence", test_id = "wii_remote::lifecycle_tests::speaker_journal_matches_decoder_at_acceptance_boundary", evidence = ["audio-wii-dolphin-control-and-stream-reports", "audio-wii-dolphin-speaker-register-model", "audio-wii-dolphin-pcm-adpcm-rate", "audio-wii-dolphin-yamaha-adpcm-nibbles", "audio-wii-dolphin-decoder-arithmetic-and-state"], reason = "Accepted speaker configuration and data journal records preserve source-model samples, disposition, wire bytes and rumble. Not physically verified; Dolphin host run pending. Playback remains unavailable. Level: Native HID." }
 
 [[functions]]
 id = "speaker-control-ack"
 [functions.cells]
 "linux.uinput" = { status = "not-supported", test_id = "not_applicable", evidence = [], reason = "uinput has no HID output-report or addressed memory channel; its existing rumble behavior is unchanged. Level: Generic." }
-"linux.uhid.bluetooth" = { status = "source-evidence", test_id = "wii_remote::codec::speaker_tests::control_acknowledgements_retain_state_and_shared_rumble", evidence = ["wii-gap-wiibrew-speaker-control-reports", "audio-wii-dolphin-control-and-stream-reports", "wii-gap-wiibrew-speaker-init-config-registers", "audio-wii-dolphin-speaker-register-model", "wii-gap-wiibrew-status-20-resend"], reason = "Control intent and bounded register writes are retained and ACKed without producing audio; speaker data has only its shared rumble effect. Deterministic source-model regression, not audio acceptance. Level: Native HID." }
+"linux.uhid.bluetooth" = { status = "source-evidence", test_id = "wii_remote::codec::speaker_tests::control_acknowledgements_retain_state_and_shared_rumble", evidence = ["wii-gap-wiibrew-speaker-control-reports", "audio-wii-dolphin-control-and-stream-reports", "wii-gap-wiibrew-speaker-init-config-registers", "audio-wii-dolphin-speaker-register-model", "wii-gap-wiibrew-status-20-resend"], reason = "Control intent and bounded register writes are retained and ACKed without producing audio; speaker data is journaled without playback. Deterministic source-model regression, not audio acceptance. Level: Native HID." }
 
 [[functions]]
 id = "speaker-configuration-decode"
