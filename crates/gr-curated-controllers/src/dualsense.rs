@@ -1466,21 +1466,28 @@ impl DualSenseHidOutput {
         else {
             return None;
         };
-        let right_valid = valid_flag0 & 0x04 != 0;
-        let left_valid = valid_flag0 & 0x08 != 0;
-        Some((
-            DualSenseTriggerEffectUpdate {
-                valid: right_valid,
-                raw: *right_trigger_effect,
-                effect: right_valid.then(|| decode_dualsense_trigger_effect(*right_trigger_effect)),
-            },
-            DualSenseTriggerEffectUpdate {
-                valid: left_valid,
-                raw: *left_trigger_effect,
-                effect: left_valid.then(|| decode_dualsense_trigger_effect(*left_trigger_effect)),
-            },
+        Some(decode_trigger_updates(
+            *valid_flag0,
+            *right_trigger_effect,
+            *left_trigger_effect,
         ))
     }
+}
+
+fn decode_trigger_updates(
+    valid_flag0: u8,
+    right: [u8; 11],
+    left: [u8; 11],
+) -> (DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate) {
+    let update = |raw: [u8; 11], valid: bool| DualSenseTriggerEffectUpdate {
+        valid,
+        raw,
+        effect: valid.then(|| decode_dualsense_trigger_effect(raw)),
+    };
+    (
+        update(right, valid_flag0 & 0x04 != 0),
+        update(left, valid_flag0 & 0x08 != 0),
+    )
 }
 
 #[cfg(test)]
@@ -1761,6 +1768,17 @@ pub struct DualSenseHostCommand {
     pub lightbar_rgb: Option<[u8; 3]>,
 }
 impl DualSenseHostCommand {
+    /// Decode the (right, left) trigger updates of this accepted command.
+    /// An unset validity bit preserves the raw block but means no update, not Off.
+    #[must_use]
+    pub fn trigger_effects(&self) -> (DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate) {
+        decode_trigger_updates(
+            self.valid_flag0,
+            self.right_trigger_effect,
+            self.left_trigger_effect,
+        )
+    }
+
     fn decode(report: &gr_hid::Report) -> Self {
         let DualSenseHidOutput::UsbOutput {
             valid_flag0,
@@ -2606,6 +2624,99 @@ impl crate::common::session_tests::ControllerFixture for DualSenseController {
 mod tests {
     use super::*;
     use crate::common::session_tests::{ControllerFixture as _, InputFixture as _};
+
+    #[test]
+    fn bluetooth_typed_output_reaches_service_callback() {
+        use crate::common::session_tests::snapshot_session;
+
+        fn service_output(controller: &mut DualSenseController) -> Vec<DualSenseHidOutput> {
+            let mut outputs = Vec::new();
+            controller
+                .service(&mut |event| {
+                    if let DualSenseOutputEvent::HidOutput(output) = event {
+                        outputs.push(output);
+                    }
+                })
+                .unwrap();
+            outputs
+        }
+
+        let mut common = [0; 47];
+        common[..4].copy_from_slice(&[0x0d, 0x14, 0x33, 0x44]);
+        common[10..14].copy_from_slice(&[0x25, 3, 0, 7]);
+        common[21] = 0x06;
+        common[43..].copy_from_slice(&[0x35, 10, 20, 30]);
+
+        let (session, usb_io) = snapshot_session(
+            DualSenseDefinition::default(),
+            RealizationTarget::LINUX_UHID_USB,
+            [true; 3],
+        );
+        let mut usb = DualSenseController(session, DualSenseDeviceData::default());
+        assert!(service_output(&mut usb).is_empty());
+        usb_io
+            .lock()
+            .unwrap()
+            .events
+            .push_back(RawReverseEvent::HidOutput {
+                report_id: Some(2),
+                bytes: common.to_vec(),
+            });
+        let expected = service_output(&mut usb);
+        assert!(matches!(
+            expected.as_slice(),
+            [DualSenseHidOutput::UsbOutput {
+                right_motor: Some(0x33),
+                left_motor: Some(0x44),
+                lightbar_rgb: Some([10, 20, 30]),
+                player_leds: Some(0x15),
+                ..
+            }]
+        ));
+        let retained = usb.host_outputs().unwrap();
+        usb.close();
+        assert_eq!(usb_io.lock().unwrap().destroys, 1);
+
+        for header in [&[0x31, 0, 0x10][..], &[0x31, 0x02]] {
+            let (session, io) = snapshot_session(
+                DualSenseDefinition::default(),
+                RealizationTarget::LINUX_UHID_BLUETOOTH,
+                [true; 3],
+            );
+            let mut controller = DualSenseController(session, DualSenseDeviceData::default());
+            assert!(service_output(&mut controller).is_empty());
+            let mut wire = [0; bluetooth::ENHANCED_LENGTH];
+            wire[..header.len()].copy_from_slice(header);
+            wire[header.len()..header.len() + common.len()].copy_from_slice(&common);
+            bluetooth::sign(bluetooth::OUTPUT_SEED, &mut wire);
+
+            io.lock()
+                .unwrap()
+                .events
+                .push_back(RawReverseEvent::HidOutput {
+                    report_id: Some(bluetooth::ENHANCED_ID),
+                    bytes: wire[1..].to_vec(),
+                });
+            assert_eq!(service_output(&mut controller), expected);
+            assert_eq!(controller.host_outputs().unwrap(), retained);
+
+            wire[header.len() + 44] ^= 1;
+            io.lock()
+                .unwrap()
+                .events
+                .push_back(RawReverseEvent::HidOutput {
+                    report_id: Some(bluetooth::ENHANCED_ID),
+                    bytes: wire[1..].to_vec(),
+                });
+            assert!(service_output(&mut controller).is_empty());
+            assert!(service_output(&mut controller).is_empty());
+            assert_eq!(controller.host_outputs().unwrap(), retained);
+
+            controller.close();
+            controller.close();
+            assert_eq!(io.lock().unwrap().destroys, 1);
+        }
+    }
 
     #[test]
     fn led_fields_are_validity_gated_and_keep_the_original_report() {
