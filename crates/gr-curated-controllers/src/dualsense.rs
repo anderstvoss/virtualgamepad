@@ -2350,6 +2350,23 @@ impl DualSenseIdentity {
     pub fn generate() -> Result<Self, ProviderError> {
         common::creation_identity().map(Self)
     }
+    /// Derive a synthetic identity stable for the same key across runs and vg versions.
+    ///
+    /// Use an app-scoped key such as `"com.example.app/player-1"`. Two live
+    /// controllers of this family must not share a key: vg does not arbitrate
+    /// duplicate identities, and host drivers or consumers may reject or
+    /// conflate them. Hash collisions are also possible.
+    /// See [#511](https://github.com/anderstvoss/virtualgamepad/issues/511)
+    /// for the Steam workaround.
+    #[must_use]
+    pub fn derive(key: impl AsRef<[u8]>) -> Self {
+        Self(
+            common::ControllerSession::<DualSenseDefinition>::derived_identity(
+                "dualsense",
+                key.as_ref(),
+            ),
+        )
+    }
     /// Restore pairing-feature bytes with locally administered unicast flags.
     pub fn from_bytes(bytes: [u8; 6]) -> Result<Self, ProviderError> {
         common::validate_address(bytes, "DualSense").map(Self)

@@ -19,6 +19,11 @@ an API freeze do not promote a cell.
 
 ## Known limitations
 
+- Steam client build `1794536281` can fail to list previously unseen native-HID
+  DualSense, DualShock 4 and Switch Pro controllers in affected launches
+  ([#511](https://github.com/anderstvoss/virtualgamepad/issues/511)). Reuse a
+  stable per-slot identity via [`derive`](APPLICATION_API.md#identities-and-steam);
+  the first connection can still be missed. This does not fix Steam itself.
 - Sustained audio continuity and latency are not validated; dropouts may occur
   (#135, #143, #145).
 - Physical-reference fidelity is not validated (#136). Xbox 360 is a standard-HID
