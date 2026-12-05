@@ -2593,7 +2593,9 @@ mod tests {
                 dpad: [true, false, false, true],
                 left: (SwitchProAxis::new(-1234), SwitchProAxis::new(2345)),
                 right: (SwitchProAxis::new(i16::MAX), SwitchProAxis::new(i16::MIN)),
-                buttons: [true, false, true, true, true, false, true, false, false, true],
+                buttons: [
+                    true, false, true, true, true, false, true, false, false, true,
+                ],
                 motion: SwitchProMotionSample {
                     accelerometer: [400, -800, 1200],
                     gyroscope: [1, -2, 3],
