@@ -3476,7 +3476,7 @@ mod tests {
                 if io.events.is_empty() {
                     probe_drain::State::Complete
                 } else {
-                    probe_drain::State::NintendoProbing
+                    probe_drain::State::Probing
                 }
             },
             || elapsed.get(),
@@ -3524,7 +3524,7 @@ mod tests {
         );
         let elapsed = Cell::new(Duration::ZERO);
         controller.drain_probe(
-            || probe_drain::State::NintendoProbing,
+            || probe_drain::State::Probing,
             || elapsed.get(),
             |wait| elapsed.set(elapsed.get() + wait),
         );
