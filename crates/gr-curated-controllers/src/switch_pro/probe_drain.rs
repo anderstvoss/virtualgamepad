@@ -1,4 +1,4 @@
-use crate::common::uhid_drain::{self, Device, OwnedDevice, children};
+use crate::common::uhid_drain::{self, Device, OwnedDevice, has_registered_input};
 use gr_realization_api::ProviderError;
 #[cfg(all(test, target_os = "linux"))]
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ const UNBOUND_QUIET: Duration = Duration::from_millis(100);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum State {
     Complete,
-    NintendoProbing,
+    Probing,
     Unbound,
 }
 
@@ -23,7 +23,7 @@ pub(super) fn run(
     uhid_drain::run(
         || match inspect() {
             State::Complete => uhid_drain::State::Complete,
-            State::NintendoProbing => uhid_drain::State::Active,
+            State::Probing => uhid_drain::State::Active,
             State::Unbound => uhid_drain::State::Quiet,
         },
         || service().map_err(|error| format!("Nintendo UHID probe drain failed: {error}")),
@@ -56,13 +56,10 @@ impl<'a> Probe<'a> {
             Device::Pending => return State::Unbound,
         };
         match fs::read_link(device.join("driver")) {
-            Ok(driver) if !driver.ends_with("nintendo") => State::Complete,
-            // Nintendo registers input after the synchronous HID exchanges.
-            // An evdev handler and the number of registered devices are immaterial.
-            Ok(_) if children(&device.join("input")).any(|input| input.join("name").is_file()) => {
-                State::Complete
-            }
-            Ok(_) => State::NintendoProbing,
+            // Nintendo registers input after its synchronous HID exchanges.
+            // A fallback driver must also show progress beyond its provisional link.
+            Ok(_) if has_registered_input(device) => State::Complete,
+            Ok(_) => State::Probing,
             Err(_) => State::Unbound,
         }
     }
@@ -70,7 +67,12 @@ impl<'a> Probe<'a> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use super::super::{
+        SwitchProController, SwitchProDefinition, SwitchProSpiImage, tests::fixture_identity,
+    };
     use super::*;
+    use crate::{RealizationTarget, common::session_tests::snapshot_session};
+    use gr_realization_api::{ProviderFrame, RawReverseEvent};
     use std::cell::Cell;
 
     struct Fixture(PathBuf);
@@ -81,7 +83,82 @@ mod tests {
     }
 
     #[test]
-    fn completion_requires_owned_registered_input_or_a_terminal_binding() {
+    fn transient_generic_probe_does_not_skip_nintendo_replies() {
+        for (target, request, expected_reply) in [
+            (
+                RealizationTarget::LINUX_UHID_USB,
+                RawReverseEvent::HidOutput {
+                    report_id: Some(0x80),
+                    bytes: vec![0x02],
+                },
+                0x81,
+            ),
+            (
+                RealizationTarget::LINUX_UHID_BLUETOOTH,
+                RawReverseEvent::HidOutput {
+                    report_id: Some(0x01),
+                    bytes: vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02],
+                },
+                0x21,
+            ),
+        ] {
+            let root =
+                std::env::temp_dir().join(format!("vg-switch-reprobe-test-{}", std::process::id()));
+            fs::create_dir(&root).unwrap();
+            let _fixture = Fixture(root.clone());
+            let device = root.join("owned");
+            fs::create_dir(&device).unwrap();
+            fs::write(device.join("uevent"), "HID_PHYS=owned-switch\n").unwrap();
+            let driver = device.join("driver");
+            std::os::unix::fs::symlink("../hid-generic", &driver).unwrap();
+
+            let (session, record) =
+                snapshot_session(SwitchProDefinition::default(), target, [true, true, false]);
+            let mut controller = SwitchProController::from_session(
+                session,
+                fixture_identity(),
+                SwitchProSpiImage::default(),
+            );
+            let mut probe = Probe::new("owned-switch");
+            let now = Cell::new(Duration::ZERO);
+            let mut request = Some(request);
+            controller.drain_probe(
+                || probe.state_in(&root),
+                || now.get(),
+                |wait| {
+                    now.set(now.get() + wait);
+                    let mut io = record.lock().unwrap();
+                    assert_eq!(io.destroys, 0);
+                    if let Some(request) = request.take() {
+                        fs::remove_file(&driver).unwrap();
+                        std::os::unix::fs::symlink("../nintendo", &driver).unwrap();
+                        io.events.push_back(request);
+                    } else if io.sent.iter().any(|frame| matches!(
+                        frame, ProviderFrame::HidInput { report_id: Some(id), .. } if *id == expected_reply
+                    )) {
+                        let input = device.join("input/input0");
+                        fs::create_dir_all(&input).unwrap();
+                        fs::write(input.join("name"), "test input").unwrap();
+                    }
+                },
+            );
+            assert_eq!(controller.3, Some(Outcome::Completed));
+            assert_eq!(now.get(), Duration::from_millis(4));
+            controller.close();
+            controller.close();
+            drop(controller);
+            let io = record.lock().unwrap();
+            assert_eq!(io.destroys, 1);
+            assert!(io.events.is_empty());
+            assert!(io.sent.iter().any(|frame| matches!(
+                frame, ProviderFrame::HidInput { report_id: Some(id), bytes }
+                    if *id == expected_reply && bytes[if *id == 0x81 { 0 } else { 13 }] == 0x02
+            )));
+        }
+    }
+
+    #[test]
+    fn completion_requires_owned_registered_input_or_device_removal() {
         let root =
             std::env::temp_dir().join(format!("vg-switch-probe-test-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
@@ -99,7 +176,7 @@ mod tests {
         let input = foreign.join("input/input0");
         fs::create_dir_all(&input).unwrap();
         fs::write(input.join("name"), "test input").unwrap();
-        assert_eq!(probe.state_in(&root), State::NintendoProbing);
+        assert_eq!(probe.state_in(&root), State::Probing);
 
         let input = owned.join("input/input0");
         fs::create_dir_all(&input).unwrap();
@@ -109,6 +186,8 @@ mod tests {
         fs::remove_file(owned.join("driver")).unwrap();
         assert_eq!(probe.state_in(&root), State::Unbound);
         std::os::unix::fs::symlink("../hid-generic", owned.join("driver")).unwrap();
+        assert_eq!(probe.state_in(&root), State::Probing);
+        fs::write(input.join("name"), "test input").unwrap();
         assert_eq!(probe.state_in(&root), State::Complete);
         fs::rename(&owned, root.join("old")).unwrap();
         assert_eq!(probe.state_in(&root), State::Complete);
@@ -144,7 +223,7 @@ mod tests {
                 {
                     State::Unbound
                 } else {
-                    State::NintendoProbing
+                    State::Probing
                 }
             },
             || Ok(false),
