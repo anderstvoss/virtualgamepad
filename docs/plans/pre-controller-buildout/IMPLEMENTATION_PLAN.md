@@ -168,17 +168,7 @@ Prep is a head start, not a spec you must follow. Verify it against the code (cl
 
 ### 1.10 Validation you run on every step
 
-```bash
-cargo fmt --all -- --check
-cargo check --locked --workspace --all-targets --all-features
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo test --locked --workspace --all-features
-python3 scripts/check-alpha-api.py      # "matches the reviewed snapshot (110 items)"
-gitleaks detect
-# when scripts/ changed:
-ruff check .
-(cd scripts/tests && python3 -m unittest $(ls test_*.py | grep -vx test_protocol_research.py | sed 's/\.py$//'))
-```
+Run `python3 scripts/check-agent-task.py --api`; add `--scripts` when Python under `scripts/` changed. Report all failed or unavailable checks.
 
 Research-repo steps run `tools/publication_guard.py`, `tools/validate.py` and the repo's tests instead.
 
