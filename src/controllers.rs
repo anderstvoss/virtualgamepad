@@ -411,7 +411,8 @@ macro_rules! shared {
         /// On Linux UHID it waits for kernel driver removal, usually well under 0.5 s.
         /// Switch Pro and Wii Remote first service their driver for up to 2 s.
         /// That budget covers userspace servicing. Kernel removal can extend
-        /// the total close time. Close off any latency-sensitive thread.
+        /// the total close time; a Wii Remote close right after creation can still
+        /// rarely block for a few seconds (#532). Close off any latency-sensitive thread.
         pub fn close(&mut self) {
             self.controller.close()
         }
