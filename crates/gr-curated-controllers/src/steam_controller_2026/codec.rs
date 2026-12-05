@@ -1,10 +1,12 @@
 //! Wired native/feature/haptic compatibility plus opt-in desktop reports.
 //! Desktop mappings and bounded refresh policy: steam-d9-lizard-control-mapping,
 //! steam-d9-lizard-sdl-transition and steam-d9-lizard-relative-scaling.
+#[cfg(test)]
+use super::Battery;
+use super::SteamController2026Inputs as State;
 use super::streaming::{
     SteamController2026StreamOutputs, SteamController2026StreamPacket, StreamState,
 };
-use super::{Battery, SteamController2026Inputs as State};
 use gr_hid::{
     Command, Delivery, Error, Lifecycle, Protocol, Reply, ReplyError, Report, ReportType,
     RequestKind,
@@ -29,16 +31,26 @@ const STEAM_CLIENT_SETTING_KEYS: &[u8] =
 #[derive(Debug, Clone, Copy)]
 enum Format {
     Primary42,
+    #[cfg(test)]
     Alternate45,
+    #[cfg(test)]
     Sdl47 { pad_timestamp: u16, imu_ticks: u16 },
 }
 
+impl Format {
+    const fn layout(self) -> (u8, usize) {
+        match self {
+            Self::Primary42 => (0x42, 54),
+            #[cfg(test)]
+            Self::Alternate45 => (0x45, 46),
+            #[cfg(test)]
+            Self::Sdl47 { .. } => (0x47, 46),
+        }
+    }
+}
+
 fn input(state: &State, sequence: u8, format: Format) -> Report {
-    let (id, length) = match format {
-        Format::Primary42 => (0x42, 54),
-        Format::Alternate45 => (0x45, 46),
-        Format::Sdl47 { .. } => (0x47, 46),
-    };
+    let (id, length) = format.layout();
     let mut wire = vec![0; length];
     wire[0] = id;
     wire[1] = sequence;
@@ -54,6 +66,8 @@ fn input(state: &State, sequence: u8, format: Format) -> Report {
     ] {
         wire[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
     }
+    let shift = 0;
+    #[cfg(test)]
     let shift = if let Format::Sdl47 {
         pad_timestamp,
         imu_ticks,
@@ -63,9 +77,11 @@ fn input(state: &State, sequence: u8, format: Format) -> Report {
         wire[32..34].copy_from_slice(&imu_ticks.to_le_bytes());
         2
     } else {
-        wire[30..34].copy_from_slice(&state.motion.timestamp_us.to_le_bytes());
-        0
+        shift
     };
+    if shift == 0 {
+        wire[30..34].copy_from_slice(&state.motion.timestamp_us.to_le_bytes());
+    }
     for (pad, base) in state.pads.iter().zip([18 + shift, 24 + shift]) {
         wire[base..base + 2].copy_from_slice(&pad.position[0].to_le_bytes());
         wire[base + 2..base + 4].copy_from_slice(&pad.position[1].to_le_bytes());
@@ -101,12 +117,13 @@ pub(super) fn provider_frame(state: &State) -> ProviderFrame {
 // steam-s3-1302-sdl47-descriptor-conflict: never submit the diagnostic-only
 // SDL alternate through a wired path described by the captured bytes.
 fn wired_input(state: &State, sequence: u8, format: Format) -> Result<Report, Error> {
-    if matches!(format, Format::Sdl47 { .. }) {
+    if format.layout().0 == 0x47 {
         return Err(Error::InvalidState);
     }
     Ok(input(state, sequence, format))
 }
 
+#[cfg(test)]
 fn battery(state: &Battery) -> Report {
     // steam-c6-battery-43: 15-byte layout, no asserted physical values/units.
     let mut wire = vec![0x43, state.state, state.level];
@@ -601,14 +618,17 @@ pub(crate) struct SteamHidProtocol {
     outputs: SteamController2026Outputs,
 }
 impl SteamHidProtocol {
+    #[cfg(test)]
     pub(crate) fn with_serial(serial: String) -> Self {
         Self::with_options(serial, false)
     }
 
+    #[cfg(test)]
     pub(crate) fn with_options(serial: String, steam_client_compat: bool) -> Self {
         Self::with_streaming_options(serial, steam_client_compat, false)
     }
 
+    #[cfg(test)]
     pub(crate) fn with_streaming_options(
         serial: String,
         steam_client_compat: bool,
