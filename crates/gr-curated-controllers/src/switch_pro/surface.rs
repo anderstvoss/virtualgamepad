@@ -326,19 +326,20 @@ static INPUT_MOTION: [MotionInput; 1] = [gr_controller_contract::construction::M
     accelerometer_scale: [InputScale::IDENTITY; 3],
 }
 .build()];
-pub(super) static INPUT_TOPOLOGY: InputTopology = gr_controller_contract::construction::InputTopologySpec {
-    auxiliary_buttons: &INPUT_AUXILIARY,
-    face_button_clusters: &INPUT_FACE_CLUSTERS,
-    dpads: &INPUT_DPADS,
-    sticks: &INPUT_STICKS,
-    trigger_stacks: &INPUT_TRIGGER_STACKS,
-    touchpads: &[],
-    motion: &[],
-    extra_axes: &[],
-    custom_modules: &[],
-    typed_inputs: &[],
-}
-.build();
+pub(super) static INPUT_TOPOLOGY: InputTopology =
+    gr_controller_contract::construction::InputTopologySpec {
+        auxiliary_buttons: &INPUT_AUXILIARY,
+        face_button_clusters: &INPUT_FACE_CLUSTERS,
+        dpads: &INPUT_DPADS,
+        sticks: &INPUT_STICKS,
+        trigger_stacks: &INPUT_TRIGGER_STACKS,
+        touchpads: &[],
+        motion: &[],
+        extra_axes: &[],
+        custom_modules: &[],
+        typed_inputs: &[],
+    }
+    .build();
 pub(super) static INPUT_TOPOLOGY_WITH_MOTION: InputTopology =
     gr_controller_contract::construction::InputTopologySpec {
         motion: &INPUT_MOTION,
