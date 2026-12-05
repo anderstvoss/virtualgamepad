@@ -349,11 +349,9 @@ Those are different lifecycle observations. [Wii allocation caveat](../docs/WII_
 
 ### Open questions and limits
 
-- Identify the early-close drain exit condition and the exact worker or
-  pending command in the rare Nintendo and Wii tails. Wait channels locate
-  the sleeps but do not expose the userspace drain outcome or the kernel
-  worker's full call stack. Kernel stack and tracefs reads were denied and
-  the kernel log was restricted for this user.
+- The early-close exit condition was investigated in section 6. Kernel stack
+  and tracefs reads were denied and the kernel log was restricted for this
+  user.
 - Re-run with late Wii extension changes, actual open hidraw/evdev clients,
   simultaneous controllers and a kernel that binds Steam Controller 2026
   to `hid-steam`. The current test measures a neutral, single-device
@@ -409,3 +407,58 @@ for the device to be absent or driver-bound) for every family. This review
 does not adopt it: it adds latency to seven families that never stalled,
 and the no-reply controls point to a fix inside the two Nintendo drains
 ([#532](https://github.com/anderstvoss/virtualgamepad/issues/532)).
+
+## 6. Provisional driver links and early close (#532)
+
+An instrumented immediate-close sweep on the same arm64 VM started from
+`5569dda1`. In the captured multi-second stalls with a recorded drain
+outcome, the owned HID device was visible with a `hid-generic` driver link
+and the drain exited immediately. The UHID event queue was empty at the
+poll directly before destroy. The events read from the same fd after
+destroy included Nintendo's first unanswered requests. Linux publishes the
+driver symlink before calling probe. The HID bus initially matches generic
+HID by ID, and the probe then rejects generic HID when a special driver
+matches. The synchronous destroy joins the add worker as it moves on to
+that special driver. [Driver probe order](https://github.com/gregkh/linux/blob/v6.12.118/drivers/base/dd.c#L698-L724),
+[HID probe match](https://github.com/gregkh/linux/blob/v6.12.118/drivers/hid/hid-core.c#L2737-L2764),
+[generic HID match](https://github.com/gregkh/linux/blob/v6.12.118/drivers/hid/hid-generic.c#L38-L59),
+[UHID destroy](https://github.com/gregkh/linux/blob/v6.12.118/drivers/hid/uhid.c#L576-L589).
+
+| Pair | First unanswered output recovered after destroy |
+|---|---|
+| Switch Pro USB | `0x80 0x02` handshake, followed by retries and `0x01/0x02` device info |
+| Switch Pro Bluetooth | `0x01/0x02` device info and its retry |
+| Wii Remote Bluetooth | `0x15` status, followed by LED, reporting-mode, status and extension-register reports |
+
+Switch Pro now requires input registration before treating a driver link
+as complete. Wii uses the same evidence for a fallback driver and keeps
+servicing the Wiimote driver's post-bind commands through the existing
+100 ms quiet window. A provisional link without input remains active.
+The two-second drain cap and synchronous removal contract stay in place.
+Deterministic tests exercise the provisional link, the subsequent
+specialized driver's first command and its reply before exactly one destroy.
+
+One early Wii close in the baseline probe showed a separate sequence. The
+drain had already served a visible `wiimote` through its quiet window
+(293.558 ms). The queue was empty before destroy, which took 1046.138 ms
+and left an unanswered `0x15` status plus `0x11` LED output. The status
+report alone does not identify its producer. A Wii battery capacity read
+also sends `0x15` and waits for its own completion. A quiet window cannot
+exclude a future request from a kernel worker or a concurrent consumer.
+[Wii battery capacity callback](https://github.com/gregkh/linux/blob/v6.12.118/drivers/hid/hid-wiimote-modules.c#L194-L232).
+
+The immediate-only instrumented sweeps used 200 samples per operation and
+pair. Values are baseline → patched in ms.
+
+| Pair | Operation | Median | Max | ≥1 s |
+|---|---|---:|---:|---:|
+| Switch Pro USB | Close | 126.104 → 127.111 | 6088.749 → 151.960 | 3 → 0 |
+| Switch Pro USB | Drop | 126.305 → 146.588 | 6085.879 → 308.324 | 5 → 0 |
+| Switch Pro Bluetooth | Close | 115.900 → 146.446 | 4051.321 → 195.838 | 5 → 0 |
+| Switch Pro Bluetooth | Drop | 116.738 → 123.697 | 4049.595 → 187.131 | 6 → 0 |
+| Wii Remote Bluetooth | Close | 379.951 → 380.072 | 8270.942 → 427.962 | 3 → 0 |
+| Wii Remote Bluetooth | Drop | 379.855 → 383.450 | 8279.566 → 433.035 | 1 → 0 |
+
+The first baseline sweep captured the raw destroy timing and queue for
+Switch Pro Drop, but its drain outcome hook covered explicit close only.
+The patched sweep recorded outcomes for both operations.
