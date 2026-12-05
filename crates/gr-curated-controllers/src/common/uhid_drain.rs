@@ -116,6 +116,12 @@ pub(crate) fn children(path: &Path) -> impl Iterator<Item = PathBuf> {
         .map(|entry| entry.path())
 }
 
+/// Linux exposes the driver link before calling probe, even for a rejected match.
+/// An input name belongs to the owned device and does not require an evdev handler.
+pub(crate) fn has_registered_input(device: &Path) -> bool {
+    children(&device.join("input")).any(|input| input.join("name").is_file())
+}
+
 fn matches_physical_path(path: &Path, physical_path: &str) -> Option<bool> {
     fs::read_to_string(path.join("uevent")).ok().map(|uevent| {
         uevent

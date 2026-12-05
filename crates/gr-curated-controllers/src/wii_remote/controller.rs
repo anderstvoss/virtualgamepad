@@ -488,19 +488,28 @@ impl WiiRemoteController {
     }
 }
 
-fn wii_state(device: uhid_drain::Device<'_>) -> uhid_drain::State {
+pub(super) fn wii_state(device: uhid_drain::Device<'_>) -> uhid_drain::State {
     use uhid_drain::{Device, State};
     match device {
         Device::Gone => State::Complete,
-        Device::Visible(path)
-            if std::fs::read_link(path.join("driver"))
-                .is_ok_and(|driver| !driver.ends_with("wiimote")) =>
-        {
-            State::Complete
+        Device::Pending => State::Quiet,
+        Device::Visible(path) => {
+            let driver_link = path.join("driver");
+            match std::fs::read_link(&driver_link) {
+                // Wii initialization and hotplug commands can follow input registration.
+                Ok(driver) if driver.ends_with("wiimote") => State::Quiet,
+                // Check that input registered under the same driver we inspected.
+                Ok(driver)
+                    if uhid_drain::has_registered_input(path)
+                        && std::fs::read_link(driver_link)
+                            .is_ok_and(|current| current == driver) =>
+                {
+                    State::Complete
+                }
+                Ok(_) => State::Active,
+                Err(_) => State::Quiet,
+            }
         }
-        // Driver bind and input registration precede Wii initialization and hotplug commands.
-        // Both a pending device and a bound wiimote need a quiet interval.
-        Device::Pending | Device::Visible(_) => State::Quiet,
     }
 }
 
@@ -581,7 +590,10 @@ fn wii_drain_tracks_the_owned_device_beyond_bind_and_input_registration() {
     symlink("../wiimote", owned_path.join("driver")).unwrap();
     assert_eq!(inspect(), State::Quiet);
     fs::remove_file(owned_path.join("driver")).unwrap();
+    fs::remove_file(owned_path.join("input/input0/name")).unwrap();
     symlink("../hid-generic", owned_path.join("driver")).unwrap();
+    assert_eq!(inspect(), State::Active);
+    fs::write(owned_path.join("input/input0/name"), "test input").unwrap();
     assert_eq!(inspect(), State::Complete);
     fs::remove_dir_all(root.join("owned")).unwrap();
     assert_eq!(inspect(), State::Complete);
