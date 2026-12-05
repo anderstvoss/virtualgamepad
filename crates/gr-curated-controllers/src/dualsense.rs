@@ -3638,6 +3638,94 @@ mod tests {
     }
 
     #[test]
+    fn all_dpad_patterns_preserve_hid_hat_codes() {
+        // Pre-extraction HID hat mapping, mask order: up/down/left/right.
+        let expected = [8, 0, 4, 8, 6, 7, 5, 8, 2, 1, 3, 8, 8, 8, 8, 8];
+        for (mask, hat) in expected.into_iter().enumerate() {
+            let dpad = std::array::from_fn(|bit| mask & (1 << bit) != 0);
+            let mut state = DualSenseSessionState::default();
+            state.inputs.dpad = dpad;
+            let ProviderFrame::HidInput { bytes, .. } = dualsense_hid_input_report(&state)
+            else {
+                unreachable!()
+            };
+            assert_eq!(bytes[7], hat);
+        }
+    }
+
+    #[test]
+    fn signed_extremes_and_contact_release_match_pre_cleanup_usb_and_bt_frames() {
+        // Synthetic golden bytes derived from the original encoder, not a capture.
+        let mut state = DualSenseSessionState::default();
+        state.inputs.left = (DualSenseAxis::new(10), DualSenseAxis::new(20));
+        state.inputs.right = (DualSenseAxis::new(30), DualSenseAxis::new(40));
+        state.inputs.triggers = (DualSenseTrigger::new(255), DualSenseTrigger::new(0));
+        state.inputs.face = [true, false, true, true];
+        state.inputs.dpad = [true, false, true, false];
+        state.inputs.buttons = [true, false, true, false, true, true, false, true, true];
+        state.inputs.motion = MotionSample {
+            gyroscope: [i16::MIN, i16::MIN, i16::MAX],
+            accelerometer: [i16::MAX, i16::MIN, -1],
+        };
+        state.status.input_sequence = 0xab;
+        state.status.sensor_timestamp = 0x1234_5678;
+        state.status.battery.set_exposed(true);
+        state
+            .status
+            .battery
+            .set_level(crate::BatteryLevel::new(37).unwrap());
+        state.inputs.touches = [
+            Some(DualSenseTouchContact::new(127, 1919, 941).unwrap()),
+            Some(DualSenseTouchContact::new(9, 0x345, 0x2a1).unwrap()),
+        ];
+
+        for (released, usb, simple, full) in [
+            (
+                false,
+                concat!(
+                    "0a141e28ff00abb7950700000000000080ff7f0080ff7f0080ffff7856341200",
+                    "7f7fd73a0945132a0000000000000000000000000400000000000000000000",
+                ),
+                "010a141e28b79507ff00",
+                concat!(
+                    "31000a141e28ff00abb7950700000000000080ff7f0080ff7f0080ffff785634",
+                    "12007f7fd73a0945132a00000000000000000000000004000000000000000000",
+                    "00000000000000000000e363754a",
+                ),
+            ),
+            (
+                true,
+                concat!(
+                    "0a141e28ff00abb7950700000000000080ff7f0080ff7f0080ffff7856341200",
+                    "80000000800000000000000000000000000000000400000000000000000000",
+                ),
+                "010a141e28b79507ff00",
+                concat!(
+                    "31000a141e28ff00abb7950700000000000080ff7f0080ff7f0080ffff785634",
+                    "1200800000008000000000000000000000000000000004000000000000000000",
+                    "00000000000000000000956fa007",
+                ),
+            ),
+        ] {
+            if released {
+                state.inputs.touches = [None, None];
+            }
+            let usb = common::fixture_bytes(usb);
+            let simple = common::fixture_bytes(simple);
+            let full = common::fixture_bytes(full);
+            assert_eq!(
+                dualsense_hid_input_report(&state),
+                ProviderFrame::HidInput {
+                    report_id: Some(1),
+                    bytes: usb,
+                }
+            );
+            assert_eq!(bluetooth::simple_input(&state).wire(), simple);
+            assert_eq!(bluetooth::enhanced_input(&state).wire(), full);
+        }
+    }
+
+    #[test]
     fn hid_codec_uses_numbered_usb_report_with_motion_and_touches() {
         let mut state = DualSenseSessionState::default();
         state.inputs.set_native(DualSenseControl::Cross, true);

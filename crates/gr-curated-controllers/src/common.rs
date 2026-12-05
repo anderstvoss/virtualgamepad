@@ -552,6 +552,21 @@ mod tests {
     };
 
     #[test]
+    fn all_dpad_patterns_preserve_hid_hat_codes() {
+        // Pre-extraction HID hat mapping, mask order: up/down/left/right.
+        let expected = [8, 0, 4, 8, 6, 7, 5, 8, 2, 1, 3, 8, 8, 8, 8, 8];
+        for (mask, hat) in expected.into_iter().enumerate() {
+            let dpad = std::array::from_fn(|bit| mask & (1 << bit) != 0);
+            let ProviderFrame::HidInput { bytes, .. } =
+                hid_gamepad_frame([false; 4], dpad, &[], [0; 6])
+            else {
+                unreachable!()
+            };
+            assert_eq!(bytes[2], hat);
+        }
+    }
+
+    #[test]
     fn association_transports_requested_labels_without_inventing_host_observation() {
         let mut realization = hid_realization("synthetic", 1, 2);
         let NativeControllerRealization::Uhid(spec) = &mut realization else {
