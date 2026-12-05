@@ -1650,6 +1650,128 @@ macro_rules! check_input_transactions {
 }
 pub(crate) use check_input_transactions;
 
+// Keep the same named family tests while sharing the native transaction fixture.
+macro_rules! exercise_sony_transaction {
+    ($targets:expr, $driver:expr, $make:expr, $inputs:ty, $cross:expr) => {{
+        use crate::common::session_tests::{ControllerFixture as _, InputFixture as _};
+        use gr_controller_contract::{DigitalControlUpdate, DpadDirection};
+
+        for target in $targets {
+            let (session, io) =
+                crate::common::session_tests::snapshot_session($driver, target, [true; 3]);
+            let mut controller = ($make)(session);
+            controller.service(&mut |_| {}).unwrap();
+            controller
+                .edit_inputs(|state| {
+                    for (direction, pressed) in [
+                        (DpadDirection::Up, true),
+                        (DpadDirection::Down, true),
+                        (DpadDirection::Up, false),
+                    ] {
+                        state.set_digital(DigitalControlUpdate::Dpad { direction, pressed });
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            assert!(controller.test_state().inputs.dpad_pressed(DpadDirection::Down));
+            controller.neutralize().unwrap();
+            crate::common::session_tests::check_input_transactions!(
+                controller,
+                |state: &mut $inputs| {
+                    state.set_native($cross, true);
+                    state.set_digital(DigitalControlUpdate::Dpad {
+                        direction: DpadDirection::Up,
+                        pressed: true,
+                    });
+                    Ok(())
+                },
+                |state: &mut $inputs| {
+                    state.set_digital(DigitalControlUpdate::Dpad {
+                        direction: DpadDirection::Down,
+                        pressed: true,
+                    });
+                    Ok(())
+                },
+                io.lock().unwrap().sent.len()
+            );
+        }
+    }};
+}
+pub(crate) use exercise_sony_transaction;
+
+macro_rules! check_sony_motion_edit_paths {
+    ($controller:ident, $is_uinput:expr, $unavailable:ident, $motion:ident,
+     $delta:expr, $sequence:ident $(, $extra:block)?) => {{
+        use crate::common::session_tests::{ControllerFixture as _, InputFixture as _};
+
+        let mut candidate = $controller.test_state().clone();
+        candidate.inputs.set_motion($motion);
+        if $is_uinput {
+            crate::common::session_tests::assert_input_rejected!(
+                $controller,
+                candidate,
+                $controller.set_motion($motion),
+                $unavailable.clone()
+            );
+            assert_eq!(
+                $controller.set_motion($controller.test_state().inputs.motion()),
+                Err($unavailable)
+            );
+            $controller
+                .set_inputs($controller.test_state().clone().test_into_inputs())
+                .unwrap();
+        } else {
+            let timestamp = $controller.test_state().status.sensor_timestamp;
+            let sequence = $controller.test_state().status.$sequence;
+            $controller.set_motion($motion).unwrap();
+            let changed = $controller.test_state().clone();
+            assert_eq!(changed.status.sensor_timestamp, timestamp.wrapping_add($delta));
+            assert_eq!(changed.status.$sequence, sequence.wrapping_add(1));
+            $controller.set_motion($motion).unwrap();
+            $controller.set_inputs(candidate.test_into_inputs()).unwrap();
+            $($extra)?
+            assert_eq!($controller.test_state(), &changed);
+            $controller.neutralize().unwrap();
+            assert_eq!(
+                $controller.test_state().status.sensor_timestamp,
+                timestamp.wrapping_add($delta * 2)
+            );
+            assert_eq!(
+                $controller.test_state().status.$sequence,
+                sequence.wrapping_add(2)
+            );
+        }
+    }};
+}
+pub(crate) use check_sony_motion_edit_paths;
+
+macro_rules! check_sony_motion_refresh_rejected {
+    ($controller:ident, $io:ident) => {{
+        use crate::common::session_tests::ControllerFixture as _;
+        use gr_controller_contract::{DigitalControlUpdate, FaceButton};
+
+        for dirty in [false, true] {
+            if dirty {
+                $controller
+                    .set_digital(DigitalControlUpdate::FaceButton {
+                        button: FaceButton::South,
+                        pressed: true,
+                    })
+                    .unwrap();
+            }
+            let before = $controller.test_state().clone();
+            let sent = $io.lock().unwrap().sent.len();
+            assert!($controller.refresh_motion().is_err());
+            assert_eq!($controller.test_state(), &before);
+            assert_eq!($controller.is_dirty(), dirty);
+            assert_eq!($io.lock().unwrap().sent.len(), sent);
+        }
+        $controller.close();
+        $controller.close();
+    }};
+}
+pub(crate) use check_sony_motion_refresh_rejected;
+
 macro_rules! check_snapshot_session {
     ($controller:ident, $io:ident, $snapshot:ident, $expected:ident, $invalid:expr,
      $encoded:expr, $clock_masks:expr) => {{
