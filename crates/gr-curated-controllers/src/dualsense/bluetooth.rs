@@ -64,8 +64,12 @@ pub(super) fn enhanced_payload(state: &DualSenseSessionState) -> Vec<u8> {
 }
 
 pub(super) fn enhanced_input(state: &DualSenseSessionState) -> Report {
-    Report::new(ReportType::Input, Some(ENHANCED_ID), enhanced_payload(state))
-        .expect("fixed synthetic report")
+    Report::new(
+        ReportType::Input,
+        Some(ENHANCED_ID),
+        enhanced_payload(state),
+    )
+    .expect("fixed synthetic report")
 }
 
 /// Validate the full host Bluetooth output before decoding its common block.
