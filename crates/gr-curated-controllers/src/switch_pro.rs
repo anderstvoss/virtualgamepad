@@ -814,8 +814,8 @@ fn pack(out: &mut [u8], x: i16, y: i16) {
     out[1] = ((x >> 8) as u8 & 0x0f) | ((y as u8 & 0x0f) << 4);
     out[2] = (y >> 4) as u8;
 }
-fn switch_frame(s: &(SwitchProInputs, SwitchProStatus)) -> ProviderFrame {
-    let mut b = vec![0; 63];
+fn switch_input_prefix(s: &(SwitchProInputs, SwitchProStatus)) -> [u8; 12] {
+    let mut b = [0; 12];
     b[0] = s.1.timer;
     b[1] = s.1.battery.wire_byte();
     // `FaceButton` follows the host gamepad layout, so its South/East controls
@@ -852,6 +852,12 @@ fn switch_frame(s: &(SwitchProInputs, SwitchProStatus)) -> ProviderFrame {
         s.0.right.1.raw().saturating_neg(),
     );
     b[11] = 9;
+    b
+}
+
+fn switch_frame(s: &(SwitchProInputs, SwitchProStatus)) -> ProviderFrame {
+    let mut b = vec![0; 63];
+    b[..12].copy_from_slice(&switch_input_prefix(s));
     // Optional source-only compatibility gate; default keeps the prior raw
     // samples even before the host's 0x40 command.
     if s.1.imu_gating && !s.1.imu_enabled {
@@ -921,13 +927,6 @@ fn switch_simple_frame(s: &(SwitchProInputs, SwitchProStatus)) -> ProviderFrame 
         report_id: Some(0x3f),
         bytes,
     }
-}
-
-fn switch_input_prefix(state: &(SwitchProInputs, SwitchProStatus)) -> [u8; 12] {
-    let ProviderFrame::HidInput { bytes, .. } = switch_frame(state) else {
-        unreachable!("Switch frame is always HID input")
-    };
-    bytes[..12].try_into().expect("Switch input prefix length")
 }
 
 fn switch_usb_reply(command: u8, identity: SwitchProIdentity) -> ProviderFrame {
@@ -3090,6 +3089,71 @@ mod tests {
         );
         assert_eq!(&bytes[12..24], &bytes[24..36]);
     }
+    #[test]
+    fn full_and_subcommand_reports_have_golden_bytes() {
+        let mut state = (
+            SwitchProInputs {
+                face: [true, false, true, false],
+                dpad: [true, false, false, true],
+                left: (SwitchProAxis::new(-1234), SwitchProAxis::new(2345)),
+                right: (SwitchProAxis::new(i16::MAX), SwitchProAxis::new(i16::MIN)),
+                buttons: [true, false, true, true, true, false, true, false, false, true],
+                motion: SwitchProMotionSample {
+                    accelerometer: [400, -800, 1200],
+                    gyroscope: [1, -2, 3],
+                },
+            },
+            SwitchProStatus {
+                timer: 17,
+                battery: SwitchProBattery {
+                    usb_powered: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        // Synthetic golden bytes derived from the original full-frame encoder.
+        let prefix = [17, 129, 133, 21, 198, 178, 215, 118, 255, 255, 255, 9];
+        let sample = [56, 255, 156, 255, 44, 1, 254, 255, 255, 255, 3, 0];
+        let mut full = vec![0; 63];
+        full[..12].copy_from_slice(&prefix);
+        for chunk in full[12..48].chunks_exact_mut(12) {
+            chunk.copy_from_slice(&sample);
+        }
+        let mut reply = vec![0; 63];
+        reply[..12].copy_from_slice(&prefix);
+        reply[12..14].copy_from_slice(&[0x80, 0x03]);
+        for gated in [false, true] {
+            state.1.imu_gating = gated;
+            if gated {
+                full[12..].fill(0);
+            }
+            assert_eq!(
+                switch_frame(&state),
+                ProviderFrame::HidInput {
+                    report_id: Some(0x30),
+                    bytes: full.clone(),
+                }
+            );
+            assert_eq!(
+                switch_subcommand_reply(
+                    &state,
+                    0x03,
+                    &[0x30],
+                    fixture_identity(),
+                    &SwitchProSpiImage::default(),
+                ),
+                (
+                    ProviderFrame::HidInput {
+                        report_id: Some(0x21),
+                        bytes: reply.clone(),
+                    },
+                    true,
+                )
+            );
+        }
+    }
+
     #[test]
     fn usb_frame_is_numbered() {
         let f = SwitchProDefinition::default()
