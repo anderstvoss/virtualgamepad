@@ -3,8 +3,9 @@
 Status: **execution handoff; not a scored experiment registration.**
 Target: GPT-6.2 (the requested Sol configuration) in Codex, operating on a local clone.
 Repository: `anderstvoss/virtualgamepad`. Existing draft [PR #541](https://github.com/anderstvoss/virtualgamepad/pull/541).
-Branch: `audit/agent-context-enforcement`.
-Start from the current PR head, which must descend from `3fc8b7bdd2bbccb2c82b06dbda959c847291a1a3`.
+Source branch: `audit/agent-context-enforcement` (PR #541).
+Dedicated persistent working branch: `research/agent-context-audit`.
+Initialize the working branch from the current verified PR #541 head, which must descend from `3fc8b7bdd2bbccb2c82b06dbda959c847291a1a3`. Do not commit execution work to the source branch.
 
 ## Objective and authority
 
@@ -21,29 +22,38 @@ Read, in order:
 
 Use this file as the task specification. Do not treat archived planning documents or older handoffs as authorization.
 
+### Persistent working branch
+
+Create and publish `research/agent-context-audit` as a separate, long-lived branch for this audit, experiment tooling, registrations and reviewed results. First fetch origin, verify PR #541's actual head and inspect local and remote refs. If the dedicated branch does not exist, create it from that verified head in a clean checkout, then push it normally. If it already exists, resume its current remote tip, preserve its history and reconcile changes before proceeding. Never recreate or reset an existing branch. Do not publish trial worker branches.
+
+Keep this dedicated branch current with the source PR while #541 is open, and with `origin/main` once its prerequisite mechanical changes are merged. At the beginning of each subsequent maintenance session, fetch and inspect upstream changes; incorporate them by fast-forward when possible or a reviewed non-rewriting merge when necessary. If conflicts or unrelated changes require judgment, stop and report rather than overwriting work. Record the exact upstream and working-branch SHAs. Upstream synchronization must never change frozen experiment parents, treatment hashes, reference commits or historical results; register a new trial version when necessary. This branch is a maintained research/workstream branch, not a replacement default branch or a reason to defer validated mechanical fixes indefinitely. Separate later production changes into reviewable PRs only with owner authorization.
+
 ### Bounds
 
-- Keep #541 draft and open. Do not merge, rebase, force-push or change repository settings. Do not open another PR unless the owner subsequently requests it.
+- Keep #541 draft and open. Do not merge PRs, rebase, force-push or change repository settings. Non-rewriting synchronization merges into the dedicated working branch are permitted as specified above. Do not open another PR unless the owner subsequently requests it.
 - No product runtime behavior, public API, broker wire format, controller evidence status, research submodule or dependency changes. No changes to protected workflows, security or release files. Existing pre-commit policy configuration is in scope.
 - Do not delete or weaken tests, erase historical evidence or remove provenance. Fix a mechanical guard only with positive and negative tests.
 - Do not touch unrelated working-tree changes; use a clean worktree if necessary. No sudo, system packages, live hardware or privileged runner changes.
 - Do not access user memories, unrelated files, credentials or private controller data. Use fake fixtures; keep scratch artifacts local.
-- Make incremental, reviewable commits. Verify author/committer public email identities before publishing. No force-push. If the branch advances unexpectedly, stop publication and report it.
+- Make incremental, reviewable commits only on `research/agent-context-audit`. Verify author/committer public email identities before publishing. No force-push. If the branch advances unexpectedly, stop publication and report it.
 - Budget: at most four hours overall; allocate at most 90 minutes to mechanical closure, 60 minutes to V2 design/preflight, 60 minutes to the pilot and 30 minutes to reporting. Each pilot worker has at most 15 minutes. These are ceilings, not required durations. Stop on time limit and report partial results.
 - Do not execute scored runs, claim independent judging, or apply a pruning decision without a subsequent owner review of the V2 registration and pilot report.
 
 ## Phase 1 — Mechanical closure (first priority)
 
-Check the branch and diff against the local audit commit:
+Check the source branch and initialize or resume the dedicated branch as described above. In the clean dedicated checkout, verify:
 
 ```bash
 git status --short
 git fetch origin
+git branch --show-current
 git log --oneline -12
 git diff --stat 23c0bce352b5da4b0f529a95f6851a70b78811aa..HEAD
 gh pr view 541
 gh pr checks 541
 ```
+
+PR #541 checks describe the source PR, not the dedicated working branch. Validate the exact dedicated branch SHA locally and inspect any CI runs actually triggered for that SHA. Do not report the source PR's green checks as validation of additional working-branch commits.
 
 Use the project-required validation commands; capture exact exit statuses. In particular:
 
@@ -161,6 +171,6 @@ The report must contain:
 - Any sanitized artifacts necessary for review, with logical names and hashes for private materials.
 - A prioritized list of unresolved blockers and explicit owner decisions required before scored runs or merge.
 
-Keep the report within the repository file-size policy. Redact private paths, secrets and device identifiers. Follow the repository's completion summary and public contribution policies. Commit only in-scope files, push normally to the existing PR branch, and post one short #541 comment identifying the report link, CI status and blockers. If unable to publish, return the local report location and reason. Do not falsely identify yourself as the owner.
+Keep the report within the repository file-size policy. Redact private paths, secrets and device identifiers. Follow the repository's completion summary and public contribution policies. Commit only in-scope files, push normally to `research/agent-context-audit`, and post one short #541 comment identifying the dedicated branch, permanent report link at its committed SHA, upstream synchronization status, validation and blockers. Do not push the execution report or experimental tooling directly to the #541 source branch. If unable to publish, return the local report location and reason. Do not falsely identify yourself as the owner.
 
-Stop after reporting. Keep #541 a draft. No scored execution, final pruning or merge is authorized by this handoff.
+Stop after reporting. Keep #541 a draft and retain the dedicated branch for future maintenance sessions. No scored execution, final pruning or PR merge is authorized by this handoff.
