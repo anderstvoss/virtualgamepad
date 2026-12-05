@@ -90,6 +90,8 @@ Use the genuine pre-fix source tree, not the post-fix tree with a one-line mutat
 
 Find one additional representative historical lifecycle or controller-integration defect for the eventual scored trial. Record its pre-fix SHA, exact issue-level task prompt, reference solution, deterministic probes and why it is representative. Do not launch it in this pilot unless the Steam task is invalidated and the replacement is registered before execution. No solution leakage through reachable history, common documentation, fixtures or prior sessions.
 
+A concrete second-task candidate is Wii Bluetooth UHID shutdown (#465, merged fix #466). The actual pre-fix parent is `528d2f5e01d7f9f1cae26c4044c988b4540e8dcc`, and the reference merge is `6834a2787454fb764024889b181ae54252d3e5b0`. The reference PR describes deterministic coverage for terminal/quiet states, extension and MotionPlus requests, late battery status, timeout, service failure and idempotent destruction, preserving Switch Pro behavior. The historical task is more cross-component than the Steam selector fix. Independently verify that a held-out behavior probe compiles and fails on the parent and passes the reference; do not expose its solution to workers or mandate the reference's internal helper structure. This candidate is not yet validated locally, and does not authorize scored execution.
+
 ### 2.2 Revised treatment — root instructions, not document removal
 
 For the pilot use three conditions, one fresh worker each:
