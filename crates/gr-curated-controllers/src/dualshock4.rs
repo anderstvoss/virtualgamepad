@@ -453,33 +453,15 @@ impl TargetAwareControllerDriver for DualShock4Definition {
         if selection.target == RealizationTarget::LINUX_UINPUT {
             return Ok(ds4_evdev_frame(state));
         }
-        let frame = ds4_frame(state);
         if selection.target == RealizationTarget::LINUX_UHID_BLUETOOTH {
             return Ok(bluetooth::full_frame(state));
         }
         if selection.target == RealizationTarget::LINUX_UHID_USB {
-            let ProviderFrame::HidInput {
-                report_id: Some(id),
-                bytes,
-            } = frame
-            else {
-                unreachable!()
-            };
-            Ok(ProviderFrame::HidInput {
-                report_id: Some(id),
-                bytes,
-            })
+            Ok(ds4_frame(state))
         } else {
-            let ProviderFrame::HidInput {
-                report_id: Some(report_id),
-                bytes,
-            } = frame
-            else {
-                unreachable!("DualShock 4 USB reports are numbered")
-            };
-            let mut wire = Vec::with_capacity(bytes.len() + 1);
-            wire.push(report_id);
-            wire.extend_from_slice(&bytes);
+            let mut wire = vec![0; 64];
+            wire[0] = 1;
+            write_ds4_common(state, &mut wire[1..]);
             Ok(ProviderFrame::DummyHcdInput(wire))
         }
     }
@@ -574,7 +556,16 @@ fn ds4_evdev_frame(state: &DualShock4SessionState) -> ProviderFrame {
     ProviderFrame::Evdev(events)
 }
 fn ds4_frame(state: &DualShock4SessionState) -> ProviderFrame {
-    let mut b = vec![0; 63];
+    let mut bytes = vec![0; 63];
+    write_ds4_common(state, &mut bytes);
+    ProviderFrame::HidInput {
+        report_id: Some(1),
+        bytes,
+    }
+}
+
+// Both USB and Bluetooth use this nine-byte input prefix.
+fn write_ds4_prefix(state: &DualShock4SessionState, b: &mut [u8]) {
     b[..4].copy_from_slice(&[
         state.inputs.left.0.raw(),
         state.inputs.left.1.raw(),
@@ -594,6 +585,11 @@ fn ds4_frame(state: &DualShock4SessionState) -> ProviderFrame {
         | (u8::from(state.inputs.buttons[5]) << 1);
     b[7] = state.inputs.triggers.0.raw();
     b[8] = state.inputs.triggers.1.raw();
+}
+
+// The caller supplies zero-initialized space for at least 42 common bytes.
+fn write_ds4_common(state: &DualShock4SessionState, b: &mut [u8]) {
+    write_ds4_prefix(state, b);
     b[9..11].copy_from_slice(&state.status.sensor_timestamp.to_le_bytes());
     common::encode_motion(
         &mut b[12..24],
@@ -605,10 +601,6 @@ fn ds4_frame(state: &DualShock4SessionState) -> ProviderFrame {
     b[33] = state.status.touch_sequence;
     encode_ds4_touches(&mut b[34..42], state.inputs.touches);
     b[29] = 0x1b;
-    ProviderFrame::HidInput {
-        report_id: Some(1),
-        bytes: b,
-    }
 }
 fn encode_ds4_touches(bytes: &mut [u8], touches: [Option<DualShock4TouchContact>; 2]) {
     for (slot, contact) in touches.into_iter().enumerate() {

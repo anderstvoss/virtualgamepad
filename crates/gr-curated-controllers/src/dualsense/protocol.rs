@@ -1,8 +1,7 @@
 //! Stateful USB personality shared by HID presentation and future USB adapters.
 use super::{
-    BTreeMap, DualSenseDefinition, DualSenseSessionState, NativeHidReportKey, ProviderFrame,
-    RawReverseEvent, RealizationSessionId, common, dualsense_feature_responses_with_data,
-    dualsense_hid_input_report,
+    BTreeMap, DualSenseDefinition, DualSenseSessionState, NativeHidReportKey, RawReverseEvent,
+    RealizationSessionId, common, dualsense_feature_responses_with_data, dualsense_input_payload,
 };
 use crate::host_output::{HostHidSubmission, HostOutputDiagnostic, Journal};
 use gr_hid::{
@@ -144,11 +143,7 @@ impl<R: crate::retained::OutputState> Protocol for DualSenseUsbProtocol<R> {
                 super::bluetooth::simple_input(&sample)
             }
         } else {
-            let ProviderFrame::HidInput { report_id, bytes } = dualsense_hid_input_report(&sample)
-            else {
-                unreachable!()
-            };
-            Report::new(ReportType::Input, report_id, bytes)?
+            Report::new(ReportType::Input, Some(1), dualsense_input_payload(&sample))?
         };
         self.last_input = Some(report.clone());
         self.sequence = self.sequence.wrapping_add(1);

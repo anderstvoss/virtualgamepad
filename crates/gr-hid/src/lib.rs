@@ -26,6 +26,8 @@ pub struct Report {
     payload: Vec<u8>,
 }
 impl Report {
+    /// Construct a report from its owned payload (excluding the optional report ID).
+    ///
     /// # Errors
     /// Returns `Error::Framing` for report ID zero or a wire length over 4096 bytes.
     pub fn new(kind: ReportType, id: Option<u8>, payload: Vec<u8>) -> Result<Self, Error> {
@@ -567,3 +569,31 @@ impl<P: Protocol, T: Transport> Drop for Runtime<P, T> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod owned_report_tests {
+    use super::*;
+
+    #[test]
+    fn owned_input_payload_keeps_exact_numbered_wire_bytes() {
+        for (id, size) in [
+            (None, 9),
+            (Some(1), 9),
+            (Some(1), 63),
+            (Some(0x31), 77),
+            (Some(0x11), 77),
+        ] {
+            let payload = vec![0x5a; size];
+            let mut expected = Vec::new();
+            expected.extend(id);
+            expected.extend_from_slice(&payload);
+            let report = Report::new(ReportType::Input, id, payload).unwrap();
+            assert_eq!(report.id(), id);
+            assert_eq!(report.wire(), expected);
+            assert_eq!(
+                report,
+                Report::from_wire(ReportType::Input, id.is_some(), &expected).unwrap()
+            );
+        }
+    }
+}
