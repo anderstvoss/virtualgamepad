@@ -1524,7 +1524,6 @@ mod tests {
     use super::surface::INPUT_TOPOLOGY;
     use super::*;
     use crate::common::session_tests::{ControllerFixture as _, InputFixture as _};
-    use gr_controller_contract::FaceButton;
 
     fn neutral_inputs() -> DualShock4Inputs {
         let neutral = DualShock4Inputs::default();
@@ -1661,24 +1660,7 @@ mod tests {
             controller.service(&mut |_| {}).unwrap();
             controller.commit().unwrap();
             if target == RealizationTarget::LINUX_UINPUT {
-                for dirty in [false, true] {
-                    if dirty {
-                        controller
-                            .set_digital(DigitalControlUpdate::FaceButton {
-                                button: FaceButton::South,
-                                pressed: true,
-                            })
-                            .unwrap();
-                    }
-                    let before = controller.test_state().clone();
-                    let sent = io.lock().unwrap().sent.len();
-                    assert!(controller.refresh_motion().is_err());
-                    assert_eq!(controller.test_state(), &before);
-                    assert_eq!(controller.is_dirty(), dirty);
-                    assert_eq!(io.lock().unwrap().sent.len(), sent);
-                }
-                controller.close();
-                controller.close();
+                common::session_tests::check_sony_motion_refresh_rejected!(controller, io);
                 continue;
             }
             controller
@@ -1728,55 +1710,17 @@ mod tests {
 
     #[test]
     fn native_input_edits_are_transactional_and_unchanged_edits_stay_clean() {
-        use common::session_tests::{check_input_transactions, snapshot_session};
-        for target in [
-            RealizationTarget::LINUX_UINPUT,
-            RealizationTarget::LINUX_UHID_USB,
-            RealizationTarget::LINUX_DUMMY_HCD_USB_HID,
-        ] {
-            let (session, io) =
-                snapshot_session(DualShock4Definition::default(), target, [true; 3]);
-            let mut controller = DualShock4Controller(session, DualShock4DeviceData::default());
-            controller.service(&mut |_| {}).unwrap();
-            controller
-                .edit_inputs(|state| {
-                    for (direction, pressed) in [
-                        (gr_controller_contract::DpadDirection::Up, true),
-                        (gr_controller_contract::DpadDirection::Down, true),
-                        (gr_controller_contract::DpadDirection::Up, false),
-                    ] {
-                        state.set_digital(DigitalControlUpdate::Dpad { direction, pressed });
-                    }
-                    Ok(())
-                })
-                .unwrap();
-            assert!(
-                controller
-                    .test_state()
-                    .inputs
-                    .dpad_pressed(gr_controller_contract::DpadDirection::Down)
-            );
-            controller.neutralize().unwrap();
-            check_input_transactions!(
-                controller,
-                |state: &mut DualShock4Inputs| {
-                    state.set_native(DualShock4Control::Cross, true);
-                    state.set_digital(DigitalControlUpdate::Dpad {
-                        direction: gr_controller_contract::DpadDirection::Up,
-                        pressed: true,
-                    });
-                    Ok(())
-                },
-                |state: &mut DualShock4Inputs| {
-                    state.set_digital(DigitalControlUpdate::Dpad {
-                        direction: gr_controller_contract::DpadDirection::Down,
-                        pressed: true,
-                    });
-                    Ok(())
-                },
-                io.lock().unwrap().sent.len()
-            );
-        }
+        common::session_tests::exercise_sony_transaction!(
+            [
+                RealizationTarget::LINUX_UINPUT,
+                RealizationTarget::LINUX_UHID_USB,
+                RealizationTarget::LINUX_DUMMY_HCD_USB_HID,
+            ],
+            DualShock4Definition::default(),
+            |session| DualShock4Controller(session, DualShock4DeviceData::default()),
+            DualShock4Inputs,
+            DualShock4Control::Cross
+        );
     }
 
     fn check_motion_edit_paths(
@@ -1784,53 +1728,26 @@ mod tests {
         is_uinput: bool,
         unavailable: ControlError,
     ) {
-        use common::session_tests::assert_input_rejected;
         let motion = DualShock4MotionSample {
             accelerometer: [10, 20, 30],
             gyroscope: [40, 50, 60],
         };
-        let mut candidate = controller.test_state().clone();
-        candidate.inputs.set_motion(motion);
-        if is_uinput {
-            assert_input_rejected!(
-                controller,
-                candidate,
-                controller.set_motion(motion),
-                unavailable.clone()
-            );
-            assert_eq!(
-                controller.set_motion(controller.test_state().inputs.motion()),
-                Err(unavailable)
-            );
-            controller
-                .set_inputs(controller.test_state().clone().test_into_inputs())
-                .unwrap();
-        } else {
-            let timestamp = controller.test_state().status.sensor_timestamp;
-            let sequence = controller.test_state().status.sequence;
-            controller.set_motion(motion).unwrap();
-            let changed = controller.test_state().clone();
-            assert_eq!(changed.status.sensor_timestamp, timestamp.wrapping_add(750));
-            assert_eq!(changed.status.sequence, sequence.wrapping_add(1));
-            controller.set_motion(motion).unwrap();
-            controller.set_inputs(candidate.test_into_inputs()).unwrap();
-            controller
-                .edit_inputs(|state| {
-                    state.set_motion(motion);
-                    Ok(())
-                })
-                .unwrap();
-            assert_eq!(controller.test_state(), &changed);
-            controller.neutralize().unwrap();
-            assert_eq!(
-                controller.test_state().status.sensor_timestamp,
-                timestamp.wrapping_add(1500)
-            );
-            assert_eq!(
-                controller.test_state().status.sequence,
-                sequence.wrapping_add(2)
-            );
-        }
+        common::session_tests::check_sony_motion_edit_paths!(
+            controller,
+            is_uinput,
+            unavailable,
+            motion,
+            750,
+            sequence,
+            {
+                controller
+                    .edit_inputs(|state| {
+                        state.set_motion(motion);
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+        );
     }
 
     #[test]
