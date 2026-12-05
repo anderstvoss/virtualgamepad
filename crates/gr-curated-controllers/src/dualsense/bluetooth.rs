@@ -5,10 +5,9 @@
 //! Linux: <https://github.com/torvalds/linux/blob/4056b3c9d3c92ea45955641dbafeb9b960e146ef/drivers/hid/hid-playstation.c#L76-L95>
 //! SDL: <https://github.com/libsdl-org/SDL/blob/535d80badefc83c5c527ec5748f2a20d6a9310fe/src/joystick/hidapi/SDL_hidapi_ps5.c#L1431-L1475>
 
-use super::{DualSenseSessionState, dualsense_hid_input_report};
+use super::{DualSenseSessionState, write_dualsense_common, write_dualsense_prefix};
 use crate::sony_crc;
 use gr_hid::{ReplyError, Report, ReportType};
-use gr_realization_api::ProviderFrame;
 
 pub(super) const INPUT_SEED: u8 = 0xa1;
 pub(super) const OUTPUT_SEED: u8 = 0xa2;
@@ -43,20 +42,10 @@ pub(super) fn valid(seed: u8, wire: &[u8]) -> bool {
     wire.len() >= 5 && wire[wire.len() - 4..] == checksum(seed, &wire[..wire.len() - 4])
 }
 
-fn usb_common(state: &DualSenseSessionState) -> Vec<u8> {
-    let ProviderFrame::HidInput {
-        report_id: Some(1),
-        bytes,
-    } = dualsense_hid_input_report(state)
-    else {
-        unreachable!("DualSense common input must use USB report 1");
-    };
-    bytes
-}
-
 /// Simple Bluetooth input is SDL's reduced nine-byte state, not USB report 1.
 pub(super) fn simple_input(state: &DualSenseSessionState) -> Report {
-    let common = usb_common(state);
+    let mut common = [0; 10];
+    write_dualsense_prefix(state, &mut common);
     let bytes = vec![
         common[0], common[1], common[2], common[3], common[7], common[8], common[9], common[4],
         common[5],
@@ -66,12 +55,16 @@ pub(super) fn simple_input(state: &DualSenseSessionState) -> Report {
 
 /// Enhanced Bluetooth input: ID, one prefix byte, common 63-byte state,
 /// nine reserved bytes and the four-byte CRC (78 total).
-pub(super) fn enhanced_input(state: &DualSenseSessionState) -> Report {
+pub(super) fn enhanced_payload(state: &DualSenseSessionState) -> Vec<u8> {
     let mut wire = [0u8; ENHANCED_LENGTH];
     wire[0] = ENHANCED_ID;
-    wire[2..65].copy_from_slice(&usb_common(state));
+    write_dualsense_common(state, &mut wire[2..65]);
     sign(INPUT_SEED, &mut wire);
-    Report::new(ReportType::Input, Some(ENHANCED_ID), wire[1..].to_vec())
+    wire[1..].to_vec()
+}
+
+pub(super) fn enhanced_input(state: &DualSenseSessionState) -> Report {
+    Report::new(ReportType::Input, Some(ENHANCED_ID), enhanced_payload(state))
         .expect("fixed synthetic report")
 }
 

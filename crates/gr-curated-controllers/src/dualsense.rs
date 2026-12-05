@@ -997,19 +997,14 @@ impl TargetAwareControllerDriver for DualSenseDefinition {
         if selection.target == RealizationTarget::LINUX_UHID_BLUETOOTH {
             return Ok(ProviderFrame::HidInput {
                 report_id: Some(bluetooth::ENHANCED_ID),
-                bytes: bluetooth::enhanced_input(state).payload().to_vec(),
+                bytes: bluetooth::enhanced_payload(state),
             });
         }
         if selection.target == RealizationTarget::LINUX_DUMMY_HCD_USB_HID {
-            let ProviderFrame::HidInput {
-                report_id: Some(report_id),
-                mut bytes,
-            } = dualsense_hid_input_report(state)
-            else {
-                unreachable!("DualSense USB input report is numbered")
-            };
-            bytes.insert(0, report_id);
-            return Ok(ProviderFrame::DummyHcdInput(bytes));
+            let mut wire = vec![0; 64];
+            wire[0] = 1;
+            write_dualsense_common(state, &mut wire[1..]);
+            return Ok(ProviderFrame::DummyHcdInput(wire));
         }
         let mut events = Vec::new();
         for (code, pressed) in [304, 305, 308, 307].into_iter().zip(state.inputs.face) {
@@ -1094,7 +1089,20 @@ impl TargetAwareControllerDriver for DualSenseDefinition {
 /// USB-format `DualSense` input report (report ID `0x01`). The byte layout is
 /// taken from the Linux HID `PlayStation` driver's USB report structure.
 fn dualsense_hid_input_report(state: &DualSenseSessionState) -> ProviderFrame {
-    let mut bytes = vec![0_u8; 63];
+    ProviderFrame::HidInput {
+        report_id: Some(0x01),
+        bytes: dualsense_input_payload(state),
+    }
+}
+
+fn dualsense_input_payload(state: &DualSenseSessionState) -> Vec<u8> {
+    let mut bytes = vec![0; 63];
+    write_dualsense_common(state, &mut bytes);
+    bytes
+}
+
+// Write the USB common prefix into zero-initialized caller storage.
+fn write_dualsense_prefix(state: &DualSenseSessionState, bytes: &mut [u8]) {
     bytes[0..6].copy_from_slice(&[
         state.inputs.left.0.raw(),
         state.inputs.left.1.raw(),
@@ -1115,6 +1123,11 @@ fn dualsense_hid_input_report(state: &DualSenseSessionState) -> ProviderFrame {
     bytes[9] = u8::from(state.inputs.buttons[4])
         | (u8::from(state.inputs.buttons[5]) << 1)
         | (u8::from(state.inputs.buttons[8]) << 2);
+}
+
+// The caller supplies zero-initialized space for the 63-byte common state.
+fn write_dualsense_common(state: &DualSenseSessionState, bytes: &mut [u8]) {
+    write_dualsense_prefix(state, bytes);
     common::encode_motion(
         &mut bytes[15..27],
         state.inputs.motion.gyroscope,
@@ -1126,10 +1139,6 @@ fn dualsense_hid_input_report(state: &DualSenseSessionState) -> ProviderFrame {
     // exposure disabled represents an externally powered, fully charged
     // controller; enabling it reports the caller-supplied 10% wire bucket.
     bytes[52] = dualsense_battery_status(state.status.battery);
-    ProviderFrame::HidInput {
-        report_id: Some(0x01),
-        bytes,
-    }
 }
 
 fn dualsense_battery_status(battery: BatteryState) -> u8 {
@@ -2262,35 +2271,28 @@ impl DualSenseDeviceData {
     /// Address-bearing pairing reports are never accepted here, even if they
     /// contain a locally valid identity: identity belongs in `DualSenseIdentity`.
     pub fn with_feature_report(mut self, id: u8, bytes: &[u8]) -> std::io::Result<Self> {
-        match id {
-            0x05 => {
-                let data = crate::sony_device_data::validate::<41>(id, bytes, 0x05)?;
-                crate::sony_device_data::validate_motion(&data)?;
-                self.calibration = data;
-            }
-            0x20 => self.firmware = crate::sony_device_data::validate::<64>(id, bytes, 0x20)?,
-            _ => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "unsupported DualSense device-data feature report",
-                ));
-            }
-        }
+        crate::sony_device_data::update_feature_pair(
+            &mut self.calibration,
+            &mut self.firmware,
+            id,
+            bytes,
+            "unsupported DualSense device-data feature report",
+        )?;
         Ok(self)
     }
     /// Return an exact, numbered validated feature report, excluding pairing.
     #[must_use]
     pub fn feature_report(&self, id: u8) -> Option<&[u8]> {
-        match id {
-            0x05 => Some(&self.calibration),
-            0x20 => Some(&self.firmware),
-            _ => None,
-        }
+        crate::sony_device_data::feature_from_pair(&self.calibration, &self.firmware, id)
     }
     /// Import validated reports from a caller-selected UTF-8 file, never a repo fixture.
     pub fn load_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
-        let (cal, fw) = crate::sony_device_data::load(path, 0x05, 0x20, 41, 64)?;
-        Self::from_feature_reports(&cal, &fw)
+        let (calibration, firmware) =
+            crate::sony_device_data::load_feature_pair(path, 0x05, 0x20)?;
+        Ok(Self {
+            calibration,
+            firmware,
+        })
     }
     /// Save only calibration and firmware; pairing identity is excluded.
     pub fn save_file(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
@@ -2337,11 +2339,7 @@ impl DualSenseIdentity {
         self.0
     }
     fn unique_id(self) -> String {
-        let bytes = self.0;
-        format!(
-            "virtualgamepad-dualsense-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]
-        )
+        crate::sony_device_data::format_sony_unique_id("dualsense", self.0)
     }
 }
 
@@ -2902,24 +2900,7 @@ mod tests {
             controller.service(&mut |_| {}).unwrap();
             controller.commit().unwrap();
             if target == RealizationTarget::LINUX_UINPUT {
-                for dirty in [false, true] {
-                    if dirty {
-                        controller
-                            .set_digital(DigitalControlUpdate::FaceButton {
-                                button: FaceButton::South,
-                                pressed: true,
-                            })
-                            .unwrap();
-                    }
-                    let before = controller.test_state().clone();
-                    let sent = io.lock().unwrap().sent.len();
-                    assert!(controller.refresh_motion().is_err());
-                    assert_eq!(controller.test_state(), &before);
-                    assert_eq!(controller.is_dirty(), dirty);
-                    assert_eq!(io.lock().unwrap().sent.len(), sent);
-                }
-                controller.close();
-                controller.close();
+                common::session_tests::check_sony_motion_refresh_rejected!(controller, io);
                 continue;
             }
             controller
@@ -2965,54 +2946,17 @@ mod tests {
 
     #[test]
     fn native_input_edits_are_transactional_and_unchanged_edits_stay_clean() {
-        use common::session_tests::{check_input_transactions, snapshot_session};
-        for target in [
-            RealizationTarget::LINUX_UINPUT,
-            RealizationTarget::LINUX_UHID_USB,
-            RealizationTarget::LINUX_DUMMY_HCD_USB_HID,
-        ] {
-            let (session, io) = snapshot_session(DualSenseDefinition::default(), target, [true; 3]);
-            let mut controller = DualSenseController(session, DualSenseDeviceData::default());
-            controller.service(&mut |_| {}).unwrap();
-            controller
-                .edit_inputs(|state| {
-                    for (direction, pressed) in [
-                        (gr_controller_contract::DpadDirection::Up, true),
-                        (gr_controller_contract::DpadDirection::Down, true),
-                        (gr_controller_contract::DpadDirection::Up, false),
-                    ] {
-                        state.set_digital(DigitalControlUpdate::Dpad { direction, pressed });
-                    }
-                    Ok(())
-                })
-                .unwrap();
-            assert!(
-                controller
-                    .test_state()
-                    .inputs
-                    .dpad_pressed(gr_controller_contract::DpadDirection::Down)
-            );
-            controller.neutralize().unwrap();
-            check_input_transactions!(
-                controller,
-                |state: &mut DualSenseInputs| {
-                    state.set_native(DualSenseControl::Cross, true);
-                    state.set_digital(DigitalControlUpdate::Dpad {
-                        direction: gr_controller_contract::DpadDirection::Up,
-                        pressed: true,
-                    });
-                    Ok(())
-                },
-                |state: &mut DualSenseInputs| {
-                    state.set_digital(DigitalControlUpdate::Dpad {
-                        direction: gr_controller_contract::DpadDirection::Down,
-                        pressed: true,
-                    });
-                    Ok(())
-                },
-                io.lock().unwrap().sent.len()
-            );
-        }
+        common::session_tests::exercise_sony_transaction!(
+            [
+                RealizationTarget::LINUX_UINPUT,
+                RealizationTarget::LINUX_UHID_USB,
+                RealizationTarget::LINUX_DUMMY_HCD_USB_HID,
+            ],
+            DualSenseDefinition::default(),
+            |session| DualSenseController(session, DualSenseDeviceData::default()),
+            DualSenseInputs,
+            DualSenseControl::Cross
+        );
     }
 
     fn check_motion_edit_paths(
@@ -3020,50 +2964,18 @@ mod tests {
         is_uinput: bool,
         unavailable: ControlError,
     ) {
-        use common::session_tests::assert_input_rejected;
         let motion = MotionSample {
             accelerometer: [10, 20, 30],
             gyroscope: [40, 50, 60],
         };
-        let mut candidate = controller.test_state().clone();
-        candidate.inputs.set_motion(motion);
-        if is_uinput {
-            assert_input_rejected!(
-                controller,
-                candidate,
-                controller.set_motion(motion),
-                unavailable.clone()
-            );
-            assert_eq!(
-                controller.set_motion(controller.test_state().inputs.motion()),
-                Err(unavailable)
-            );
-            controller
-                .set_inputs(controller.test_state().clone().test_into_inputs())
-                .unwrap();
-        } else {
-            let timestamp = controller.test_state().status.sensor_timestamp;
-            let sequence = controller.test_state().status.input_sequence;
-            controller.set_motion(motion).unwrap();
-            let changed = controller.test_state().clone();
-            assert_eq!(
-                changed.status.sensor_timestamp,
-                timestamp.wrapping_add(12_000)
-            );
-            assert_eq!(changed.status.input_sequence, sequence.wrapping_add(1));
-            controller.set_motion(motion).unwrap();
-            controller.set_inputs(candidate.test_into_inputs()).unwrap();
-            assert_eq!(controller.test_state(), &changed);
-            controller.neutralize().unwrap();
-            assert_eq!(
-                controller.test_state().status.sensor_timestamp,
-                timestamp.wrapping_add(24_000)
-            );
-            assert_eq!(
-                controller.test_state().status.input_sequence,
-                sequence.wrapping_add(2)
-            );
-        }
+        common::session_tests::check_sony_motion_edit_paths!(
+            controller,
+            is_uinput,
+            unavailable,
+            motion,
+            12_000,
+            input_sequence
+        );
     }
 
     #[test]

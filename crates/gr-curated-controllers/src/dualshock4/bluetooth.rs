@@ -1,6 +1,6 @@
 //! Source-derived Bluetooth-bus UHID framing for `DualShock` 4.
 //! Not a radio emulator, a physical descriptor capture or device fidelity proof.
-use super::{DualShock4SessionState, ds4_frame};
+use super::{DualShock4SessionState, write_ds4_common, write_ds4_prefix};
 use crate::sony_crc;
 use gr_hid::{ReplyError, Report, ReportType};
 use gr_realization_api::{
@@ -37,27 +37,22 @@ pub(super) fn realization() -> NativeControllerRealization {
 }
 
 pub(super) fn minimal_frame(state: &DualShock4SessionState) -> ProviderFrame {
-    let ProviderFrame::HidInput { bytes, .. } = ds4_frame(state) else {
-        unreachable!("DualShock 4 USB encoder produces a numbered HID frame");
-    };
+    let mut bytes = vec![0; 9];
+    write_ds4_prefix(state, &mut bytes);
     ProviderFrame::HidInput {
         report_id: Some(0x01),
-        bytes: bytes[..9].to_vec(),
+        bytes,
     }
 }
 
 pub(super) fn full_frame(state: &DualShock4SessionState) -> ProviderFrame {
-    let ProviderFrame::HidInput { bytes, .. } = ds4_frame(state) else {
-        unreachable!("DualShock 4 USB encoder produces a numbered HID frame");
-    };
     // 77 bytes excluding report ID: two BT prefix bytes, 32 common state
     // bytes, four nine-byte touch history slots, two reserved, four CRC.
     let mut payload = vec![0_u8; 77];
     payload[0] = 0xc0; // HID payload present
-    payload[2..34].copy_from_slice(&bytes[..32]);
+    write_ds4_common(state, &mut payload[2..44]);
     // Wireless DS4 capacity is deciles without USB's cable-connected bit.
     payload[31] = (state.status.battery().level().percent() / 10).min(10);
-    payload[34..44].copy_from_slice(&bytes[32..42]);
     let checksum = sony_crc::checksum(0xa1, &[&[0x11], &payload[..73]]);
     payload[73..].copy_from_slice(&checksum);
     ProviderFrame::HidInput {
