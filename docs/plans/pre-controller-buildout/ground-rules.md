@@ -12,7 +12,7 @@ Every brief in this folder starts with "Read `ground-rules.md` first". These rul
 
 - **Starting execution is Anders's call.** Do not open a code PR for a brief whose "Blocked by" list has an open item. Research and docs-only briefs say so explicitly when they are free to run.
 - Keep the compiled, curated, controller-native architecture: no runtime profiles, plugins, descriptor injection, generic mutable gamepad state, provider-owned protocol semantics, implicit realization fallback or host policy in virtualgamepad. The registry is a compiled table.
-- **The ordinary-root API snapshot must not change** unless the brief says Anders approved a specific addition. `python3 scripts/check-alpha-api.py` must print "matches the reviewed snapshot (110 items)". If a change would grow it, stop and ask on the tracking issue.
+- **The ordinary-root API snapshot must not change** unless the brief says Anders approved a specific addition. `python3 scripts/check-alpha-api.py` must succeed against the reviewed snapshot; its item count is derived from that snapshot. If a change would grow it, stop and ask on the tracking issue.
 - Do not touch `.github/`, `SECURITY.md`, the license or release files without an explicit comment from @anderstvoss authorizing that exact change.
 - Do not change the broker wire format or protocol version without asking.
 - One brief step = one PR. Every fixed bug gets a regression test at the lowest seam. Never weaken, skip or delete existing tests.
