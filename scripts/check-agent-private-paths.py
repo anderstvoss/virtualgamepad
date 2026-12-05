@@ -8,8 +8,9 @@ def forbidden(path):
     parts = path.casefold().split("/")
     return (
         parts[:2] == [".agents", "memory"]
-        or "__pycache__" in parts
-        or parts[-1].endswith(".pyc")
+        or any(part in {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
+               for part in parts)
+        or parts[-1].endswith((".pyc", ".pyo"))
     )
 
 
