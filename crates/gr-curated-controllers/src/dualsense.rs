@@ -2287,8 +2287,7 @@ impl DualSenseDeviceData {
     }
     /// Import validated reports from a caller-selected UTF-8 file, never a repo fixture.
     pub fn load_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
-        let (calibration, firmware) =
-            crate::sony_device_data::load_feature_pair(path, 0x05, 0x20)?;
+        let (calibration, firmware) = crate::sony_device_data::load_feature_pair(path, 0x05, 0x20)?;
         Ok(Self {
             calibration,
             firmware,

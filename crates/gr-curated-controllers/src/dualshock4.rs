@@ -1119,8 +1119,7 @@ impl DualShock4DeviceData {
     }
     /// Import a strict UTF-8 file selected by the caller at runtime.
     pub fn load_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
-        let (calibration, firmware) =
-            crate::sony_device_data::load_feature_pair(path, 0x02, 0xa3)?;
+        let (calibration, firmware) = crate::sony_device_data::load_feature_pair(path, 0x02, 0xa3)?;
         Ok(Self {
             calibration,
             firmware,

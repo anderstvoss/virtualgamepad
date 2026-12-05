@@ -1673,7 +1673,12 @@ macro_rules! exercise_sony_transaction {
                     Ok(())
                 })
                 .unwrap();
-            assert!(controller.test_state().inputs.dpad_pressed(DpadDirection::Down));
+            assert!(
+                controller
+                    .test_state()
+                    .inputs
+                    .dpad_pressed(DpadDirection::Down)
+            );
             controller.neutralize().unwrap();
             crate::common::session_tests::check_input_transactions!(
                 controller,
