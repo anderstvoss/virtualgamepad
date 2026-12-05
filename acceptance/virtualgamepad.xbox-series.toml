@@ -59,7 +59,7 @@ status = "virtual-live"
 test_id = "completes_each_rumble_request_and_retains_only_playback"
 evidence = ["xbox-series-xpad-trigger-rumble-limitation", "xbox-series-xpad-evdev-shape"]
 live_evidence = "docs/XBOX_SERIES.md#c9-linux-and-sdl-acceptance"
-reason = "C9 on 1fe3f4568edafb9df333ce1495fb1d91783395af observed SDL conventional rumble retained as strong 16384, weak 32768, one repetition. No physical motor response or independent trigger motors established."
+reason = "C9 on 1fe3f4568edafb9df333ce1495fb1d91783395af observed SDL conventional rumble retained as strong 16384, weak 32768, one repetition. No physical motor response or independent trigger motors established. Existing decode sub-check: ff_rumble_decode_preserves_native_effect_and_stop_semantics (xbox-series-xpad-trigger-rumble-limitation); source only. Level: Generic."
 
 [functions.cells."linux.uhid.bluetooth"]
 status = "virtual-live"
@@ -91,7 +91,7 @@ status = "virtual-live"
 test_id = "creation_rollback_removal_and_shutdown_close_each_session_once"
 evidence = ["xbox-series-xpad-evdev-shape"]
 live_evidence = "docs/XBOX_SERIES.md#c9-linux-and-sdl-acceptance"
-reason = "C9 on 1fe3f4568edafb9df333ce1495fb1d91783395af observed 250 creations, consumer opens and owned-node removals at N1/N4, with no service errors and restored resource counts. No first-valid-neutral timing or acceptance budget established (#166)."
+reason = "C9 on 1fe3f4568edafb9df333ce1495fb1d91783395af observed 250 creations, consumer opens and owned-node removals at N1/N4, with no service errors and restored resource counts. The same-host provisional 100 ms open/removal budget is documented; first-valid-neutral timing and general latency qualification remain open (#166)."
 
 [functions.cells."linux.uhid.bluetooth"]
 status = "virtual-live"

@@ -49,25 +49,25 @@ id = "lifecycle"
 id = "motion"
 [functions.cells]
 "linux.uinput" = { status = "wip", test_id = "acceptance/switch-pro/motion", evidence = [], reason = "Per-function acceptance pending; implementation and historical tests do not promote this cell." }
-"linux.uhid.usb" = { status = "wip", test_id = "acceptance/switch-pro/motion", evidence = ["swpro-vg-exp0009-sdl-motion"], reason = "Evidence linked; per-function acceptance pending.", unit_test_ids = ["switch_pro::protocol::tests::imu_samples_are_gated_only_with_opt_in_and_host_enable", "switch_pro::tests::native_service_retains_imu_enable_status_for_opted_in_frames"] }
+"linux.uhid.usb" = { status = "source-evidence", test_id = "acceptance/switch-pro/motion", evidence = ["swpro-vg-exp0009-sdl-motion"], reason = "Research pin cdba7ae7dd4b76e57522ecf3cec49560ed528370: Pinned Alpha 1 historical USB UHID record (document c60c1640) reports three isolated SDL sessions with changing gyro and accelerometer samples. Existing named synthetic tests cover host enable gating. This is historical documentary support only; Alpha 2 calibrated sensor output and physical cadence remain pending.", unit_test_ids = ["switch_pro::protocol::tests::imu_samples_are_gated_only_with_opt_in_and_host_enable", "switch_pro::tests::native_service_retains_imu_enable_status_for_opted_in_frames"] }
 "linux.dummy_hcd.usb-hid" = { status = "not-supported", test_id = "acceptance/switch-pro/motion", evidence = [], reason = "f_hid lacks full GET_REPORT metadata and explicit negative replies; creation rejects before host resources." }
-"linux.uhid.bluetooth" = { status = "wip", test_id = "acceptance/switch-pro/motion", evidence = ["swpro-bt-full-mode-input-layout", "swpro-bt-consumer-reply-coverage"], reason = "P9c source-only full-mode IMU report shape and consumer enable request (0x40); no measured motion or host acceptance." }
+"linux.uhid.bluetooth" = { status = "source-evidence", test_id = "acceptance/switch-pro/motion", evidence = ["swpro-bt-full-mode-input-layout", "swpro-bt-consumer-reply-coverage"], reason = "Research pin cdba7ae7dd4b76e57522ecf3cec49560ed528370: Pinned P9c source describes full-mode IMU samples and the host enable request. No calibrated sensor delivery, measured cadence or physical accuracy established." }
 
 [[functions]]
 id = "battery"
 [functions.cells]
 "linux.uinput" = { status = "wip", test_id = "acceptance/switch-pro/battery", evidence = [], reason = "Per-function acceptance pending; implementation and historical tests do not promote this cell." }
-"linux.uhid.usb" = { status = "wip", test_id = "acceptance/switch-pro/battery", evidence = ["swpro-l0-device-battery-connection-bits"], reason = "Evidence linked; per-function acceptance pending.", unit_test_ids = ["switch_pro::tests::battery_status_encodes_native_level_charging_and_pro_power"] }
+"linux.uhid.usb" = { status = "source-evidence", test_id = "acceptance/switch-pro/battery", evidence = ["swpro-l0-device-battery-connection-bits"], reason = "Research pin cdba7ae7dd4b76e57522ecf3cec49560ed528370: Pinned source describes battery and charge encoding; the existing named synthetic battery-status test checks native fields. No live battery status or physical thresholds established.", unit_test_ids = ["switch_pro::tests::battery_status_encodes_native_level_charging_and_pro_power"] }
 "linux.dummy_hcd.usb-hid" = { status = "not-supported", test_id = "acceptance/switch-pro/battery", evidence = [], reason = "f_hid lacks full GET_REPORT metadata and explicit negative replies; creation rejects before host resources." }
-"linux.uhid.bluetooth" = { status = "wip", test_id = "acceptance/switch-pro/battery", evidence = ["swpro-bt-full-mode-input-layout"], reason = "P9c source-only full-mode input includes battery and connection fields; no physical or host acceptance." }
+"linux.uhid.bluetooth" = { status = "source-evidence", test_id = "acceptance/switch-pro/battery", evidence = ["swpro-bt-full-mode-input-layout"], reason = "Research pin cdba7ae7dd4b76e57522ecf3cec49560ed528370: Pinned P9c Bluetooth report source describes battery/connection fields. No live transition or physical battery accuracy established." }
 
 [[functions]]
 id = "player-indicators"
 [functions.cells]
 "linux.uinput" = { status = "wip", test_id = "acceptance/switch-pro/player-indicators", evidence = [], reason = "Per-function acceptance pending; implementation and historical tests do not promote this cell." }
-"linux.uhid.usb" = { status = "wip", test_id = "acceptance/switch-pro/player-indicators", evidence = ["swpro-l0-linux-led-battery-consumer"], reason = "Evidence linked; per-function acceptance pending.", unit_test_ids = ["switch_pro::tests::home_light_keeps_generic_ack_and_typed_minicycle_separate_from_players"] }
+"linux.uhid.usb" = { status = "source-evidence", test_id = "acceptance/switch-pro/player-indicators", evidence = ["swpro-l0-linux-led-battery-consumer"], reason = "Research pin cdba7ae7dd4b76e57522ecf3cec49560ed528370: Pinned Linux consumer describes player-light requests; existing named synthetic test separates player and HOME intent. No live player-light result or physical response established.", unit_test_ids = ["switch_pro::tests::home_light_keeps_generic_ack_and_typed_minicycle_separate_from_players"] }
 "linux.dummy_hcd.usb-hid" = { status = "not-supported", test_id = "acceptance/switch-pro/player-indicators", evidence = [], reason = "f_hid lacks full GET_REPORT metadata and explicit negative replies; creation rejects before host resources." }
-"linux.uhid.bluetooth" = { status = "wip", test_id = "acceptance/switch-pro/player-indicators", evidence = ["swpro-bt-consumer-reply-coverage"], reason = "P9c source-only Linux consumer requests player/HOME LED subcommands (0x30/0x38); no output-response or host acceptance." }
+"linux.uhid.bluetooth" = { status = "source-evidence", test_id = "acceptance/switch-pro/player-indicators", evidence = ["swpro-bt-consumer-reply-coverage"], reason = "Research pin cdba7ae7dd4b76e57522ecf3cec49560ed528370: Pinned P9c consumer source identifies player and HOME subcommands. HOME-only live output is not evidence of player-light behavior; no live player-light result or physical response established." }
 
 [[functions]]
 id = "hd-rumble"
