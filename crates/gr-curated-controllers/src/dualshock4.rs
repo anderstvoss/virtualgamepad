@@ -1111,35 +1111,28 @@ impl DualShock4DeviceData {
     /// Address-bearing feature reports are not accepted. Identity is held
     /// separately by `DualShock4Identity`.
     pub fn with_feature_report(mut self, id: u8, bytes: &[u8]) -> std::io::Result<Self> {
-        match id {
-            0x02 => {
-                let data = crate::sony_device_data::validate::<37>(id, bytes, 0x02)?;
-                crate::sony_device_data::validate_motion(&data)?;
-                self.calibration = data;
-            }
-            0xa3 => self.firmware = crate::sony_device_data::validate::<49>(id, bytes, 0xa3)?,
-            _ => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "unsupported DualShock4 device-data feature report",
-                ));
-            }
-        }
+        crate::sony_device_data::update_feature_pair(
+            &mut self.calibration,
+            &mut self.firmware,
+            id,
+            bytes,
+            "unsupported DualShock4 device-data feature report",
+        )?;
         Ok(self)
     }
     /// Read one exact validated feature report, never pairing data.
     #[must_use]
     pub fn feature_report(&self, id: u8) -> Option<&[u8]> {
-        match id {
-            0x02 => Some(&self.calibration),
-            0xa3 => Some(&self.firmware),
-            _ => None,
-        }
+        crate::sony_device_data::feature_from_pair(&self.calibration, &self.firmware, id)
     }
     /// Import a strict UTF-8 file selected by the caller at runtime.
     pub fn load_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
-        let (cal, fw) = crate::sony_device_data::load(path, 0x02, 0xa3, 37, 49)?;
-        Self::from_feature_reports(&cal, &fw)
+        let (calibration, firmware) =
+            crate::sony_device_data::load_feature_pair(path, 0x02, 0xa3)?;
+        Ok(Self {
+            calibration,
+            firmware,
+        })
     }
     /// Write only calibration and firmware to a caller-selected file.
     pub fn save_file(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
@@ -1186,11 +1179,7 @@ impl DualShock4Identity {
         self.0
     }
     fn unique_id(self) -> String {
-        let bytes = self.0;
-        format!(
-            "virtualgamepad-dualshock4-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]
-        )
+        crate::sony_device_data::format_sony_unique_id("dualshock4", self.0)
     }
 }
 
@@ -1536,7 +1525,6 @@ mod tests {
     use super::surface::INPUT_TOPOLOGY;
     use super::*;
     use crate::common::session_tests::{ControllerFixture as _, InputFixture as _};
-    use gr_controller_contract::FaceButton;
 
     fn neutral_inputs() -> DualShock4Inputs {
         let neutral = DualShock4Inputs::default();
@@ -1673,24 +1661,7 @@ mod tests {
             controller.service(&mut |_| {}).unwrap();
             controller.commit().unwrap();
             if target == RealizationTarget::LINUX_UINPUT {
-                for dirty in [false, true] {
-                    if dirty {
-                        controller
-                            .set_digital(DigitalControlUpdate::FaceButton {
-                                button: FaceButton::South,
-                                pressed: true,
-                            })
-                            .unwrap();
-                    }
-                    let before = controller.test_state().clone();
-                    let sent = io.lock().unwrap().sent.len();
-                    assert!(controller.refresh_motion().is_err());
-                    assert_eq!(controller.test_state(), &before);
-                    assert_eq!(controller.is_dirty(), dirty);
-                    assert_eq!(io.lock().unwrap().sent.len(), sent);
-                }
-                controller.close();
-                controller.close();
+                common::session_tests::check_sony_motion_refresh_rejected!(controller, io);
                 continue;
             }
             controller
@@ -1740,55 +1711,17 @@ mod tests {
 
     #[test]
     fn native_input_edits_are_transactional_and_unchanged_edits_stay_clean() {
-        use common::session_tests::{check_input_transactions, snapshot_session};
-        for target in [
-            RealizationTarget::LINUX_UINPUT,
-            RealizationTarget::LINUX_UHID_USB,
-            RealizationTarget::LINUX_DUMMY_HCD_USB_HID,
-        ] {
-            let (session, io) =
-                snapshot_session(DualShock4Definition::default(), target, [true; 3]);
-            let mut controller = DualShock4Controller(session, DualShock4DeviceData::default());
-            controller.service(&mut |_| {}).unwrap();
-            controller
-                .edit_inputs(|state| {
-                    for (direction, pressed) in [
-                        (gr_controller_contract::DpadDirection::Up, true),
-                        (gr_controller_contract::DpadDirection::Down, true),
-                        (gr_controller_contract::DpadDirection::Up, false),
-                    ] {
-                        state.set_digital(DigitalControlUpdate::Dpad { direction, pressed });
-                    }
-                    Ok(())
-                })
-                .unwrap();
-            assert!(
-                controller
-                    .test_state()
-                    .inputs
-                    .dpad_pressed(gr_controller_contract::DpadDirection::Down)
-            );
-            controller.neutralize().unwrap();
-            check_input_transactions!(
-                controller,
-                |state: &mut DualShock4Inputs| {
-                    state.set_native(DualShock4Control::Cross, true);
-                    state.set_digital(DigitalControlUpdate::Dpad {
-                        direction: gr_controller_contract::DpadDirection::Up,
-                        pressed: true,
-                    });
-                    Ok(())
-                },
-                |state: &mut DualShock4Inputs| {
-                    state.set_digital(DigitalControlUpdate::Dpad {
-                        direction: gr_controller_contract::DpadDirection::Down,
-                        pressed: true,
-                    });
-                    Ok(())
-                },
-                io.lock().unwrap().sent.len()
-            );
-        }
+        common::session_tests::exercise_sony_transaction!(
+            [
+                RealizationTarget::LINUX_UINPUT,
+                RealizationTarget::LINUX_UHID_USB,
+                RealizationTarget::LINUX_DUMMY_HCD_USB_HID,
+            ],
+            DualShock4Definition::default(),
+            |session| DualShock4Controller(session, DualShock4DeviceData::default()),
+            DualShock4Inputs,
+            DualShock4Control::Cross
+        );
     }
 
     fn check_motion_edit_paths(
@@ -1796,53 +1729,26 @@ mod tests {
         is_uinput: bool,
         unavailable: ControlError,
     ) {
-        use common::session_tests::assert_input_rejected;
         let motion = DualShock4MotionSample {
             accelerometer: [10, 20, 30],
             gyroscope: [40, 50, 60],
         };
-        let mut candidate = controller.test_state().clone();
-        candidate.inputs.set_motion(motion);
-        if is_uinput {
-            assert_input_rejected!(
-                controller,
-                candidate,
-                controller.set_motion(motion),
-                unavailable.clone()
-            );
-            assert_eq!(
-                controller.set_motion(controller.test_state().inputs.motion()),
-                Err(unavailable)
-            );
-            controller
-                .set_inputs(controller.test_state().clone().test_into_inputs())
-                .unwrap();
-        } else {
-            let timestamp = controller.test_state().status.sensor_timestamp;
-            let sequence = controller.test_state().status.sequence;
-            controller.set_motion(motion).unwrap();
-            let changed = controller.test_state().clone();
-            assert_eq!(changed.status.sensor_timestamp, timestamp.wrapping_add(750));
-            assert_eq!(changed.status.sequence, sequence.wrapping_add(1));
-            controller.set_motion(motion).unwrap();
-            controller.set_inputs(candidate.test_into_inputs()).unwrap();
-            controller
-                .edit_inputs(|state| {
-                    state.set_motion(motion);
-                    Ok(())
-                })
-                .unwrap();
-            assert_eq!(controller.test_state(), &changed);
-            controller.neutralize().unwrap();
-            assert_eq!(
-                controller.test_state().status.sensor_timestamp,
-                timestamp.wrapping_add(1500)
-            );
-            assert_eq!(
-                controller.test_state().status.sequence,
-                sequence.wrapping_add(2)
-            );
-        }
+        common::session_tests::check_sony_motion_edit_paths!(
+            controller,
+            is_uinput,
+            unavailable,
+            motion,
+            750,
+            sequence,
+            {
+                controller
+                    .edit_inputs(|state| {
+                        state.set_motion(motion);
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+        );
     }
 
     #[test]
