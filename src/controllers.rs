@@ -409,9 +409,10 @@ macro_rules! shared {
         ///
         /// Close is synchronous: the device is gone when it returns, and `Drop` does the same.
         /// On Linux UHID it waits for kernel driver removal, usually well under 0.5 s.
-        /// Switch Pro and Wii Remote first service their driver for up to 2 s; a close right
-        /// after creation can rarely block for several seconds in the kernel (#532). Close
-        /// off any latency-sensitive thread.
+        /// Switch Pro and Wii Remote first service their driver for up to 2 s.
+        /// That budget covers userspace servicing. Kernel removal can extend
+        /// the total close time; a Wii Remote close right after creation can still
+        /// rarely block for a few seconds (#532). Close off any latency-sensitive thread.
         pub fn close(&mut self) {
             self.controller.close()
         }
