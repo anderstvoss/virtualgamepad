@@ -1653,7 +1653,7 @@ pub(crate) use check_input_transactions;
 // Keep the same named family tests while sharing the native transaction fixture.
 macro_rules! exercise_sony_transaction {
     ($targets:expr, $driver:expr, $make:expr, $inputs:ty, $cross:expr) => {{
-        use crate::common::session_tests::{ControllerFixture as _, InputFixture as _};
+        use crate::common::session_tests::ControllerFixture as _;
         use gr_controller_contract::{DigitalControlUpdate, DpadDirection};
 
         for target in $targets {
