@@ -23,11 +23,14 @@ class AgentChecks(unittest.TestCase):
     def test_private_paths(self):
         for path in (".agents/memory", ".agents/memory/nested/a.md",
                      ".AGENTS/MEMORY/x", "scripts/__pycache__/a",
-                     "scripts/a.pyc"):
+                     "scripts/a.pyc", "scripts/a.PYO",
+                     ".pytest_cache/v/cache/nodeids", "scripts/.RUFF_CACHE/a",
+                     "nested/.mypy_cache/a"):
             with self.subTest(path=path):
                 self.assertTrue(guard.forbidden(path))
         for path in (".agents/.gitkeep", ".agents/skills/example/SKILL.md",
-                     "docs/memory.md", "scripts/cache.py"):
+                     "docs/memory.md", "scripts/cache.py",
+                     "docs/.pytest_cache-notes.md", "scripts/my.pyc.txt"):
             with self.subTest(path=path):
                 self.assertFalse(guard.forbidden(path))
 
