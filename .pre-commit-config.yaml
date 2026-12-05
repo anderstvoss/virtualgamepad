@@ -37,7 +37,14 @@ repos:
       - id: block-agent-private-paths
         name: block tracked agent scratch state and Python caches
         entry: python scripts/check-agent-private-paths.py
-        language: system
+        language: python
+        pass_filenames: false
+        always_run: true
+
+      - id: block-private-device-data
+        name: block indexed private controller data
+        entry: python scripts/check-private-device-data.py
+        language: python
         pass_filenames: false
         always_run: true
 
