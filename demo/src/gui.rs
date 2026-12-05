@@ -17,14 +17,14 @@ mod wii_tests;
 use families::{Controller, Kind};
 mod host_audio;
 mod input_clusters;
-use diagnostics::{
-    draw_battery_emulation, draw_controller_metrics, draw_controller_output_cards,
-    draw_diagnostic_entry, draw_reverse_output_log, wide_card, wide_card_with_heading,
-};
 #[cfg(test)]
 use diagnostics::{
     battery_controls_are_visible, draw_battery_percentage_controls, draw_feedback_indicator,
     draw_gap_period, format_gap,
+};
+use diagnostics::{
+    draw_battery_emulation, draw_controller_metrics, draw_controller_output_cards,
+    draw_diagnostic_entry, draw_reverse_output_log, wide_card, wide_card_with_heading,
 };
 use editor::{
     Command, ControllerView, DualSenseEditor, DualShock4Editor, SwitchProEditor, Xbox360Editor,
@@ -33,14 +33,14 @@ use eframe::egui::{self, Button, Color32, Pos2, Sense, Vec2};
 #[cfg(test)]
 use input_clusters::card;
 use input_clusters::{InputEvent, InputUiState, InputValue};
-use service::{
-    ServiceGapPercentileCache, ServiceMetrics, ServiceWorker, ServicedController, release_inputs,
-    retain_terminal, spawn_service_worker_with_label, worker_failure,
-};
 #[cfg(test)]
 use service::{
     SERVICE_GAP_HISTORY_LIMIT, SERVICE_GAP_PERCENTILE_REFRESH, WorkerDisplay, label_output_logs,
     publish_display, service_cycle, service_gap_percentiles, spawn_service_worker,
+};
+use service::{
+    ServiceGapPercentileCache, ServiceMetrics, ServiceWorker, ServicedController, release_inputs,
+    retain_terminal, spawn_service_worker_with_label, worker_failure,
 };
 
 use sidebar::{

@@ -112,7 +112,7 @@ pub(super) fn draw_controller_metrics(
         .rect
 }
 
-fn boxed_metric_output(ui: &mut egui::Ui, value: impl std::fmt::Display) {
+pub(super) fn boxed_metric_output(ui: &mut egui::Ui, value: impl std::fmt::Display) {
     egui::Frame::group(ui.style())
         .inner_margin(egui::Margin::symmetric(4, 2))
         .show(ui, |ui| {
