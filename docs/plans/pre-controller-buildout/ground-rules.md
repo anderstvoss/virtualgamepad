@@ -16,23 +16,12 @@ Every brief in this folder starts with "Read `ground-rules.md` first". These rul
 - Do not touch `.github/`, `SECURITY.md`, the license or release files without an explicit comment from @anderstvoss authorizing that exact change.
 - Do not change the broker wire format or protocol version without asking.
 - One brief step = one PR. Every fixed bug gets a regression test at the lowest seam. Never weaken, skip or delete existing tests.
-- Do not commit `__pycache__/` (brief 01 adds the ignore rule).
 - Bluetooth: `linux.uhid.bluetooth` (a local UHID node with Bluetooth bus metadata; no radio, pairing or BlueZ) is available now. Real Bluetooth is deferred to #164. `wip/btvirt` is unvalidated prior work: reference only, never evidence.
 - No hosted runner for uinput/UHID: #177 is deferred indefinitely and the privileged CI job stays off. Live host runs happen on a recorded local host.
 
 ## Checks before every push (virtualgamepad)
 
-```bash
-cargo fmt --all -- --check
-cargo check --locked --workspace --all-targets --all-features
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo test --locked --workspace --all-features
-python3 scripts/check-alpha-api.py
-gitleaks detect
-# when scripts/ changed:
-ruff check .
-(cd scripts/tests && python3 -m unittest $(ls test_*.py | grep -vx test_protocol_research.py | sed 's/\.py$//'))
-```
+Run `python3 scripts/check-agent-task.py --api` (add `--scripts` when scripts changed).
 
 Host setup: `--all-features` and the API check (it runs `cargo doc --all-features`) need `libpipewire-0.3-dev`, `libasound2-dev` and `clang`. On a bare host about five Python tests (`test_broker_audio_live`, one in `test_host_helper`) fail for environment reasons, as they do on `main`; say so in the PR rather than skipping them.
 

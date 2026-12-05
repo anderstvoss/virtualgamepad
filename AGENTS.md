@@ -73,22 +73,8 @@ grep -qxF '/.agents/memory/' .git/info/exclude \
 
 ## Rust Checks
 
-Before completing a task, run:
-
-```bash
-cargo fmt --all -- --check
-cargo check --locked --workspace --all-targets --all-features
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo test --locked --workspace --all-features
-gitleaks detect
-```
-
-If the task touched Python under `scripts/`, also run:
-
-```bash
-ruff check .
-(cd scripts/tests && python3 -m unittest $(ls test_*.py | grep -vx test_protocol_research.py | sed 's/\.py$//'))
-```
+Run `python3 scripts/check-agent-task.py` before completing a task; add
+`--scripts` when Python under `scripts/` changed. Report any failed or unavailable checks.
 
 ## Required Completion Summary
 
