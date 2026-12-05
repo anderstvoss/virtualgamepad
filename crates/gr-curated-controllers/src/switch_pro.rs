@@ -3091,6 +3091,71 @@ mod tests {
         assert_eq!(&bytes[12..24], &bytes[24..36]);
     }
     #[test]
+    fn full_and_subcommand_reports_have_golden_bytes() {
+        let mut state = (
+            SwitchProInputs {
+                face: [true, false, true, false],
+                dpad: [true, false, false, true],
+                left: (SwitchProAxis::new(-1234), SwitchProAxis::new(2345)),
+                right: (SwitchProAxis::new(i16::MAX), SwitchProAxis::new(i16::MIN)),
+                buttons: [true, false, true, true, true, false, true, false, false, true],
+                motion: SwitchProMotionSample {
+                    accelerometer: [400, -800, 1200],
+                    gyroscope: [1, -2, 3],
+                },
+            },
+            SwitchProStatus {
+                timer: 17,
+                battery: SwitchProBattery {
+                    usb_powered: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        // Synthetic golden bytes derived from the original full-frame encoder.
+        let prefix = [17, 129, 133, 21, 198, 178, 215, 118, 255, 255, 255, 9];
+        let sample = [56, 255, 156, 255, 44, 1, 254, 255, 255, 255, 3, 0];
+        let mut full = vec![0; 63];
+        full[..12].copy_from_slice(&prefix);
+        for chunk in full[12..48].chunks_exact_mut(12) {
+            chunk.copy_from_slice(&sample);
+        }
+        let mut reply = vec![0; 63];
+        reply[..12].copy_from_slice(&prefix);
+        reply[12..14].copy_from_slice(&[0x80, 0x03]);
+        for gated in [false, true] {
+            state.1.imu_gating = gated;
+            if gated {
+                full[12..].fill(0);
+            }
+            assert_eq!(
+                switch_frame(&state),
+                ProviderFrame::HidInput {
+                    report_id: Some(0x30),
+                    bytes: full.clone(),
+                }
+            );
+            assert_eq!(
+                switch_subcommand_reply(
+                    &state,
+                    0x03,
+                    &[0x30],
+                    fixture_identity(),
+                    &SwitchProSpiImage::default(),
+                ),
+                (
+                    ProviderFrame::HidInput {
+                        report_id: Some(0x21),
+                        bytes: reply.clone(),
+                    },
+                    true,
+                )
+            );
+        }
+    }
+
+    #[test]
     fn usb_frame_is_numbered() {
         let f = SwitchProDefinition::default()
             .encode(
