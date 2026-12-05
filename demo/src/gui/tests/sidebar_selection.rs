@@ -2,8 +2,8 @@ use super::super::sidebar::{
     clear_name_button, controller_removal_after_delete_click, controller_remove_button,
     controller_tab_indices, create_count_spinbox, next_available_name, requested_create_count,
     sanitized_controller_name, selection_after_controller_click, selection_after_removal,
-    spinbox_arrow_rects, step_create_count, stop_all_after_click, successful_controller_close_message,
-    truncate_identifier,
+    spinbox_arrow_rects, step_create_count, stop_all_after_click,
+    successful_controller_close_message, truncate_identifier,
 };
 use super::super::{
     CONTROLLER_DELETE_WIDTH, CONTROLLER_NAME_MAX_CHARS, CONTROLLER_ROW_HEIGHT, NAME_INPUT_HEIGHT,
