@@ -3606,8 +3606,7 @@ mod tests {
             let dpad = std::array::from_fn(|bit| mask & (1 << bit) != 0);
             let mut state = DualSenseSessionState::default();
             state.inputs.dpad = dpad;
-            let ProviderFrame::HidInput { bytes, .. } = dualsense_hid_input_report(&state)
-            else {
+            let ProviderFrame::HidInput { bytes, .. } = dualsense_hid_input_report(&state) else {
                 unreachable!()
             };
             assert_eq!(bytes[7], hat);
