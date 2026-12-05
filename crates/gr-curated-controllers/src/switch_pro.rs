@@ -903,18 +903,7 @@ fn switch_simple_frame(s: &(SwitchProInputs, SwitchProStatus)) -> ProviderFrame 
         | (u8::from(s.0.buttons[9]) << 3)
         | (u8::from(s.0.buttons[6]) << 4)
         | (u8::from(s.0.buttons[7]) << 5);
-    let [up, down, left, right] = s.0.dpad;
-    bytes[2] = match (up, down, left, right) {
-        (true, false, false, false) => 0,
-        (true, false, false, true) => 1,
-        (false, false, false, true) => 2,
-        (false, true, false, true) => 3,
-        (false, true, false, false) => 4,
-        (false, true, true, false) => 5,
-        (false, false, true, false) => 6,
-        (true, false, true, false) => 7,
-        _ => 8,
-    };
+    bytes[2] = common::hid_hat(s.0.dpad);
     for (idx, value) in [
         s.0.left.0.raw(),
         s.0.left.1.raw(),
@@ -3322,6 +3311,25 @@ mod tests {
         assert_eq!(usb.bus_type, 3);
         assert_eq!(usb.descriptor.as_slice(), SWITCH_PRO_USB_DESCRIPTOR);
         assert_ne!(bt.descriptor, usb.descriptor);
+    }
+
+    #[test]
+    fn all_dpad_patterns_preserve_hid_hat_codes() {
+        // Pre-extraction HID hat mapping, mask order: up/down/left/right.
+        let expected = [8, 0, 4, 8, 6, 7, 5, 8, 2, 1, 3, 8, 8, 8, 8, 8];
+        for (mask, hat) in expected.into_iter().enumerate() {
+            let dpad = std::array::from_fn(|bit| mask & (1 << bit) != 0);
+            let inputs = SwitchProInputs {
+                dpad,
+                ..Default::default()
+            };
+            let ProviderFrame::HidInput { bytes, .. } =
+                switch_simple_frame(&(inputs, SwitchProStatus::default()))
+            else {
+                unreachable!()
+            };
+            assert_eq!(bytes[2], hat);
+        }
     }
 
     #[test]

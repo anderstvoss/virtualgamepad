@@ -573,19 +573,6 @@ fn ds4_evdev_frame(state: &DualShock4SessionState) -> ProviderFrame {
     });
     ProviderFrame::Evdev(events)
 }
-fn hat(d: [bool; 4]) -> u8 {
-    match (d[0], d[1], d[2], d[3]) {
-        (true, false, false, false) => 0,
-        (true, false, false, true) => 1,
-        (false, false, false, true) => 2,
-        (false, true, false, true) => 3,
-        (false, true, false, false) => 4,
-        (false, true, true, false) => 5,
-        (false, false, true, false) => 6,
-        (true, false, true, false) => 7,
-        _ => 8,
-    }
-}
 fn ds4_frame(state: &DualShock4SessionState) -> ProviderFrame {
     let mut b = vec![0; 63];
     b[..4].copy_from_slice(&[
@@ -594,38 +581,25 @@ fn ds4_frame(state: &DualShock4SessionState) -> ProviderFrame {
         state.inputs.right.0.raw(),
         state.inputs.right.1.raw(),
     ]);
-    b[4] = hat(state.inputs.dpad)
-        | (u8::from(state.inputs.face[2]) << 4)
-        | (u8::from(state.inputs.face[0]) << 5)
-        | (u8::from(state.inputs.face[1]) << 6)
-        | (u8::from(state.inputs.face[3]) << 7);
-    b[5] = u8::from(state.inputs.buttons[0])
-        | (u8::from(state.inputs.buttons[1]) << 1)
-        | (u8::from(state.inputs.triggers.0.raw() != 0) << 2)
-        | (u8::from(state.inputs.triggers.1.raw() != 0) << 3)
-        | (u8::from(state.inputs.buttons[2]) << 4)
-        | (u8::from(state.inputs.buttons[3]) << 5)
-        | (u8::from(state.inputs.buttons[6]) << 6)
-        | (u8::from(state.inputs.buttons[7]) << 7);
+    b[4] = common::pack_face_hat(state.inputs.face, state.inputs.dpad);
+    b[5] = common::pack_buttons(
+        &state.inputs.buttons,
+        [
+            state.inputs.triggers.0.raw() != 0,
+            state.inputs.triggers.1.raw() != 0,
+        ],
+    );
     b[6] = (state.status.sequence << 4)
         | u8::from(state.inputs.buttons[4])
         | (u8::from(state.inputs.buttons[5]) << 1);
     b[7] = state.inputs.triggers.0.raw();
     b[8] = state.inputs.triggers.1.raw();
     b[9..11].copy_from_slice(&state.status.sensor_timestamp.to_le_bytes());
-    for (i, v) in [
-        state.inputs.motion.gyroscope[0],
-        state.inputs.motion.gyroscope[2],
-        state.inputs.motion.gyroscope[1].wrapping_neg(),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        b[12 + i * 2..14 + i * 2].copy_from_slice(&v.to_le_bytes());
-    }
-    for (i, v) in state.inputs.motion.accelerometer.into_iter().enumerate() {
-        b[18 + i * 2..20 + i * 2].copy_from_slice(&v.to_le_bytes());
-    }
+    common::encode_motion(
+        &mut b[12..24],
+        state.inputs.motion.gyroscope,
+        state.inputs.motion.accelerometer,
+    );
     // A zero count means "no update", not "all contacts released" to the host.
     b[32] = 1;
     b[33] = state.status.touch_sequence;
@@ -639,17 +613,10 @@ fn ds4_frame(state: &DualShock4SessionState) -> ProviderFrame {
 fn encode_ds4_touches(bytes: &mut [u8], touches: [Option<DualShock4TouchContact>; 2]) {
     for (slot, contact) in touches.into_iter().enumerate() {
         let offset = slot * 4;
-        match contact {
-            Some(contact) => {
-                let [x_lo, x_hi] = contact.x().to_le_bytes();
-                let [y_lo, y_hi] = contact.y().to_le_bytes();
-                bytes[offset] = contact.id() & 0x7f;
-                bytes[offset + 1] = x_lo;
-                bytes[offset + 2] = (x_hi & 0x0f) | ((y_lo & 0x0f) << 4);
-                bytes[offset + 3] = (y_hi << 4) | (y_lo >> 4);
-            }
-            None => bytes[offset] = 0x80,
-        }
+        common::pack_contact(
+            &mut bytes[offset..offset + 4],
+            contact.map(|contact| (contact.id(), contact.x(), contact.y())),
+        );
     }
 }
 
@@ -2374,6 +2341,100 @@ mod tests {
             for now in [1, 100, 10000] {
                 assert_eq!(first.request(&get, now).0, expected);
             }
+        }
+    }
+
+    #[test]
+    fn all_dpad_patterns_preserve_hid_hat_codes() {
+        // Pre-extraction HID hat mapping, mask order: up/down/left/right.
+        let expected = [8, 0, 4, 8, 6, 7, 5, 8, 2, 1, 3, 8, 8, 8, 8, 8];
+        for (mask, hat) in expected.into_iter().enumerate() {
+            let dpad = std::array::from_fn(|bit| mask & (1 << bit) != 0);
+            let mut state = DualShock4SessionState::default();
+            state.inputs.dpad = dpad;
+            let ProviderFrame::HidInput { bytes, .. } = ds4_frame(&state) else {
+                unreachable!()
+            };
+            assert_eq!(bytes[4], hat);
+        }
+    }
+
+    #[test]
+    fn signed_extremes_and_contact_release_match_pre_cleanup_usb_and_bt_frames() {
+        // Synthetic golden bytes derived from the original encoder, not a capture.
+        let mut state = DualShock4SessionState::default();
+        state.inputs.left = (DualShock4Axis::new(10), DualShock4Axis::new(20));
+        state.inputs.right = (DualShock4Axis::new(30), DualShock4Axis::new(40));
+        state.inputs.triggers = (DualShock4Trigger::new(255), DualShock4Trigger::new(0));
+        state.inputs.face = [true, false, true, true];
+        state.inputs.dpad = [true, false, true, false];
+        state.inputs.buttons = [true, false, true, false, true, true, false, true];
+        state.inputs.motion = DualShock4MotionSample {
+            gyroscope: [i16::MIN, i16::MIN, i16::MAX],
+            accelerometer: [i16::MAX, i16::MIN, -1],
+        };
+        state.status.sequence = 0x0b;
+        state.status.sensor_timestamp = 0x1234;
+        state.status.touch_sequence = 0x42;
+        state.status.battery.set_exposed(true);
+        state
+            .status
+            .battery
+            .set_level(crate::BatteryLevel::new(37).unwrap());
+        state.inputs.touches = [
+            Some(DualShock4TouchContact::new(127, 1919, 941).unwrap()),
+            Some(DualShock4TouchContact::new(9, 0x345, 0x2a1).unwrap()),
+        ];
+
+        for (released, usb, simple, full) in [
+            (
+                false,
+                concat!(
+                    "0a141e28b795b3ff003412000080ff7f0080ff7f0080ffff00000000001b0000",
+                    "01427f7fd73a0945132a000000000000000000000000000000000000000000",
+                ),
+                "010a141e28b795b3ff00",
+                concat!(
+                    "11c0000a141e28b795b3ff003412000080ff7f0080ff7f0080ffff0000000000",
+                    "03000001427f7fd73a0945132a00000000000000000000000000000000000000",
+                    "000000000000000000002b9f7ade",
+                ),
+            ),
+            (
+                true,
+                concat!(
+                    "0a141e28b795b3ff003412000080ff7f0080ff7f0080ffff00000000001b0000",
+                    "01428000000080000000000000000000000000000000000000000000000000",
+                ),
+                "010a141e28b795b3ff00",
+                concat!(
+                    "11c0000a141e28b795b3ff003412000080ff7f0080ff7f0080ffff0000000000",
+                    "0300000142800000008000000000000000000000000000000000000000000000",
+                    "0000000000000000000051264e6a",
+                ),
+            ),
+        ] {
+            if released {
+                state.inputs.touches = [None, None];
+            }
+            let usb = common::fixture_bytes(usb);
+            let simple = common::fixture_bytes(simple);
+            let full = common::fixture_bytes(full);
+            assert_eq!(
+                ds4_frame(&state),
+                ProviderFrame::HidInput {
+                    report_id: Some(1),
+                    bytes: usb,
+                }
+            );
+            assert_eq!(
+                common::logical_input(bluetooth::minimal_frame(&state)).wire(),
+                simple
+            );
+            assert_eq!(
+                common::logical_input(bluetooth::full_frame(&state)).wire(),
+                full
+            );
         }
     }
 

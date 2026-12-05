@@ -107,6 +107,69 @@ pub(crate) const fn dpad_index(direction: DpadDirection) -> usize {
     }
 }
 
+// HID hats use clockwise directions from up; neutral and opposing pairs
+// encode as 8. Validation of opposing directions remains a separate policy.
+pub(crate) const fn hid_hat([up, down, left, right]: [bool; 4]) -> u8 {
+    match (up, down, left, right) {
+        (true, false, false, false) => 0,
+        (true, false, false, true) => 1,
+        (false, false, false, true) => 2,
+        (false, true, false, true) => 3,
+        (false, true, false, false) => 4,
+        (false, true, true, false) => 5,
+        (false, false, true, false) => 6,
+        (true, false, true, false) => 7,
+        _ => 8,
+    }
+}
+
+// Shared Sony input fields. The family encoders retain their byte offsets,
+// additional button bits, clocks, contact count/sequence and battery policy.
+pub(crate) fn pack_face_hat(face: [bool; 4], dpad: [bool; 4]) -> u8 {
+    hid_hat(dpad)
+        | (u8::from(face[2]) << 4)
+        | (u8::from(face[0]) << 5)
+        | (u8::from(face[1]) << 6)
+        | (u8::from(face[3]) << 7)
+}
+
+pub(crate) fn pack_buttons(buttons: &[bool], triggers: [bool; 2]) -> u8 {
+    u8::from(buttons[0])
+        | (u8::from(buttons[1]) << 1)
+        | (u8::from(triggers[0]) << 2)
+        | (u8::from(triggers[1]) << 3)
+        | (u8::from(buttons[2]) << 4)
+        | (u8::from(buttons[3]) << 5)
+        | (u8::from(buttons[6]) << 6)
+        | (u8::from(buttons[7]) << 7)
+}
+
+pub(crate) fn encode_motion(bytes: &mut [u8], gyroscope: [i16; 3], accelerometer: [i16; 3]) {
+    // OpenPuck / hid-playstation: gyro wire order is X, Z, -Y. Wrapping
+    // negation preserves the native signed extreme at the encoder boundary.
+    for (offset, value) in [gyroscope[0], gyroscope[2], gyroscope[1].wrapping_neg()]
+        .into_iter()
+        .chain(accelerometer)
+        .enumerate()
+    {
+        bytes[offset * 2..offset * 2 + 2].copy_from_slice(&value.to_le_bytes());
+    }
+}
+
+pub(crate) fn pack_contact(bytes: &mut [u8], contact: Option<(u8, u16, u16)>) {
+    match contact {
+        Some((id, x, y)) => {
+            let [x_lo, x_hi] = x.to_le_bytes();
+            let [y_lo, y_hi] = y.to_le_bytes();
+            bytes[0] = id & 0x7f;
+            bytes[1] = x_lo;
+            bytes[2] = (x_hi & 0x0f) | ((y_lo & 0x0f) << 4);
+            bytes[3] = (y_hi << 4) | (y_lo >> 4);
+        }
+        None => bytes[0] = 0x80,
+    }
+}
+
 pub(crate) fn validate_hat([up, down, left, right]: [bool; 4]) -> Result<(), ControlError> {
     if (up && down) || (left && right) {
         return Err(ControlError::UnsupportedControl {
@@ -504,17 +567,7 @@ pub(crate) fn hid_gamepad_frame(
             bits |= 1 << index;
         }
     }
-    let hat = match (dpad[0], dpad[1], dpad[2], dpad[3]) {
-        (true, false, false, false) => 0,
-        (true, false, false, true) => 1,
-        (false, false, false, true) => 2,
-        (false, true, false, true) => 3,
-        (false, true, false, false) => 4,
-        (false, true, true, false) => 5,
-        (false, false, true, false) => 6,
-        (true, false, true, false) => 7,
-        _ => 8,
-    };
+    let hat = hid_hat(dpad);
     let mut bytes = Vec::with_capacity(9);
     bytes.extend_from_slice(&bits.to_le_bytes());
     bytes.push(hat);
@@ -550,6 +603,21 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+
+    #[test]
+    fn all_dpad_patterns_preserve_hid_hat_codes() {
+        // Pre-extraction HID hat mapping, mask order: up/down/left/right.
+        let expected = [8, 0, 4, 8, 6, 7, 5, 8, 2, 1, 3, 8, 8, 8, 8, 8];
+        for (mask, hat) in expected.into_iter().enumerate() {
+            let dpad = std::array::from_fn(|bit| mask & (1 << bit) != 0);
+            let ProviderFrame::HidInput { bytes, .. } =
+                hid_gamepad_frame([false; 4], dpad, &[], [0; 6])
+            else {
+                unreachable!()
+            };
+            assert_eq!(bytes[2], hat);
+        }
+    }
 
     #[test]
     fn association_transports_requested_labels_without_inventing_host_observation() {

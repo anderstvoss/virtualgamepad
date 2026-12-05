@@ -678,7 +678,7 @@ fn draw_diagnostic_metric_rows(ui: &mut egui::Ui, rows: &[(&str, String)]) -> eg
         .show(ui, |ui| {
             for (label, value) in rows {
                 ui.label(*label);
-                super::boxed_metric_output(ui, value);
+                super::diagnostics::boxed_metric_output(ui, value);
                 ui.end_row();
             }
         })
