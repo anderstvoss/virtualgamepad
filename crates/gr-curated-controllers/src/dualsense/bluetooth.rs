@@ -67,11 +67,12 @@ pub(super) fn simple_input(state: &DualSenseSessionState) -> Report {
 /// Enhanced Bluetooth input: ID, one prefix byte, common 63-byte state,
 /// nine reserved bytes and the four-byte CRC (78 total).
 pub(super) fn enhanced_input(state: &DualSenseSessionState) -> Report {
-    let mut wire = vec![0u8; ENHANCED_LENGTH];
+    let mut wire = [0u8; ENHANCED_LENGTH];
     wire[0] = ENHANCED_ID;
     wire[2..65].copy_from_slice(&usb_common(state));
     sign(INPUT_SEED, &mut wire);
-    Report::from_wire(ReportType::Input, true, &wire).expect("fixed synthetic report")
+    Report::new(ReportType::Input, Some(ENHANCED_ID), wire[1..].to_vec())
+        .expect("fixed synthetic report")
 }
 
 /// Validate the full host Bluetooth output before decoding its common block.
@@ -140,6 +141,14 @@ mod tests {
         assert_eq!(&enhanced[..10], &[0x31, 0, 128, 128, 128, 128, 0, 0, 1, 8]);
         assert!(valid(INPUT_SEED, &enhanced));
         assert_eq!(enhanced[2 + 52], 0x20);
+        // Full synthetic golden frame reconstructed from the pre-refactor encoder.
+        let mut expected = [0; ENHANCED_LENGTH];
+        expected[..10].copy_from_slice(&[0x31, 0, 128, 128, 128, 128, 0, 0, 1, 8]);
+        expected[34] = 0x80;
+        expected[38] = 0x80;
+        expected[54] = 0x20;
+        expected[74..].copy_from_slice(&[0x61, 0x21, 0xc5, 0xca]);
+        assert_eq!(enhanced.as_slice(), &expected);
 
         let mut s = neutral;
         let mut input = DualSenseInputs::default();
@@ -163,6 +172,11 @@ mod tests {
         assert_eq!(&full[..10], &[0x31, 0, 12, 34, 56, 78, 0, 0, 1, 0x28]);
         assert!(valid(INPUT_SEED, &full));
         assert_ne!(full[34], 0x80); // first touch active
+        expected[..10].copy_from_slice(&[0x31, 0, 12, 34, 56, 78, 0, 0, 1, 0x28]);
+        expected[17..29].copy_from_slice(&[1, 0, 3, 0, 0xfe, 0xff, 4, 0, 5, 0, 6, 0]);
+        expected[34..38].copy_from_slice(&[3, 100, 0x80, 12]);
+        expected[74..].copy_from_slice(&[0xd5, 0x86, 0xd3, 0xfd]);
+        assert_eq!(full.as_slice(), &expected);
     }
 
     #[test]
