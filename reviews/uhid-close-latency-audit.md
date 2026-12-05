@@ -462,3 +462,36 @@ pair. Values are baseline → patched in ms.
 The first baseline sweep captured the raw destroy timing and queue for
 Switch Pro Drop, but its drain outcome hook covered explicit close only.
 The patched sweep recorded outcomes for both operations.
+
+### Same-host comparison
+
+The stock harness ran 200 samples per pair, case and operation
+on the same VM before and after the fix. Medians below are baseline
+→ patched in ms. The final column pools all three cases.
+
+| Pair | Immediate close | Immediate Drop | 5 ms idle close | 5 ms idle Drop | 1 s serviced close | 1 s serviced Drop | ≥1 s samples |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Switch Pro usb | 128.437 → 297.062 | 128.235 → 297.747 | 127.721 → 304.377 | 127.055 → 304.465 | 99.732 → 150.905 | 149.967 → 153.339 | 8 → 0 |
+| Switch Pro bluetooth | 236.276 → 257.045 | 233.153 → 252.534 | 234.029 → 264.446 | 242.327 → 255.020 | 155.253 → 149.429 | 161.605 → 151.690 | 8 → 0 |
+| Wii Remote bluetooth | 824.585 → 839.112 | 823.409 → 833.050 | 831.774 → 842.258 | 805.014 → 848.940 | 230.143 → 371.485 | 298.192 → 378.940 | 18 → 26 |
+
+The largest increase among all 40 idle and serviced medians was
+177.410 ms (Switch Pro usb idle-5ms drop).
+These are end-to-end comparisons across successive runs. The
+direct-close families use the same close code in both revisions.
+The before and after HID device listings matched the host baseline.
+
+Switch Pro met the one-second target in both transports. Wii Remote still
+had 26 samples at or above one second, all in the immediate and 5 ms idle
+cases. Its longest close or Drop fell from 8371.875 ms to 3477.933 ms.
+The stock harness measures total time, so it does not identify the producer
+of the Wii requests or the exact reason for each of those tails.
+
+Four interleaved instrumented runs with 12 samples per cell (baseline,
+patched, patched, baseline) separated userspace drain from kernel destroy.
+Switch Pro USB idle drain medians stayed within 42.600–47.611 ms, and
+serviced Wii drain medians stayed within 101.000–101.875 ms. That supports
+between-run timing variation as the explanation for the larger stock
+matrix shifts. The second baseline run also recorded a terminal
+`hid-generic` exit on each Switch Pro Drop path, followed by the same
+unanswered startup reports. The interleaved runs reproduced no Wii tail.
