@@ -997,19 +997,14 @@ impl TargetAwareControllerDriver for DualSenseDefinition {
         if selection.target == RealizationTarget::LINUX_UHID_BLUETOOTH {
             return Ok(ProviderFrame::HidInput {
                 report_id: Some(bluetooth::ENHANCED_ID),
-                bytes: bluetooth::enhanced_input(state).payload().to_vec(),
+                bytes: bluetooth::enhanced_payload(state),
             });
         }
         if selection.target == RealizationTarget::LINUX_DUMMY_HCD_USB_HID {
-            let ProviderFrame::HidInput {
-                report_id: Some(report_id),
-                mut bytes,
-            } = dualsense_hid_input_report(state)
-            else {
-                unreachable!("DualSense USB input report is numbered")
-            };
-            bytes.insert(0, report_id);
-            return Ok(ProviderFrame::DummyHcdInput(bytes));
+            let mut wire = vec![0; 64];
+            wire[0] = 1;
+            write_dualsense_common(state, &mut wire[1..]);
+            return Ok(ProviderFrame::DummyHcdInput(wire));
         }
         let mut events = Vec::new();
         for (code, pressed) in [304, 305, 308, 307].into_iter().zip(state.inputs.face) {
@@ -1094,7 +1089,20 @@ impl TargetAwareControllerDriver for DualSenseDefinition {
 /// USB-format `DualSense` input report (report ID `0x01`). The byte layout is
 /// taken from the Linux HID `PlayStation` driver's USB report structure.
 fn dualsense_hid_input_report(state: &DualSenseSessionState) -> ProviderFrame {
-    let mut bytes = vec![0_u8; 63];
+    ProviderFrame::HidInput {
+        report_id: Some(0x01),
+        bytes: dualsense_input_payload(state),
+    }
+}
+
+fn dualsense_input_payload(state: &DualSenseSessionState) -> Vec<u8> {
+    let mut bytes = vec![0; 63];
+    write_dualsense_common(state, &mut bytes);
+    bytes
+}
+
+// Write the USB common prefix into zero-initialized caller storage.
+fn write_dualsense_prefix(state: &DualSenseSessionState, bytes: &mut [u8]) {
     bytes[0..6].copy_from_slice(&[
         state.inputs.left.0.raw(),
         state.inputs.left.1.raw(),
@@ -1115,6 +1123,11 @@ fn dualsense_hid_input_report(state: &DualSenseSessionState) -> ProviderFrame {
     bytes[9] = u8::from(state.inputs.buttons[4])
         | (u8::from(state.inputs.buttons[5]) << 1)
         | (u8::from(state.inputs.buttons[8]) << 2);
+}
+
+// The caller supplies zero-initialized space for the 63-byte common state.
+fn write_dualsense_common(state: &DualSenseSessionState, bytes: &mut [u8]) {
+    write_dualsense_prefix(state, bytes);
     common::encode_motion(
         &mut bytes[15..27],
         state.inputs.motion.gyroscope,
@@ -1126,10 +1139,6 @@ fn dualsense_hid_input_report(state: &DualSenseSessionState) -> ProviderFrame {
     // exposure disabled represents an externally powered, fully charged
     // controller; enabling it reports the caller-supplied 10% wire bucket.
     bytes[52] = dualsense_battery_status(state.status.battery);
-    ProviderFrame::HidInput {
-        report_id: Some(0x01),
-        bytes,
-    }
 }
 
 fn dualsense_battery_status(battery: BatteryState) -> u8 {
