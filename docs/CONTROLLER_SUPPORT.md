@@ -5,7 +5,7 @@ Emulated audio is opt-in WIP; see the [audio guide](CONTROLLER_AUDIO.md).
 
 Sustained audio continuity and latency are not validated in alpha; occasional audio dropouts may occur.
 
-The **family-level** status of every compiled, usable realization remains WIP.
+The **family-level** status of compiled, usable realizations remains WIP except for the bounded promotion proposed below.
 An individual per-function manifest cell can separately be `source-evidence`,
 `virtual-live` or `physical-evidence` without promoting the entire family.
 The inventory below distinguishes compiled WIP targets, undeclared targets,
@@ -37,7 +37,7 @@ constructors. Bluetooth-bus UHID is local HID, not radio discovery or pairing.
 | Switch Pro | WIP | WIP | WIP | Undeclared | Declared, refused² | Deferred |
 | Xbox 360, standard HID (not XInput) | WIP | WIP | Undeclared | WIP, opt-in | Declared, refused² | Deferred |
 | Steam Controller 2026, wired | WIP (reduced) | WIP | Undeclared | Undeclared | Undeclared | Deferred |
-| Xbox Series | WIP (reduced)⁴ | Undeclared | WIP⁴ | Undeclared | Undeclared | Deferred |
+| Xbox Series | ✓* (reduced)⁴⁵ | Undeclared | WIP⁴ | Undeclared | Undeclared | Deferred |
 | Wii Remote | WIP³ | Undeclared (fixture only)³ | WIP³ | Undeclared | Undeclared | Deferred |
 
 The Steam Puck/receiver is a **deferred separate receiver concept**, not a
@@ -91,8 +91,13 @@ automatically mean a complete controller or realization is accepted. A manifest
 cell's `reason`, `evidence`, `test_id` and optional `live_evidence` state
 what was actually verified.
 
-No **family-level** target is promoted yet; individual functions have
-`virtual-live` and `physical-evidence` records. Historical Alpha 1 context is
+Proposed for owner approval: Xbox Series uinput is the first **family-level**
+`✓*` target; other realizations remain WIP. Individual function grades retain
+their separate scope. A `✓*` marks bounded functional acceptance of a declared
+realization when all applicable manifest cells have at least `virtual-live` or
+`physical-evidence`, with no unresolved functional gate on that realization.
+Explicit unsupported functions and unqualified timing metrics remain excluded;
+this is not a physical-equivalence or latency verdict. Historical Alpha 1 context is
 in the [gate ledger](history/alpha-1/GATE_STATUS.md) and
 [acceptance evidence](history/alpha-1/CORE_ACCEPTANCE.md).
 
@@ -122,6 +127,17 @@ physical, SDL HIDAPI or Dolphin acceptance cells.
 and a [per-function manifest](../acceptance/virtualgamepad.xbox-series.toml).
 The [Bluetooth UHID checkpoint](XBOX_SERIES_CHECKPOINT.md#integrated-bluetooth-uhid-acceptance) records
 Linux and SDL evidence. Actual Bluetooth is #164. Wired GIP stays with #168.
+
+⁵ Proposed Xbox Series uinput promotion: [C9 Linux and SDL acceptance](XBOX_SERIES.md#c9-linux-and-sdl-acceptance) on `1fe3f4568edafb9df333ce1495fb1d91783395af` observed all mapped buttons and axes, main rumble, enumeration and 250 creation/open/removal sessions. The [candidate Steam run](https://github.com/anderstvoss/virtualgamepad/issues/144#issuecomment-7431504674) on `c9bb38d0178491a8584b9ebc5537cdb6004ca61d` observed displayed controls, Guide, trigger endpoints, Ping and cleanup. Share was verified in SDL, not inferred from Steam. Independent trigger motors and other refused operations remain excluded. First-valid-neutral timing and general latency qualification remain open (#166).
+
+## P8 posted host evidence
+
+The following bounded observations are transcribed from project host receipts, not new runs. They do not establish physical equivalence.
+
+- [P10d device data](https://github.com/anderstvoss/virtualgamepad/issues/162#issuecomment-7072786823), revision `1b5ea5426440293e65c1bfc9580f9366c848d1d8`: the four older uinput families had distinct owned paths; the corresponding UHID targets had distinct kernel unique identifiers. Sony and Switch Pro supplied synthetic identity was read back on both UHID buses. Steam Controller 2026 USB returned matching synthetic native identity replies and a fresh Steam log match with compatibility replay. Real device data and calibrated sensor fidelity were not established.
+- [Candidate Steam matrix](https://github.com/anderstvoss/virtualgamepad/issues/144#issuecomment-7431504674), revision `c9bb38d0178491a8584b9ebc5537cdb6004ca61d`, Steam 1794536281: all listed DualSense, DualShock 4 and Xbox 360 USB/IP composite rows were removed cleanly. DualSense and Switch Pro Bluetooth-bus UHID tester inputs moved and cleared, with trigger endpoints observed. Listing-only rows do not establish input behavior. [Earlier Bluetooth tester run](https://github.com/anderstvoss/virtualgamepad/issues/458#issuecomment-7374806536) records additional bounded controls; the generic Switch Pro Steam check remains open.
+- [Candidate G5 output](https://github.com/anderstvoss/virtualgamepad/issues/365#issuecomment-7431508593): DualSense uinput had Identify playback but no qualifying Rumble-test record; DS4 uinput had both. USB/IP typed journals were unavailable.
+- [Wii mapping decision](https://github.com/anderstvoss/virtualgamepad/issues/144#issuecomment-7431604333): uinput native A/B mapping is expected in Steam; exact remaining glyph confirmation is pending. No Wii Bluetooth consumer or EEPROM promotion is made here.
 
 ## Audio evidence axes
 
