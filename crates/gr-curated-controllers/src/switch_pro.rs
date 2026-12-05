@@ -814,8 +814,8 @@ fn pack(out: &mut [u8], x: i16, y: i16) {
     out[1] = ((x >> 8) as u8 & 0x0f) | ((y as u8 & 0x0f) << 4);
     out[2] = (y >> 4) as u8;
 }
-fn switch_frame(s: &(SwitchProInputs, SwitchProStatus)) -> ProviderFrame {
-    let mut b = vec![0; 63];
+fn switch_input_prefix(s: &(SwitchProInputs, SwitchProStatus)) -> [u8; 12] {
+    let mut b = [0; 12];
     b[0] = s.1.timer;
     b[1] = s.1.battery.wire_byte();
     // `FaceButton` follows the host gamepad layout, so its South/East controls
@@ -852,6 +852,12 @@ fn switch_frame(s: &(SwitchProInputs, SwitchProStatus)) -> ProviderFrame {
         s.0.right.1.raw().saturating_neg(),
     );
     b[11] = 9;
+    b
+}
+
+fn switch_frame(s: &(SwitchProInputs, SwitchProStatus)) -> ProviderFrame {
+    let mut b = vec![0; 63];
+    b[..12].copy_from_slice(&switch_input_prefix(s));
     // Optional source-only compatibility gate; default keeps the prior raw
     // samples even before the host's 0x40 command.
     if s.1.imu_gating && !s.1.imu_enabled {
@@ -921,13 +927,6 @@ fn switch_simple_frame(s: &(SwitchProInputs, SwitchProStatus)) -> ProviderFrame 
         report_id: Some(0x3f),
         bytes,
     }
-}
-
-fn switch_input_prefix(state: &(SwitchProInputs, SwitchProStatus)) -> [u8; 12] {
-    let ProviderFrame::HidInput { bytes, .. } = switch_frame(state) else {
-        unreachable!("Switch frame is always HID input")
-    };
-    bytes[..12].try_into().expect("Switch input prefix length")
 }
 
 fn switch_usb_reply(command: u8, identity: SwitchProIdentity) -> ProviderFrame {
