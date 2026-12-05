@@ -1,6 +1,8 @@
 # Agent context audit: first enforcement slice and frozen evaluation protocol
 
 Status: **draft; no ablation runs, no scorecard observations and no empirical retention decisions.**
+
+> **STOP — V1 preflight failed.** The [local audit report](LOCAL_AGENT_REPORT.md) demonstrates that the frozen baseline already contains the registered fix, B/C remove required test inputs, and shared Cargo build outputs can mask failures. No scored observations exist. Preserve this registration as the historical protocol; do not run or score it. Any new experiment requires a separately frozen V2 registration and successful preflight. See [Codex handoff](CODEX_HANDOFF.md).
 Inventory base: `5569dda151f741ce4af4134d525c0f686977e236`. Enforcement-only experiment base: `82ac1bd3e88544bbded75a020be87a6b342a0efe` (full original text intact).
 The inventory JSON records Git blob byte sizes, not token counts. The file roles and proposed experimental treatments are triage, not claims that a document is redundant. Ignored per-user runtime skills, memory and external project attachments cannot be inventoried from a Git tree. No tracked skill directories were found in the baseline.
 
