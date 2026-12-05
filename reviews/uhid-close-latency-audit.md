@@ -515,8 +515,8 @@ Inotify recorded opens and completed reads of the virtual battery
 All five stalls exited through the existing quiet rule with a visible
 `wiimote`. The queue was empty at the last poll before destroy. Four
 destroy writes took 1035–1114 ms and left an unanswered `0x15` status
-request. Their capacity reads opened 9–75 ms after destroy began and
-completed within 10 ms of its return. The fifth destroy took 4120 ms and
+request. Capacity-open notifications arrived 9–75 ms after destroy began, and
+read notifications arrived within 10 ms of its return. The fifth destroy took 4120 ms and
 left three status requests as well as reporting-mode, IR and LED
 commands. The first observed capacity open in that sample occurred more
 than two seconds into destroy. The trace leaves the producer of its first
@@ -533,8 +533,8 @@ queue. In eight reply controls, a matching status reply completed the
 capacity read before destroy. Destroy then took 123.143–160.092 ms and
 every close or Drop finished below one second. Both experiments restored
 the HID device baseline. This establishes a battery-read mechanism for
-the short tail. The process producing the spontaneous reads and the
-longer tail still require producer tracing.
+the short tail. The spontaneous readers and the producer of the longer tail remain
+unidentified in this run, which lacked producer stacks.
 
 Any process can start a capacity read after the drain's last poll. A
 longer quiet interval adds time to ordinary Wii closes and moves that
@@ -545,3 +545,37 @@ cancellation on removal could release the command wait while preserving
 synchronous teardown and would require a kernel change. [Battery callback](https://github.com/gregkh/linux/blob/v6.12.118/drivers/hid/hid-wiimote-modules.c#L194-L232),
 [UHID destroy and input](https://github.com/gregkh/linux/blob/v6.12.118/drivers/hid/uhid.c#L576-L612),
 [UHID write locking](https://github.com/gregkh/linux/blob/v6.12.118/drivers/hid/uhid.c#L720-L780).
+
+### Interleaved UPower comparison
+
+The operator ran four Wii-only phases with UPower active, masked, masked
+and restored. Kernel function tracing recorded the `wiimote_queue` call
+stacks. While UPower was masked, the trace still recorded capacity calls
+from udev workers and the kernel's `power_supply_changed_work`. Disabling
+UPower removes its own calls and leaves other producers active.
+
+One Drop with UPower masked took 1420.405 ms. The quiet drain completed
+and the queue was empty at its last poll. During the 1134.580 ms destroy
+write, `systemd-logind` reached `wiimod_ir_open` through `evdev_open`
+and queued an IR1 command 9.971 ms after destroy began. The unread
+queue contained `0x13 0x06` and the teardown LED command. The IR open
+callback waits for a protocol acknowledgment with the same one-second
+kernel timeout. This is a second externally triggered path that can race
+with synchronous destroy. [Wii IR enable and open](https://github.com/gregkh/linux/blob/v6.12.118/drivers/hid/hid-wiimote-modules.c#L637-L665),
+[Wii IR open callback](https://github.com/gregkh/linux/blob/v6.12.118/drivers/hid/hid-wiimote-modules.c#L719-L730).
+
+Each phase ran 200 samples per case and operation. The two active phases
+recorded 0/1600 samples at or above one second. The masked phases
+recorded 1/1600, the IR open above. Each phase recorded 1600 udev and
+800 kernel-worker capacity callbacks. Each active phase also recorded
+1600 UPower callbacks. No battery callback was traced within a destroy
+interval in these four phases. The earlier natural battery-associated
+stalls and the controlled capacity test are separate observations.
+
+Idle Drop median latency rose from 430.171 to 560.308 ms between the
+two active phases. The corresponding drain medians rose from 315.234
+to 400.308 ms, and destroy medians rose from 114.596 to 156.311 ms.
+This shows timing drift within one service configuration. The
+comparison isolates request producers more reliably than it estimates
+the timing cost of UPower. All four HID listings returned to baseline,
+and UPower was restored.
