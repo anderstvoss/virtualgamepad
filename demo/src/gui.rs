@@ -41,7 +41,9 @@ use sidebar::{
     successful_controller_close_message,
 };
 #[cfg(test)]
-use sidebar::{sanitized_controller_name, spinbox_arrow_rects, step_create_count, truncate_identifier};
+use sidebar::{
+    sanitized_controller_name, spinbox_arrow_rects, step_create_count, truncate_identifier,
+};
 
 use gr_curated_controllers::steam_controller_2026::SteamController2026Options;
 use gr_curated_controllers::wii_remote::{WiiRemoteOptions, WiiRemoteRevision};
