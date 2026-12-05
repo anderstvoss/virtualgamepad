@@ -34,7 +34,10 @@ enum Format {
     #[cfg(test)]
     Alternate45,
     #[cfg(test)]
-    Sdl47 { pad_timestamp: u16, imu_ticks: u16 },
+    Sdl47 {
+        pad_timestamp: u16,
+        imu_ticks: u16,
+    },
 }
 
 impl Format {
