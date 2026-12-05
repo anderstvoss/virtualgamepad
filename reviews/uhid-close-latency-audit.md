@@ -495,3 +495,87 @@ between-run timing variation as the explanation for the larger stock
 matrix shifts. The second baseline run also recorded a terminal
 `hid-generic` exit on each Switch Pro Drop path, followed by the same
 unanswered startup reports. The interleaved runs reproduced no Wii tail.
+
+## 7. Wii Remote status requests during destroy (#532)
+
+A local Wii-only probe built from `c983afff` ran 800 immediate and 5 ms
+idle close/Drop samples on arm64 Linux 6.12.118+deb13-arm64 with UPower
+active. The stock harness timings in section 6 are a separate comparison.
+The probe timestamped output reads and destroy on the monotonic clock.
+Inotify recorded opens and completed reads of the virtual battery
+`capacity` attribute. It does not report the reader's PID.
+
+| Case | Operation | Samples | Median (ms) | Max (ms) | ≥1 s |
+|---|---|---:|---:|---:|---:|
+| Immediate | Close | 200 | 419.517 | 479.249 | 0 |
+| Immediate | Drop | 200 | 415.760 | 475.920 | 0 |
+| 5 ms idle | Close | 200 | 521.595 | 4287.279 | 5 |
+| 5 ms idle | Drop | 200 | 528.055 | 614.784 | 0 |
+
+All five stalls exited through the existing quiet rule with a visible
+`wiimote`. The queue was empty at the last poll before destroy. Four
+destroy writes took 1035–1114 ms and left an unanswered `0x15` status
+request. Capacity-open notifications arrived 9–75 ms after destroy began, and
+read notifications arrived within 10 ms of its return. The fifth destroy took 4120 ms and
+left three status requests as well as reporting-mode, IR and LED
+commands. The first observed capacity open in that sample occurred more
+than two seconds into destroy. The trace leaves the producer of its first
+status request unresolved. Across the 800 samples the largest interval
+between consecutive served outputs was 76.068 ms. Those observed
+intervals describe the traffic that reached the drain before it exited.
+
+In a controlled experiment, an unprivileged reader opened the synthetic
+Wii battery's capacity attribute after the normal drain. The destination
+was the owned controller on an isolated host. In eight samples, the
+queued status request was withheld at destroy. Destroy took
+1001.625–1031.944 ms and left the same status and LED reports in the
+queue. In eight reply controls, a matching status reply completed the
+capacity read before destroy. Destroy then took 123.143–160.092 ms and
+every close or Drop finished below one second. Both experiments restored
+the HID device baseline. This establishes a battery-read mechanism for
+the short tail. The spontaneous readers and the producer of the longer tail remain
+unidentified in this run, which lacked producer stacks.
+
+Any process can start a capacity read after the drain's last poll. A
+longer quiet interval adds time to ordinary Wii closes and moves that
+boundary. While destroy holds the UHID device lock, other readers and
+writers wait behind it. Destroy also clears the running flag before it
+joins kernel work, so a subsequent input reply fails. Driver-side
+cancellation on removal could release the command wait while preserving
+synchronous teardown and would require a kernel change. [Battery callback](https://github.com/gregkh/linux/blob/v6.12.118/drivers/hid/hid-wiimote-modules.c#L194-L232),
+[UHID destroy and input](https://github.com/gregkh/linux/blob/v6.12.118/drivers/hid/uhid.c#L576-L612),
+[UHID write locking](https://github.com/gregkh/linux/blob/v6.12.118/drivers/hid/uhid.c#L720-L780).
+
+### Interleaved UPower comparison
+
+The operator ran four Wii-only phases with UPower active, masked, masked
+and restored. Kernel function tracing recorded the `wiimote_queue` call
+stacks. While UPower was masked, the trace still recorded capacity calls
+from udev workers and the kernel's `power_supply_changed_work`. Disabling
+UPower removes its own calls and leaves other producers active.
+
+One Drop with UPower masked took 1420.405 ms. The quiet drain completed
+and the queue was empty at its last poll. During the 1134.580 ms destroy
+write, `systemd-logind` reached `wiimod_ir_open` through `evdev_open`
+and queued an IR1 command 9.971 ms after destroy began. The unread
+queue contained `0x13 0x06` and the teardown LED command. The IR open
+callback waits for a protocol acknowledgment with the same one-second
+kernel timeout. This is a second externally triggered path that can race
+with synchronous destroy. [Wii IR enable and open](https://github.com/gregkh/linux/blob/v6.12.118/drivers/hid/hid-wiimote-modules.c#L637-L665),
+[Wii IR open callback](https://github.com/gregkh/linux/blob/v6.12.118/drivers/hid/hid-wiimote-modules.c#L719-L730).
+
+Each phase ran 200 samples per case and operation. The two active phases
+recorded 0/1600 samples at or above one second. The masked phases
+recorded 1/1600, the IR open above. Each phase recorded 1600 udev and
+800 kernel-worker capacity callbacks. Each active phase also recorded
+1600 UPower callbacks. No battery callback was traced within a destroy
+interval in these four phases. The earlier natural battery-associated
+stalls and the controlled capacity test are separate observations.
+
+Idle Drop median latency rose from 430.171 to 560.308 ms between the
+two active phases. The corresponding drain medians rose from 315.234
+to 400.308 ms, and destroy medians rose from 114.596 to 156.311 ms.
+This shows timing drift within one service configuration. The
+comparison isolates request producers more reliably than it estimates
+the timing cost of UPower. All four HID listings returned to baseline,
+and UPower was restored.
