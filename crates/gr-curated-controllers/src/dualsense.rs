@@ -1104,40 +1104,22 @@ fn dualsense_hid_input_report(state: &DualSenseSessionState) -> ProviderFrame {
         state.inputs.triggers.1.raw(),
     ]);
     bytes[6] = state.status.input_sequence;
-    bytes[7] = dualsense_hat(state.inputs.dpad)
-        | (u8::from(state.inputs.face[2]) << 4)
-        | (u8::from(state.inputs.face[0]) << 5)
-        | (u8::from(state.inputs.face[1]) << 6)
-        | (u8::from(state.inputs.face[3]) << 7);
-    bytes[8] = u8::from(state.inputs.buttons[0])
-        | (u8::from(state.inputs.buttons[1]) << 1)
-        | (u8::from(state.inputs.triggers.0.raw() != 0) << 2)
-        | (u8::from(state.inputs.triggers.1.raw() != 0) << 3)
-        | (u8::from(state.inputs.buttons[2]) << 4)
-        | (u8::from(state.inputs.buttons[3]) << 5)
-        | (u8::from(state.inputs.buttons[6]) << 6)
-        | (u8::from(state.inputs.buttons[7]) << 7);
+    bytes[7] = common::pack_face_hat(state.inputs.face, state.inputs.dpad);
+    bytes[8] = common::pack_buttons(
+        &state.inputs.buttons,
+        [
+            state.inputs.triggers.0.raw() != 0,
+            state.inputs.triggers.1.raw() != 0,
+        ],
+    );
     bytes[9] = u8::from(state.inputs.buttons[4])
         | (u8::from(state.inputs.buttons[5]) << 1)
         | (u8::from(state.inputs.buttons[8]) << 2);
-    // OpenPuck's DualSense USB personality follows the Linux hid-playstation
-    // wire frame: the physical sensor axes are emitted as X, Z, -Y.  Keeping
-    // this conversion at the encoder boundary makes MotionSample an explicit
-    // application coordinate system and prevents a GUI orientation default
-    // from leaking into the HID protocol.
-    for (offset, value) in [
-        state.inputs.motion.gyroscope[0],
-        state.inputs.motion.gyroscope[2],
-        state.inputs.motion.gyroscope[1].wrapping_neg(),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        bytes[15 + offset * 2..17 + offset * 2].copy_from_slice(&value.to_le_bytes());
-    }
-    for (offset, value) in state.inputs.motion.accelerometer.into_iter().enumerate() {
-        bytes[21 + offset * 2..23 + offset * 2].copy_from_slice(&value.to_le_bytes());
-    }
+    common::encode_motion(
+        &mut bytes[15..27],
+        state.inputs.motion.gyroscope,
+        state.inputs.motion.accelerometer,
+    );
     bytes[27..31].copy_from_slice(&state.status.sensor_timestamp.to_le_bytes());
     encode_hid_touches(&mut bytes[32..40], state.inputs.touches);
     // hid-playstation consumes status[0] at report byte 52. Keeping battery
@@ -1160,34 +1142,13 @@ fn dualsense_battery_status(battery: BatteryState) -> u8 {
     level.saturating_add(9).div_euclid(10).min(10)
 }
 
-fn dualsense_hat(dpad: [bool; 4]) -> u8 {
-    match (dpad[0], dpad[1], dpad[2], dpad[3]) {
-        (true, false, false, false) => 0,
-        (true, false, false, true) => 1,
-        (false, false, false, true) => 2,
-        (false, true, false, true) => 3,
-        (false, true, false, false) => 4,
-        (false, true, true, false) => 5,
-        (false, false, true, false) => 6,
-        (true, false, true, false) => 7,
-        _ => 8,
-    }
-}
-
 fn encode_hid_touches(bytes: &mut [u8], touches: [Option<DualSenseTouchContact>; 2]) {
     for (slot, contact) in touches.into_iter().enumerate() {
         let offset = slot * 4;
-        match contact {
-            Some(contact) => {
-                let [x_lo, x_hi] = contact.x().to_le_bytes();
-                let [y_lo, y_hi] = contact.y().to_le_bytes();
-                bytes[offset] = contact.id() & 0x7f;
-                bytes[offset + 1] = x_lo;
-                bytes[offset + 2] = (x_hi & 0x0f) | ((y_lo & 0x0f) << 4);
-                bytes[offset + 3] = (y_hi << 4) | (y_lo >> 4);
-            }
-            None => bytes[offset] = 0x80,
-        }
+        common::pack_contact(
+            &mut bytes[offset..offset + 4],
+            contact.map(|contact| (contact.id(), contact.x(), contact.y())),
+        );
     }
 }
 
