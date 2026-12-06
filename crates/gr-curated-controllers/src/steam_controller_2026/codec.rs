@@ -3,10 +3,11 @@
 //! steam-d9-lizard-sdl-transition and steam-d9-lizard-relative-scaling.
 #[cfg(test)]
 use super::Battery;
-use super::SteamController2026Inputs as State;
 use super::streaming::{
-    SteamController2026StreamOutputs, SteamController2026StreamPacket, StreamState,
+    SteamController2026StreamOutputs, SteamController2026StreamPacket, StreamFeedback,
 };
+use super::{SteamController2026HostCommand, SteamController2026Inputs as State};
+use crate::host_output::{HostHidReport, HostHidSubmission, HostOutputDiagnostic, Journal};
 use gr_hid::{
     Command, Delivery, Error, Lifecycle, Protocol, Reply, ReplyError, Report, ReportType,
     RequestKind,
@@ -144,12 +145,10 @@ fn battery(state: &Battery) -> Report {
 }
 
 /// Retained decoded host haptic commands. The raw `side` and `command`
-/// values are protocol-native. Stream targets use their report's selectors.
+/// values are protocol-native.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SteamController2026Haptic {
-    /// Opt-in, captured haptic PCM request. Raw callbacks can expose the host write.
-    Stream(Box<SteamController2026StreamPacket>),
     // steam-c6-output-80-81 / disagreement-gain-kernel/sdl: gains stay raw.
     Rumble {
         kind: u8,
@@ -256,9 +255,6 @@ impl SteamController2026Haptic {
                 script: b[1],
                 gain_db: signed(b[2]),
             },
-            (Some(0x86..=0x88), _) => {
-                Self::Stream(Box::new(SteamController2026StreamPacket::decode(report)?))
-            }
             (Some(0x80..=0x85), _) => return Err(ReplyError::Invalid),
             _ => return Err(ReplyError::Unsupported),
         })
@@ -311,7 +307,7 @@ struct SteamProtocol {
     desktop: super::lizard::Desktop,
     serial: String,
     steam_client_compat: bool,
-    stream: Box<StreamState>,
+    stream: Box<StreamFeedback>,
     sequence: u8,
     outputs: Outputs,
     query: Option<Query>,
@@ -482,11 +478,7 @@ impl SteamProtocol {
         }
         Ok(Report::from_wire(ReportType::Feature, true, &wire).expect("compiled feature reply"))
     }
-    fn accept_output(
-        &mut self,
-        report: &Report,
-        now: u64,
-    ) -> Result<SteamController2026Haptic, ReplyError> {
+    fn accept_output(&mut self, report: &Report, now: u64) -> Result<WiredHaptic, ReplyError> {
         if matches!(report.id(), Some(0x86..=0x89)) {
             if !self.stream.outputs.enabled {
                 return Err(ReplyError::Unsupported);
@@ -494,23 +486,28 @@ impl SteamProtocol {
             if self.stopped {
                 return Err(ReplyError::Busy);
             }
+            let packet = SteamController2026StreamPacket::decode(report)?;
+            self.stream.accept(&packet, now)?;
+            return Ok(WiredHaptic::Stream(packet));
         }
         let haptic = SteamController2026Haptic::decode(report)?;
-        if let SteamController2026Haptic::Stream(packet) = &haptic {
-            self.stream.accept(packet, now)?;
-            return Ok(haptic);
-        }
         let index = usize::from(report.id().expect("decoded ID") - 0x80);
         if self.outputs.haptics[index].as_ref() != Some(&haptic) {
             self.outputs.haptics[index] = Some(haptic.clone());
             self.outputs.revision = self.outputs.revision.wrapping_add(1);
         }
-        Ok(haptic)
+        Ok(WiredHaptic::Legacy(haptic))
     }
 }
+#[derive(Debug, PartialEq, Eq)]
+enum WiredHaptic {
+    Stream(SteamController2026StreamPacket),
+    Legacy(SteamController2026Haptic),
+}
+
 impl Protocol for SteamProtocol {
     type State = State;
-    type Output = SteamController2026Haptic;
+    type Output = WiredHaptic;
     fn neutral(&self) -> State {
         State::default()
     }
@@ -551,11 +548,7 @@ impl Protocol for SteamProtocol {
             .chain(self.desktop.has_releases().then_some(0))
             .min()
     }
-    fn request(
-        &mut self,
-        kind: &RequestKind,
-        now: u64,
-    ) -> (Reply, Option<SteamController2026Haptic>) {
+    fn request(&mut self, kind: &RequestKind, now: u64) -> (Reply, Option<WiredHaptic>) {
         match kind {
             RequestKind::Get {
                 kind: ReportType::Feature,
@@ -571,11 +564,7 @@ impl Protocol for SteamProtocol {
             RequestKind::Set(report) => (Reply::Set(self.feature(report)), None),
         }
     }
-    fn output(
-        &mut self,
-        report: Report,
-        now: u64,
-    ) -> Result<Option<SteamController2026Haptic>, Error> {
+    fn output(&mut self, report: Report, now: u64) -> Result<Option<WiredHaptic>, Error> {
         // Legacy haptics have no input ACK. Opt-in PCM queues the captured
         // stream statuses; these are not one acknowledgement per data write.
         self.accept_output(&report, now).map(Some).map_err(|error| {
@@ -586,7 +575,7 @@ impl Protocol for SteamProtocol {
             }
         })
     }
-    fn lifecycle(&mut self, event: Lifecycle, now: u64) -> Option<SteamController2026Haptic> {
+    fn lifecycle(&mut self, event: Lifecycle, now: u64) -> Option<WiredHaptic> {
         match event {
             Lifecycle::Start {
                 numbered_input,
@@ -613,11 +602,11 @@ impl Protocol for SteamProtocol {
     fn delivered(&mut self, _: &Command, _: Delivery) {}
 }
 
-/// UHID session adapter: the protocol retains decoded haptics privately while
-/// the shared controller session reports accepted host output as raw events.
-#[derive(Debug, Clone, Default)]
+/// UHID session adapter for retained state, native observations and journal admission.
+#[derive(Clone, Default)]
 pub(crate) struct SteamHidProtocol {
     protocol: SteamProtocol,
+    pub(super) journal: Option<Journal<SteamController2026HostCommand>>,
     outputs: SteamController2026Outputs,
 }
 impl SteamHidProtocol {
@@ -656,7 +645,7 @@ impl SteamHidProtocol {
                 desktop: super::lizard::Desktop::new(lizard_mode),
                 serial,
                 steam_client_compat,
-                stream: Box::new(StreamState::new(haptic_streaming)),
+                stream: Box::new(StreamFeedback::new(haptic_streaming)),
                 ..SteamProtocol::default()
             },
             ..Self::default()
@@ -675,6 +664,79 @@ impl SteamHidProtocol {
             lizard_setting: self.protocol.outputs.lizard,
             imu_mode: self.protocol.outputs.imu,
         }
+    }
+
+    fn accept(
+        &mut self,
+        report: &Report,
+        now: u64,
+        submission: HostHidSubmission,
+    ) -> Result<Option<RawReverseEvent>, ReplyError> {
+        let result = self.protocol.accept_output(report, now);
+        match &result {
+            Ok(WiredHaptic::Legacy(haptic)) => self.outputs.retain(report.id(), haptic.clone()),
+            Ok(WiredHaptic::Stream(_)) => {
+                // Preserve the revision step for each admitted stream write.
+                self.outputs.revision = self.outputs.revision.wrapping_add(1);
+            }
+            Err(_) => {}
+        }
+        self.sync_outputs();
+        self.journal_output(submission, report, result.as_ref().map_err(|error| *error));
+        result.map(|_| (!matches!(report.id(), Some(0x87 | 0x88))).then(|| observe(report)))
+    }
+
+    fn journal_output(
+        &self,
+        submission: HostHidSubmission,
+        report: &Report,
+        result: Result<&WiredHaptic, ReplyError>,
+    ) {
+        let Some(journal) = &self.journal else { return };
+        if !matches!(report.id(), Some(0x83 | 0x86..=0x89)) {
+            return;
+        }
+        let command = match result {
+            Err(error) => return journal.hid_rejected(submission, report, error),
+            Ok(WiredHaptic::Stream(packet)) => {
+                if matches!(
+                    packet,
+                    SteamController2026StreamPacket::Configure {
+                        operation: 2,
+                        target: 5,
+                        ..
+                    }
+                ) {
+                    return journal.diagnostic(HostOutputDiagnostic::SteamPadStreamRejected {
+                        report: HostHidReport::new(submission, report),
+                    });
+                }
+                SteamController2026HostCommand::from_packet(packet)
+            }
+            Ok(WiredHaptic::Legacy(SteamController2026Haptic::Lfo {
+                side,
+                gain_db,
+                frequency,
+                duration_ms,
+                lfo_frequency,
+                depth,
+            })) => SteamController2026HostCommand::MidiLfo {
+                side: *side,
+                gain_db: *gain_db,
+                frequency: *frequency,
+                duration_ms: *duration_ms,
+                lfo_frequency: *lfo_frequency,
+                depth: *depth,
+            },
+            Ok(_) => return,
+        };
+        journal.hid_accepted(
+            submission,
+            report,
+            command,
+            Some(self.outputs.revision),
+            None,
+        );
     }
 
     fn sync_outputs(&mut self) {
@@ -722,34 +784,36 @@ impl Protocol for SteamHidProtocol {
     }
 
     fn request(&mut self, kind: &RequestKind, now: u64) -> (Reply, Option<Self::Output>) {
-        let (reply, output) = self.protocol.request(kind, now);
-        let observed = output.and_then(|haptic| match kind {
-            RequestKind::Set(report) => {
-                self.outputs.retain(report.id(), haptic);
-                Some(observe(report))
-            }
-            RequestKind::Get { .. } => None,
-        });
+        if let RequestKind::Set(report) = kind
+            && report.kind == ReportType::Output
+        {
+            return match self.accept(report, now, HostHidSubmission::SetReport) {
+                Ok(observed) => (Reply::Set(Ok(())), observed),
+                Err(error) => (Reply::Set(Err(error)), None),
+            };
+        }
+        let (reply, _) = self.protocol.request(kind, now);
         self.sync_outputs();
-        (reply, observed)
+        (reply, None)
     }
 
     fn output(&mut self, report: Report, now: u64) -> Result<Option<Self::Output>, Error> {
-        let observed = observe(&report);
-        let report_id = report.id();
-        let result = self.protocol.output(report, now).map(|output| {
-            output.map(|haptic| {
-                self.outputs.retain(report_id, haptic);
-                observed
+        self.accept(&report, now, HostHidSubmission::Output)
+            .map_err(|error| {
+                if error == ReplyError::Busy {
+                    Error::QueueFull
+                } else {
+                    Error::InvalidRequest
+                }
             })
-        });
-        self.sync_outputs();
-        result
     }
 
     fn lifecycle(&mut self, event: Lifecycle, now: u64) -> Option<Self::Output> {
         self.protocol.lifecycle(event, now);
         self.sync_outputs();
+        if let Some(journal) = &self.journal {
+            journal.diagnostic(HostOutputDiagnostic::HidLifecycle(event));
+        }
         Some(RawReverseEvent::HidLifecycle(event))
     }
 
@@ -787,11 +851,6 @@ pub struct SteamController2026Outputs {
 }
 impl SteamController2026Outputs {
     fn retain(&mut self, report_id: Option<u8>, haptic: SteamController2026Haptic) {
-        if let SteamController2026Haptic::Stream(packet) = haptic {
-            self.streaming.last_packet = Some(*packet);
-            self.revision = self.revision.wrapping_add(1);
-            return;
-        }
         let Some(index) = report_id
             .filter(|id| (0x80..=0x85).contains(id))
             .map(|id| usize::from(id - 0x80))
@@ -807,9 +866,6 @@ impl SteamController2026Outputs {
 impl crate::retained::OutputState for SteamController2026Outputs {
     fn apply(&mut self, report: &Report) -> Result<(), ReplyError> {
         let haptic = SteamController2026Haptic::decode(report)?;
-        if matches!(haptic, SteamController2026Haptic::Stream(_)) {
-            return Err(ReplyError::Unsupported); // Native evdev has no PCM stream channel.
-        }
         self.retain(report.id(), haptic);
         Ok(())
     }

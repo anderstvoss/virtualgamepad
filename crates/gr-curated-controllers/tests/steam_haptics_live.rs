@@ -1,8 +1,9 @@
 //! Opt-in real upstream clients against an owned virtual HID device, never hardware.
 #![cfg(target_os = "linux")]
+use gr_curated_controllers::host_output::{HostOutputCommand, HostOutputCursor, HostOutputKind};
 use gr_curated_controllers::steam_controller_2026::{
-    SteamController2026Controller as Controller, SteamController2026Inputs as State,
-    SteamController2026Options as Options, SteamController2026StreamPacket as Packet,
+    SteamController2026Controller as Controller, SteamController2026HostCommand as Haptic,
+    SteamController2026Inputs as State, SteamController2026Options as Options,
     create_steam_controller_2026,
 };
 use gr_realization_api::{RawReverseEvent, RealizationTarget};
@@ -295,7 +296,10 @@ struct Live {
     observer: File,
     outputs: Vec<(u8, Vec<u8>)>,
     feedback: Vec<Vec<u8>>,
-    next_neutral: Instant,
+    cursor: Option<HostOutputCursor>,
+    pcm_writes: Vec<Haptic>,
+    next_input: Instant,
+    input_timestamp_us: u32,
 }
 
 impl Live {
@@ -357,6 +361,7 @@ impl Live {
             },
         )
         .expect("owned hidraw access did not become available under installed policy");
+        let cursor = streaming.then(|| controller.host_output_cursor().unwrap());
         Self {
             controller,
             phys,
@@ -364,7 +369,10 @@ impl Live {
             observer,
             outputs: Vec::new(),
             feedback: Vec::new(),
-            next_neutral: Instant::now(),
+            cursor,
+            pcm_writes: Vec::new(),
+            next_input: Instant::now(),
+            input_timestamp_us: 0,
         }
     }
 
@@ -377,16 +385,27 @@ impl Live {
                     bytes,
                 } = event
                 {
+                    assert!(!matches!(id, 0x87 | 0x88), "PCM leaked to raw observations");
                     assert!(outputs.len() < 10_000, "test observation bound exceeded");
                     outputs.push((id, bytes));
                 }
             })
             .unwrap();
-        if Instant::now() >= self.next_neutral {
-            self.controller.set_inputs(State::default()).unwrap();
+        if Instant::now() >= self.next_input {
+            // Singer accepts an enumerated device only after a fresh input report.
+            // Advance the synthetic input timestamp so unchanged-edit elision does
+            // not suppress the test fixture's input cadence.
+            self.input_timestamp_us += 4_000;
+            self.controller
+                .edit_inputs(|state| {
+                    state.motion.timestamp_us = self.input_timestamp_us;
+                    Ok(())
+                })
+                .unwrap();
             self.controller.commit().unwrap();
-            self.next_neutral = Instant::now() + Duration::from_millis(4);
+            self.next_input = Instant::now() + Duration::from_millis(4);
         }
+        self.read_pcm();
         let mut bytes = [0; 64];
         for _ in 0..64 {
             match self.observer.read(&mut bytes) {
@@ -401,6 +420,58 @@ impl Live {
             }
         }
         thread::sleep(Duration::from_micros(500));
+    }
+
+    fn read_pcm(&mut self) {
+        let Some(mut cursor) = self.cursor else {
+            return;
+        };
+        loop {
+            let read = self.controller.read_host_output(cursor, 64).unwrap();
+            assert_eq!(read.gap, None, "journal lost Steam host writes");
+            assert_eq!(read.counters.unstored_positions, 0);
+            for entry in read.records {
+                assert_eq!(entry.position.epoch, cursor.epoch);
+                assert_eq!(entry.position.sequence, cursor.next_sequence);
+                cursor.next_sequence += 1;
+                if let HostOutputKind::Accepted(HostOutputCommand::Hid { command, report }) =
+                    entry.kind
+                {
+                    match &command {
+                        Haptic::Mono { target, pcm } => {
+                            let wire = report.wire();
+                            assert_eq!(wire[..2], [0x87, *target]);
+                            assert_eq!(sample_bytes(pcm.samples()).collect::<Vec<_>>(), wire[2..]);
+                        }
+                        Haptic::Stereo { left, right } => {
+                            let wire = report.wire();
+                            assert_eq!(wire[0], 0x88);
+                            assert_eq!(wire.len(), 64);
+                            let len = usize::from(wire[1]);
+                            assert_eq!(
+                                sample_bytes(left.samples()).collect::<Vec<_>>(),
+                                wire[2..2 + len]
+                            );
+                            assert_eq!(
+                                sample_bytes(right.samples()).collect::<Vec<_>>(),
+                                wire[33..33 + len]
+                            );
+                        }
+                        _ => continue,
+                    }
+                    assert!(
+                        self.pcm_writes.len() < 10_000,
+                        "test journal collection bound exceeded"
+                    );
+                    self.pcm_writes.push(command);
+                }
+            }
+            assert_eq!(cursor, read.next_cursor);
+            if cursor.next_sequence == read.next_sequence {
+                self.cursor = Some(cursor);
+                return;
+            }
+        }
     }
 
     fn run(&mut self, binary: &OsString, arguments: &[OsString], log_path: &Path) {
@@ -523,16 +594,22 @@ fn mono_expected(pcm: &[u8]) -> [Vec<u8>; 2] {
     out
 }
 
-fn decoded_audio(outputs: &[(u8, Vec<u8>)]) -> [Vec<u8>; 2] {
+fn sample_bytes(samples: &[i16]) -> impl Iterator<Item = u8> + '_ {
+    samples.iter().flat_map(|sample| sample.to_le_bytes())
+}
+
+fn decoded_audio(writes: &[Haptic]) -> [Vec<u8>; 2] {
     let mut result = [Vec::new(), Vec::new()];
-    for (id, bytes) in outputs {
-        match Packet::from_output(*id, bytes) {
-            Some(Packet::Mono { target, data }) => result[usize::from(target == 4)].extend(data),
-            Some(Packet::Stereo { left, right }) => {
-                result[0].extend(left);
-                result[1].extend(right);
+    for command in writes {
+        match command {
+            Haptic::Mono { target, pcm } => {
+                result[usize::from(*target == 4)].extend(sample_bytes(pcm.samples()));
             }
-            _ => {}
+            Haptic::Stereo { left, right } => {
+                result[0].extend(sample_bytes(left.samples()));
+                result[1].extend(sample_bytes(right.samples()));
+            }
+            _ => panic!("expected PCM"),
         }
     }
     result
@@ -644,18 +721,42 @@ fn upstream_midi_pcm_clients_round_trip_and_cleanup() {
         &[wave_path.into()],
         &artifacts.join("dual.private.log"),
     );
-    assert_eq!(decoded_audio(&live.outputs), stereo_expected(&pcm));
+    let expected = stereo_expected(&pcm);
+    assert_eq!(decoded_audio(&live.pcm_writes), expected);
+    assert_eq!(live.pcm_writes.len(), expected[0].len() / 30);
+    assert!(live.pcm_writes.iter().all(|write| matches!(write, Haptic::Stereo { left, right } if left.samples().len() == 15 && right.samples().len() == 15)));
     assert!(live.feedback.iter().any(|b| b == &[0x44, 4, 0x10, 0, 0, 0]));
     assert!(live.feedback.iter().any(|b| b == &[0x44, 0, 0x20, 0, 0, 0]));
     live.stop();
-    let begin = live.outputs.len();
+    let begin = live.pcm_writes.len();
     let node = live.node.clone();
     live.run(
         &mono,
         &["test-audio".into(), node.into(), pcm_path.into()],
         &artifacts.join("mono.private.log"),
     );
-    assert_eq!(decoded_audio(&live.outputs[begin..]), mono_expected(&pcm));
+    let mono = &live.pcm_writes[begin..];
+    let expected = mono_expected(&pcm);
+    assert_eq!(decoded_audio(mono), expected);
+    let mut expected_writes = begin;
+    for (target, channel) in [0, 4].into_iter().zip(&expected) {
+        let lengths = mono
+            .iter()
+            .filter_map(|write| match write {
+                Haptic::Mono {
+                    target: actual,
+                    pcm,
+                } if *actual == target => Some(pcm.samples().len() * 2),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            lengths,
+            channel.chunks(62).map(<[u8]>::len).collect::<Vec<_>>()
+        );
+        expected_writes += channel.len().div_ceil(62);
+    }
+    assert_eq!(live.pcm_writes.len(), expected_writes);
     let client_log = fs::read_to_string(artifacts.join("mono.private.log")).unwrap();
     assert_eq!(
         client_log
@@ -667,9 +768,8 @@ fn upstream_midi_pcm_clients_round_trip_and_cleanup() {
     assert!(client_log.contains("received buffer low"));
     assert!(!client_log.contains("controller rejects stream configuration"));
     assert_eq!(
-        live.outputs[begin..]
-            .iter()
-            .filter(|(id, b)| *id == 0x87 && b.len() == 11)
+        mono.iter()
+            .filter(|write| matches!(write, Haptic::Mono { pcm, .. } if pcm.samples().len() == 5))
             .count(),
         2
     );
@@ -681,6 +781,7 @@ fn upstream_midi_pcm_clients_round_trip_and_cleanup() {
             .iter()
             .all(|b| b.len() == 6 && b[3..] == [0, 0, 0])
     );
+    let journal_pcm_records = live.pcm_writes.len();
     live.close_and_check();
     drop(live);
     active_shutdown();
@@ -689,6 +790,8 @@ fn upstream_midi_pcm_clients_round_trip_and_cleanup() {
         serde_json::to_vec_pretty(&serde_json::json!({
             "midi_channels": 4, "dual_pcm_matches": true, "mono_pcm_matches": true,
             "short_final_mono_writes": 2, "received_bytes_per_internal_channel": 79990,
+            "journal_pcm_records": journal_pcm_records, "expected_pcm_writes": expected_writes,
+            "journal_gaps": 0,
             "owned_nodes_removed": true, "active_stream_close_removed_nodes": true, "write_failures": 0,
             "physical_audio_or_midi_interface_claimed": false,
         }))
