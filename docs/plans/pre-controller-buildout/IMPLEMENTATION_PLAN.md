@@ -15,7 +15,7 @@ Anders is the only gate: he merges checkpoint PRs (1.6) and clears the decisions
 
 Read `ground-rules.md` and the repository's `AGENTS.md` before your first step. In short:
 
-- The ordinary-root API snapshot (110 items) does not change unless the step names an approved decision allowing it.
+- The reviewed ordinary-root API snapshot does not change unless the step names an approved decision allowing it.
 - No `.github/`, `SECURITY.md`, license or release changes without an explicit owner comment approving that exact change.
 - No broker wire-format or protocol-version change.
 - No runtime profiles, plugins, descriptor injection, generic mutable gamepad state, provider-owned protocol semantics or silent realization fallback.
@@ -65,7 +65,7 @@ Agent self-review (step N)
 - [ ] Objective met: <copy the step's Objective lines, each with the evidence: test name, command output or grep>
 - [ ] Standard suite green on the PR head (1.10), on <host/kernel>
 - [ ] Bug fix: new test shown failing on main and passing here (or "not a bug fix")
-- [ ] API snapshot unchanged ("matches the reviewed snapshot (110 items)"), or the approved decision is cited
+- [ ] API snapshot check passes (see 1.10), or the approved decision is cited
 - [ ] No existing test edited, skipped or deleted (git diff --stat on tests/ and */tests/ shows additions only), or each edit is justified below
 - [ ] No change under .github/, SECURITY.md, LICENSE*, release files
 - [ ] Broker wire format and protocol version constants unchanged (grep shown)
