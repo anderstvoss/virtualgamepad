@@ -46,30 +46,13 @@ The directory's contents are per-user scratch state and must never be
 committed; only `.agents/.gitkeep` is tracked. Other agent runtimes
 (Codex, etc.) should write to the same location.
 
-### One-time setup on each clone
+### Optional setup for a runtime
 
-The runtime expects its memory at a per-user global path. Symlink
-that path at the in-repo directory so memories live next to the code:
-
-```bash
-mkdir -p .agents/memory
-
-# Adjust the project-slug segment if your local checkout path
-# differs from $HOME/Projects/virtualgamepad.
-RUNTIME_MEM="$HOME/.claude/projects/-home-$USER-Projects-virtualgamepad/memory"
-mkdir -p "$(dirname "$RUNTIME_MEM")"
-[ -e "$RUNTIME_MEM" ] && [ ! -L "$RUNTIME_MEM" ] && rmdir "$RUNTIME_MEM" 2>/dev/null
-[ -L "$RUNTIME_MEM" ] || ln -s "$(pwd)/.agents/memory" "$RUNTIME_MEM"
-```
-
-Keep the ignore rule in your per-clone exclude file rather than the
-tracked `.gitignore`, so per-user memory layout stays out of the public
-history. Add it once:
-
-```bash
-grep -qxF '/.agents/memory/' .git/info/exclude \
-  || echo '/.agents/memory/' >> .git/info/exclude
-```
+From the desired checkout, run
+`python3 scripts/setup-agent-memory.py <absolute-runtime-link-path>`.
+Use the link path supplied by the runtime, with its parent directory already
+created. The helper uses the clone's Git exclude file and preserves existing
+runtime paths. It supports POSIX checkouts and linked worktrees.
 
 ## Rust Checks
 
