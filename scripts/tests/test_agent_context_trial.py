@@ -65,6 +65,53 @@ class ContextTrialTests(unittest.TestCase):
             self.assertEqual(prepare.git(source, "rev-parse", "HEAD").decode().strip(), base)
             self.assertEqual(prepare.git(source, "status", "--porcelain"), b"")
 
+    def test_v2_retains_all_non_root_blobs_modes_and_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            prepare.git(source, "init", "-q")
+            content = {
+                "AGENTS.md": "# AGENTS.md\n\n## General Rules\nother\n\n"
+                             "## Comprehensive Regression Testing\n"
+                             "regression\n\n## Controller Realization Parity\nparity\n",
+                "src/lib.rs": '#![doc = include_str!("../docs/compiler.md")]',
+                "acceptance/device.toml": 'live_evidence = "docs/evidence.md#anchor"',
+                "docs/compiler.md": "compiler input",
+                "docs/evidence.md": "evidence",
+                "docs/optional.md": "optional",
+                "tool": "executable",
+            }
+            for name, text in content.items():
+                file = source / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(text, encoding="utf-8")
+            prepare.git(source, "add", ".")
+            prepare.git(source, "update-index", "--chmod=+x", "tool")
+            prepare.git(source, "-c", "user.name=Trial", "-c",
+                        "user.email=trial@example.invalid", "commit", "-qm", "base")
+            base = prepare.git(source, "rev-parse", "HEAD").decode().strip()
+            output = root / "runs"
+            result = prepare.prepare_v2(source, output, base)
+            self.assertEqual(result["markdown_inputs"]["compiler"], ["docs/compiler.md"])
+            self.assertEqual(result["markdown_inputs"]["live_evidence"], ["docs/evidence.md"])
+            self.assertEqual({run["arm"] for run in result["runs"]}, set("ABC"))
+            base_entries = prepare.v2_tree(source, base)
+            for run in result["runs"]:
+                checkout = output / run["id"] / "checkout"
+                self.assertEqual(set(checkout.parent.iterdir()), {checkout})
+                self.assertRegex(run["id"], r"^[0-9a-f]{24}$")
+                self.assertEqual(prepare.git(checkout, "remote"), b"")
+                self.assertEqual(len(prepare.git(checkout, "rev-list", "--all").splitlines()), 1)
+                self.assertFalse((checkout / ".git/objects/info/alternates").exists())
+                entries = prepare.v2_tree(checkout, "HEAD")
+                root_entry = entries.pop(b"AGENTS.md")
+                self.assertEqual(root_entry == base_entries[b"AGENTS.md"], run["arm"] == "A")
+                self.assertTrue(entries[b"tool"].startswith(b"100755 "))
+                self.assertEqual(
+                    entries, {name: meta for name, meta in base_entries.items() if name != b"AGENTS.md"},
+                )
+
     def observations(self):
         manifest = [{"id": f"{arm}{i}", "arm": arm} for arm in "ABC" for i in range(3)]
         observations = [
