@@ -2068,8 +2068,8 @@ impl crate::common::session_tests::ControllerFixture for DualSenseController {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::surface::{EVDEV_OUTPUT_KINDS, INPUT_TOPOLOGY};
+    use super::*;
     use crate::common::session_tests::{ControllerFixture as _, InputFixture as _};
     use gr_controller_contract::RealizationValidationStatus;
 
