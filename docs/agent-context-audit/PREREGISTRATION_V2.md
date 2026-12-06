@@ -1,6 +1,6 @@
 # Proposed V2 agent-context trial
 
-Status: coordinator preflight specification. Worker execution, scoring, and any retention decision require separate approval and the gates below. Pilot runs so far: zero. V1 remains frozen and blocked for scoring.
+Status: coordinator preflight specification. An unscored pilot may start once the launch gates pass. Scoring and retention decisions require separate owner approval. Pilot runs so far: zero. V1 remains frozen and blocked for scoring.
 
 ## Questions and treatments
 

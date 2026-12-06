@@ -54,7 +54,7 @@ Coordinator environment: Linux aarch64, Git 2.47.3, Python 3.13.5, Rust/Cargo 1.
 | `ruff check .` and `python3 scripts/check-agent-context-inventory.py --batches` | 0 each. |
 | `python3 scripts/check-agent-task.py --api --scripts` | 0 on the research code tip. Each of the five AGENTS completion checks passed (exit 0), as did the API snapshot, Ruff and 285 script tests. An earlier execution filled the temp filesystem during rustdoc and exited 1. Moving the worktree to disk resolved that error. |
 | `pre-commit run block-agent-private-paths --all-files` and `pre-commit run block-private-device-data --all-files` | 0 each with the installed tool and with the pinned tool in a fresh hook cache. |
-| Pinned `python -m pre_commit run --all-files --show-diff-on-failure` and `python -m pre_commit run --all-files --hook-stage pre-push` | 0 each on an exact research code-tip checkout. Cargo deny and audit passed. File hooks with no applicable files skipped themselves. |
+| Pinned `python -m pre_commit run --all-files --show-diff-on-failure` and `python -m pre_commit run --all-files --hook-stage pre-push` | 0 each on an exact research code-tip checkout. Cargo deny and audit passed. The completion runner scans committed history with Gitleaks, while the commit hook scans staged content. File hooks with no applicable files skipped themselves. |
 | `python3 scripts/check-protocol-research.py --verify-remote` and `python3 -m unittest -v test_protocol_research` in `scripts/tests` | 0 each, 16 optional regression tests including corpus tests on the adopted pin. |
 | `gh run list --branch research/agent-context-audit` | 0, with no dedicated-branch workflow runs observed before report publication. Source PR check results apply to its SHA only. |
 | Live hardware, privileged runners, candidate mutation checks, scoring | Unexecuted. Candidate mutation checks had no candidate input. |
@@ -79,10 +79,15 @@ The Steam baseline's CL-B17 entry names the fix PR, touched source and anticipat
 
 | Logical artifact | SHA-256 |
 | --- | --- |
-| Proposed V2 registration | `78ee0106a6b5a26a9847309f120a5ed1074c0ae52e35a25e05a1b85bf73d0174` |
+| Proposed V2 registration | `f6b30802d747e6eac96e5b88e28c5821d4a2ad000a4ee896f90fba3c66752c5e` |
 | Private randomized V2 preflight manifest | `f62a153e88a745964dcc6b36183f5a56fc090f318641088f9f5994d2f22f8e6b` |
 | Synthetic blind bundle | `23ca613c4d345648d2d27f292a51148634d3db25efaeaee473697e5e382af2b4` |
 | Steam discrimination command log | `19a532c52313c02270f5cf791ffedc2dd6486d30415c0438ef7b05a134c96251` |
+| Wii baseline behavior log | `2c8c02bb65c47245acc0dc4d0864e7e647f17f8ee868700f66058a79d95cb84b` |
+| Wii reference behavior log | `81e83fa1340efa553ee09b683da20a0e61ea7ebc91db6d9af2a20eae2070e244` |
+| A offline preflight log | `d0f15d6874365f65c52fe99f6418667be5a4a79a47d722dd83b8d9885cb245b3` |
+| B offline preflight log | `42c465e47e52e5a870b98441298f447616449526e06d6612e39c917806c65ebf` |
+| C offline preflight log | `a148302a09304fdf8d039db9e18d4c5477a11b69823bc532af029c550da1e583` |
 | Synthetic isolation probe log | `f896bf1df833e629ccc5146462af86e2905de62b29618b0faca39933eeb3cbcf` |
 | Research code-tip validation log | `562dd503bbfc0aa11655deca3ca072532ab0c61529cc06dbc6a2497c9a949870` |
 | Pinned policy validation log | `64a61d9e8ae23504d0770d3b82e05198b175b2824e9207de7d777d20f37cee2d` |
