@@ -784,8 +784,12 @@ impl Protocol for SteamHidProtocol {
     }
 
     fn request(&mut self, kind: &RequestKind, now: u64) -> (Reply, Option<Self::Output>) {
-        if let RequestKind::Set(report) = kind
-            && report.kind == ReportType::Output
+        if let RequestKind::Set(
+            report @ Report {
+                kind: ReportType::Output,
+                ..
+            },
+        ) = kind
         {
             return match self.accept(report, now, HostHidSubmission::SetReport) {
                 Ok(observed) => (Reply::Set(Ok(())), observed),
