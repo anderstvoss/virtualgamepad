@@ -32,6 +32,11 @@ its declared research_revision, which must be an ancestor of the adopted corpus
 pin. A record present only in a newer checkout cannot satisfy an older declaration;
 older declarations remain valid when they contain their referenced evidence.
 
+Explicit `research:tests/test_module.py::TestClass::test_method` references are
+checked for a declared Python test method at the adopted corpus pin. The check
+verifies the reference's source location. The acceptance status still comes
+from its recorded evidence.
+
 The timing runner includes `evidence_status: "virtual-live"` when a Linux run
 observes a creation-owned virtual node. Fake runs and runs without an observed
 node emit null. Older v1 run records can omit the field. The status describes

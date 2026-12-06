@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify the pinned protocol-research submodule and reproducible checked-in test artifacts."""
 import argparse
+import ast
 import hashlib
 import json
 import re
@@ -35,9 +36,35 @@ def read_pin(root):
     return match.group(1)
 
 
+def check_research_test_references(research, pin, test_ids):
+    """Resolve explicit Python test references at the adopted corpus pin."""
+    modules = {}
+    for reference in sorted(test_ids):
+        match = re.fullmatch(
+            r'research:(tests/(?:[A-Za-z0-9_]+/)*test_[A-Za-z0-9_]+[.]py)'
+            r'::([A-Za-z_][A-Za-z0-9_]*)::(test_[A-Za-z0-9_]+)', reference
+        )
+        if not match:
+            raise ValueError(f'invalid research test reference: {reference}')
+        path, class_name, test_name = match.groups()
+        if path not in modules:
+            try:
+                modules[path] = ast.parse(git(research, 'show', f'{pin}:{path}'))
+            except (SyntaxError, subprocess.CalledProcessError) as error:
+                raise ValueError(f'unreadable research test source: {reference}') from error
+        if not any(
+            isinstance(node, ast.ClassDef) and node.name == class_name
+            and any(isinstance(method, ast.FunctionDef) and method.name == test_name
+                    for method in node.body)
+            for node in modules[path].body
+        ):
+            raise ValueError(f'missing research test method: {reference}')
+
+
 def check_acceptance_evidence(root, research, pin):
     """Resolve evidence at each manifest's revision, not just current corpus HEAD."""
     inventories = {}
+    test_ids = set()
     for path in sorted((root / 'acceptance').glob('*.toml')):
         manifest = tomllib.loads(path.read_text())
         revision = manifest['research_revision']
@@ -54,10 +81,16 @@ def check_acceptance_evidence(root, research, pin):
                                      if name.endswith('.json')}
         references = {record for function in manifest['functions']
                       for cell in function['cells'].values() for record in cell['evidence']}
+        test_ids.update(
+            test_id for function in manifest['functions'] for cell in function['cells'].values()
+            if (test_id := cell.get('test_id', '')).startswith('research:')
+        )
         missing = references - inventories[revision]
         if missing:
             raise ValueError('missing acceptance evidence at declared revision: '
                              + path.name + ': ' + ', '.join(sorted(missing)))
+
+    check_research_test_references(research, pin, test_ids)
 
 
 def validate_desktop_fixture(data):
