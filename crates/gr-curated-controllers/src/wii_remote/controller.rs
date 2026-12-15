@@ -23,6 +23,14 @@ pub struct WiiRemoteController {
     close_drain: Option<uhid_drain::Outcome>,
 }
 /// Create a Remote with optional caller-owned EEPROM and compatibility settings.
+///
+/// # Errors
+///
+/// Returns [`ProviderError::Unsupported`] when the revision lacks identity
+/// evidence, the target is not uinput or Bluetooth UHID, or uinput is asked to
+/// carry EEPROM or extension calibration; [`ProviderError::Preflight`] with
+/// `UnsupportedPlatform` off Linux; and [`ProviderError::Open`] from identity
+/// generation, session creation, protocol preparation or companion node setup.
 pub fn create_wii_remote(
     options: CreationOptions,
     family: WiiRemoteOptions,
@@ -150,6 +158,15 @@ impl WiiRemoteController {
         self.live.topology_generation()
     }
     /// Attachment edits are transactional; an accepted status edge retains its bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] for invalid extension values or a
+    /// failed companion preparation,
+    /// [`ControlError::UnavailableInRealization`] or
+    /// [`ControlError::UnsupportedControl`] from a rejected topology transition, and
+    /// [`ControlError::Closed`] after close. The previous topology is retained on
+    /// failure.
     pub fn attach(
         &mut self,
         extension: super::WiiExtension,
@@ -212,6 +229,11 @@ impl WiiRemoteController {
             Storage::Native(_) => false,
         }
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when the session has no HID memory
+    /// channel (uinput) or when the session is not closed yet; keep the snapshot only
+    /// after terminal close.
     pub fn resolve_resource(
         &mut self,
         choice: super::WiiResourceDisposition,
@@ -280,12 +302,22 @@ impl WiiRemoteController {
     /// To clear attached inputs, call `neutralize()` or clone `inputs()` and
     /// neutralize the clone. Default inputs have no extension and are rejected
     /// when an extension is attached.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or a validation error such as
+    /// [`ControlError::UnsupportedControl`] when the snapshot does not match the
+    /// attached extension.
     pub fn set_inputs(&mut self, state: super::WiiRemoteInputs) -> Result<(), ControlError> {
         self.edit_inputs(|current| {
             *current = state;
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or a validation error such as
+    /// [`ControlError::UnsupportedControl`].
     pub fn set_button(
         &mut self,
         button: WiiRemoteButton,
@@ -296,9 +328,17 @@ impl WiiRemoteController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when a value exceeds 1023, or
+    /// [`ControlError::Closed`] after close.
     pub fn set_accelerometer(&mut self, values: [u16; 3]) -> Result<(), ControlError> {
         self.edit_inputs(|s| s.set_accelerometer(values))
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. Point coordinates are validated
+    /// when each [`WiiIrPoint`](super::WiiIrPoint) is constructed.
     pub fn set_ir(&mut self, points: [Option<super::WiiIrPoint>; 4]) -> Result<(), ControlError> {
         self.edit_inputs(|s| {
             s.set_ir(points);
@@ -313,6 +353,11 @@ impl WiiRemoteController {
     /// Update native battery metadata. Call `commit()` to service pending work.
     /// Future status reports carry this value; accepted queued reports retain
     /// their original bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close; a rejected protocol update
+    /// surfaces as [`ControlError::UnsupportedControl`].
     pub fn set_battery(&mut self, battery: super::WiiRemoteBattery) -> Result<(), ControlError> {
         if self.session.is_closed() {
             return Err(ControlError::Closed);
@@ -331,6 +376,11 @@ impl WiiRemoteController {
         )?;
         Ok(())
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when the extension kind differs
+    /// from the attached kind (use [`attach`](Self::attach)) or its values fail
+    /// validation, and [`ControlError::Closed`] after close.
     pub fn set_extension(&mut self, value: super::WiiExtension) -> Result<(), ControlError> {
         self.edit_inputs(|state| {
             if std::mem::discriminant(&value) != std::mem::discriminant(state.extension()) {
@@ -343,6 +393,10 @@ impl WiiRemoteController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when `MotionPlus` is absent or a
+    /// gyroscope value exceeds 16383, and [`ControlError::Closed`] after close.
     pub fn set_motion_plus(
         &mut self,
         gyroscope: [u16; 3],
@@ -360,17 +414,34 @@ impl WiiRemoteController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnavailableInRealization`] when the selected backend
+    /// retains no output state for this target.
     pub fn host_outputs(&self) -> Result<super::WiiRemoteOutputs, ControlError> {
         self.session.retained_outputs()
     }
 
     crate::host_output::journal_reads!(session, super::WiiRemoteHostCommand);
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] because this family uses native
+    /// Wii Remote buttons rather than digital updates, or [`ControlError::Closed`]
+    /// after close.
     pub fn set_digital(&mut self, update: DigitalControlUpdate) -> Result<(), ControlError> {
         self.session.apply_digital(update)
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close.
     pub fn neutralize(&mut self) -> Result<(), ControlError> {
         self.session.neutralize()
     }
+    /// # Errors
+    ///
+    /// Returns [`CommitError::Closed`] after close, [`CommitError::Backend`] when the
+    /// driver cannot encode the state or the target rejects the frame, and any
+    /// [`CommitError`] from companion node commits.
     pub fn commit(&mut self) -> Result<(), CommitError> {
         if let Err(error) = self.session.commit() {
             if self.session.is_closed() || self.session.fatal_native_write() {
@@ -384,6 +455,10 @@ impl WiiRemoteController {
         }
         Ok(())
     }
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the session or companion drain, and closes
+    /// the session when the drain fails.
     pub fn service(
         &mut self,
         callback: &mut dyn FnMut(RawReverseEvent),

@@ -92,6 +92,10 @@ pub struct SteamController2026Identity {
 }
 
 impl SteamController2026Identity {
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Open`] unless the serial is 1–21 printable ASCII
+    /// bytes.
     pub fn from_serial(serial: impl Into<String>) -> Result<Self, ProviderError> {
         let serial = serial.into();
         // hid-steam v7.3-rc1 hid-steam.c:399,414,667–685 allows 21 bytes
@@ -107,6 +111,10 @@ impl SteamController2026Identity {
         Ok(Self { serial })
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Open`] when the synthetic serial counter space is
+    /// exhausted.
     pub fn generate() -> Result<Self, ProviderError> {
         Ok(Self {
             serial: default_serial()?,
@@ -120,6 +128,14 @@ impl SteamController2026Identity {
 }
 
 /// Create a controller with a fresh identity unless the caller supplies one.
+///
+/// # Errors
+///
+/// Returns [`ProviderError::Unsupported`] for a target other than uinput or wired
+/// UHID, [`ProviderError::Preflight`] with `UnsupportedPlatform` off Linux, and
+/// [`ProviderError::Open`] from identity generation, provider setup or the
+/// initial commit. Provider setup errors pass through from
+/// `common::create_with_hid_uniq`.
 pub fn create_steam_controller_2026(
     options: CreationOptions,
     family: SteamController2026Options,
@@ -241,6 +257,12 @@ impl SteamController2026Controller {
         self.session.is_closed()
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or any error from the driver's
+    /// `apply_digital` and `validate_state`, including
+    /// [`ControlError::UnsupportedControl`] and
+    /// [`ControlError::UnavailableInRealization`].
     pub fn set_digital(
         &mut self,
         update: gr_controller_contract::DigitalControlUpdate,
@@ -248,6 +270,10 @@ impl SteamController2026Controller {
         self.session.apply_digital(update)
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnavailableInRealization`] when the selected backend
+    /// retains no output state for this target.
     pub fn host_outputs(&self) -> Result<super::SteamController2026Outputs, ControlError> {
         self.session.retained_outputs()
     }
@@ -309,6 +335,12 @@ impl SteamController2026Controller {
     ) -> Result<(), ControlError> {
         self.session.edit_inputs(edit)
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or a validation error from the
+    /// driver: [`ControlError::ValueOutOfRange`] for a negative native trigger
+    /// word, or [`ControlError::UnavailableInRealization`] for uinput motion, touch
+    /// or pad pressure.
     pub fn set_inputs(&mut self, state: SteamController2026Inputs) -> Result<(), ControlError> {
         self.edit_inputs(|current| {
             *current = state;
@@ -316,6 +348,11 @@ impl SteamController2026Controller {
         })
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. A button edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_button(
         &mut self,
         button: super::SteamController2026Button,
@@ -327,10 +364,20 @@ impl SteamController2026Controller {
         })
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close; otherwise the neutral edit is
+    /// validated like any other input edit.
     pub fn neutralize(&mut self) -> Result<(), ControlError> {
         self.session.neutralize()
     }
 
+    /// # Errors
+    ///
+    /// Returns [`gr_controller_contract::CommitError::Closed`] after close,
+    /// [`gr_controller_contract::CommitError::Backend`] when the driver cannot
+    /// encode the current state or the target rejects the frame, and closes the
+    /// session after a fatal native write.
     pub fn commit(&mut self) -> Result<(), gr_controller_contract::CommitError> {
         if let Err(error) = self.session.commit() {
             if self.session.is_closed() || self.session.fatal_native_write() {
@@ -341,6 +388,11 @@ impl SteamController2026Controller {
         Ok(())
     }
 
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the session drain, including
+    /// [`ProviderError::Closed`] and [`ProviderError::Read`], and closes the session
+    /// when the drain fails.
     pub fn service(
         &mut self,
         callback: &mut dyn FnMut(gr_realization_api::RawReverseEvent),
