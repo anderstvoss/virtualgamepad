@@ -73,6 +73,10 @@ pub struct DualSenseTouchContact {
     y: u16,
 }
 impl DualSenseTouchContact {
+    /// # Errors
+    ///
+    /// Returns [`ControlError::ValueOutOfRange`] when `x` is above 1919 or `y` is
+    /// above 941.
     pub fn new(id: u8, x: u16, y: u16) -> Result<Self, ControlError> {
         if x > 1919 {
             return Err(ControlError::ValueOutOfRange {
@@ -930,6 +934,11 @@ impl DualSenseController {
 
     /// Latest accepted host values and revision, retained after close.
     /// USB worker snapshots refresh during service and orderly close.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnavailableInRealization`] when the selected backend
+    /// retains no output state for this target.
     pub fn host_outputs(&self) -> Result<crate::retained::DualSenseOutputState, ControlError> {
         self.0.retained_outputs()
     }
@@ -1014,9 +1023,19 @@ impl DualSenseController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::UnsupportedControl`] when the update would press opposing
+    /// D-pad directions.
     pub fn set_digital(&mut self, update: DigitalControlUpdate) -> Result<(), ControlError> {
         self.0.apply_digital(update)
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::UnavailableInRealization`] when pressing
+    /// [`DualSenseControl::MicrophoneMute`] on a target without motion.
     pub fn set_native(
         &mut self,
         control: DualSenseControl,
@@ -1027,6 +1046,11 @@ impl DualSenseController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. The edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_left_stick(
         &mut self,
         x: DualSenseAxis,
@@ -1037,6 +1061,11 @@ impl DualSenseController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. The edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_right_stick(
         &mut self,
         x: DualSenseAxis,
@@ -1047,6 +1076,11 @@ impl DualSenseController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. The edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_triggers(
         &mut self,
         left: DualSenseTrigger,
@@ -1057,6 +1091,11 @@ impl DualSenseController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::ValueOutOfRange`] for a contact ID above 127 on any target
+    /// other than uinput.
     pub fn set_touch(
         &mut self,
         slot: TouchSlot,
@@ -1067,6 +1106,11 @@ impl DualSenseController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::UnavailableInRealization`] when the selected target cannot
+    /// report motion.
     pub fn set_motion(&mut self, motion: MotionSample) -> Result<(), ControlError> {
         let target = self.0.selection().target;
         self.edit_inputs(|state| {
@@ -1076,6 +1120,11 @@ impl DualSenseController {
         })
     }
     /// Enable or hide the emulated battery without recreating the controller.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. Battery metadata cannot fail
+    /// validation because the accepted input state was already validated.
     pub fn set_battery_exposed(&mut self, exposed: bool) -> Result<(), ControlError> {
         self.0.update_state(|state| {
             state.status.battery.set_exposed(exposed);
@@ -1083,12 +1132,22 @@ impl DualSenseController {
         })
     }
     /// Update the emulated battery percentage without recreating the controller.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. Battery metadata cannot fail
+    /// validation because the accepted input state was already validated.
     pub fn set_battery_level(&mut self, level: BatteryLevel) -> Result<(), ControlError> {
         self.0.update_state(|state| {
             state.status.battery.set_level(level);
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnavailableInRealization`] for the lightbar, player
+    /// indicators, microphone LED, adaptive triggers and audio, which this API does
+    /// not expose, and for motion on a target without motion.
     pub fn feature_available(&self, feature: DualSenseFeature) -> Result<(), ControlError> {
         match feature {
             DualSenseFeature::Touch => Ok(()),
@@ -1106,6 +1165,10 @@ impl DualSenseController {
     }
     /// Release inputs as one accepted edit; call `commit()` to deliver it.
     /// Preserves identity, battery metadata and host outputs. Changed inputs advance clocks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close.
     pub fn neutralize(&mut self) -> Result<(), ControlError> {
         self.0.neutralize()
     }
@@ -1128,6 +1191,10 @@ impl DualSenseController {
             })?;
         self.0.commit()
     }
+    /// # Errors
+    ///
+    /// Returns [`CommitError::Closed`] after close or [`CommitError::Backend`] when
+    /// the driver cannot encode the state or the target rejects the frame.
     pub fn commit(&mut self) -> Result<(), CommitError> {
         self.0.commit()
     }
@@ -1135,6 +1202,10 @@ impl DualSenseController {
         self.0.close();
     }
     /// Compatibility alias for [`Self::service`]; this performs required protocol work.
+    ///
+    /// # Errors
+    ///
+    /// Forwards any [`ProviderError`] from [`service`](Self::service).
     pub fn poll_output(
         &mut self,
         callback: &mut dyn FnMut(DualSenseOutputEvent),
@@ -1150,6 +1221,12 @@ impl DualSenseController {
     /// Required curated HID/evdev replies are processed before optional output
     /// callbacks. Callbacks must return promptly to permit the next service cycle.
     /// See the crate-level scheduling contract. No thread or executor is started.
+    ///
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from protocol drain, including
+    /// [`ProviderError::Closed`] for a closed worker backend and
+    /// [`ProviderError::Read`] when the transport cannot be read.
     pub fn service(
         &mut self,
         callback: &mut dyn FnMut(DualSenseOutputEvent),
@@ -1196,6 +1273,12 @@ impl DualSenseController {
             })
         })
     }
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from reply submission, including
+    /// [`ProviderError::Closed`] after close, [`ProviderError::Unsupported`] when no
+    /// matching HID GET request is pending, and [`ProviderError::Write`] on transport
+    /// failure.
     pub fn reply_get_report(
         &mut self,
         request_id: u32,
@@ -1210,6 +1293,12 @@ impl DualSenseController {
             })
         })
     }
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from reply submission, including
+    /// [`ProviderError::Closed`] after close, [`ProviderError::Unsupported`] when no
+    /// matching HID SET request is pending, and [`ProviderError::Write`] on transport
+    /// failure.
     pub fn reply_set_report(&mut self, request_id: u32, status: i16) -> Result<(), ProviderError> {
         self.0
             .with_sink(|sink| sink.reply(ProviderFrame::HidSetReportReply { request_id, status }))
@@ -1374,6 +1463,12 @@ impl Default for DualSenseDeviceData {
 }
 impl DualSenseDeviceData {
     /// Atomically validate the two numbered USB feature reports.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`std::io::Error`] of kind `InvalidData` when either report has
+    /// the wrong ID or length, or when the calibration report has a zero motion
+    /// denominator. No partial data is returned.
     pub fn from_feature_reports(calibration: &[u8], firmware: &[u8]) -> std::io::Result<Self> {
         Self::default()
             .with_feature_report(0x05, calibration)?
@@ -1383,6 +1478,12 @@ impl DualSenseDeviceData {
     ///
     /// Address-bearing pairing reports are never accepted here, even if they
     /// contain a locally valid identity: identity belongs in `DualSenseIdentity`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`std::io::Error`] of kind `InvalidData` for an unsupported
+    /// report ID, a wrong length or leading ID byte, or a calibration report with a
+    /// zero motion denominator.
     pub fn with_feature_report(mut self, id: u8, bytes: &[u8]) -> std::io::Result<Self> {
         crate::sony_device_data::update_feature_pair(
             &mut self.calibration,
@@ -1399,6 +1500,13 @@ impl DualSenseDeviceData {
         crate::sony_device_data::feature_from_pair(&self.calibration, &self.firmware, id)
     }
     /// Import validated reports from a caller-selected UTF-8 file, never a repo fixture.
+    ///
+    /// # Errors
+    ///
+    /// Returns any [`std::io::Error`] from reading the file, or one of kind
+    /// `InvalidData` when the file is too large, has an unsupported version line,
+    /// missing, malformed, reordered or extra rows, or reports that fail
+    /// validation.
     pub fn load_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
         let (calibration, firmware) = crate::sony_device_data::load_feature_pair(path, 0x05, 0x20)?;
         Ok(Self {
@@ -1407,6 +1515,10 @@ impl DualSenseDeviceData {
         })
     }
     /// Save only calibration and firmware; pairing identity is excluded.
+    ///
+    /// # Errors
+    ///
+    /// Returns any [`std::io::Error`] from writing the file.
     pub fn save_file(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
         crate::sony_device_data::save(path, &self.calibration, &self.firmware)
     }
@@ -1422,6 +1534,10 @@ impl DualSenseDeviceData {
 pub struct DualSenseIdentity([u8; 6]);
 impl DualSenseIdentity {
     /// Generate identity from OS entropy. No provider is opened.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Open`] when OS entropy cannot be read.
     pub fn generate() -> Result<Self, ProviderError> {
         common::creation_identity().map(Self)
     }
@@ -1443,6 +1559,11 @@ impl DualSenseIdentity {
         )
     }
     /// Restore pairing-feature bytes with locally administered unicast flags.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Open`] unless the bytes form a locally
+    /// administered unicast address.
     pub fn from_bytes(bytes: [u8; 6]) -> Result<Self, ProviderError> {
         common::validate_address(bytes, "DualSense").map(Self)
     }
@@ -1508,6 +1629,14 @@ impl DualSenseOptions {
 }
 
 /// Create an exact realization with fresh session state.
+///
+/// # Errors
+///
+/// Returns [`ProviderError::Unsupported`] for an unknown target, a realization
+/// the manifest cannot prepare, or a restored identity on a target other than
+/// USB- or Bluetooth-bus UHID; [`ProviderError::Preflight`] with
+/// `UnsupportedPlatform` for UHID off Linux; and [`ProviderError::Open`] from
+/// identity generation, session creation or the initial input report.
 pub fn create_dualsense(
     options: CreationOptions,
     family: DualSenseOptions,

@@ -66,6 +66,10 @@ pub struct DualShock4TouchContact {
     y: u16,
 }
 impl DualShock4TouchContact {
+    /// # Errors
+    ///
+    /// Returns [`ControlError::ValueOutOfRange`] when `x` is above 1919 or `y` is
+    /// above 941.
     pub fn new(id: u8, x: u16, y: u16) -> Result<Self, ControlError> {
         if x > 1919 {
             return Err(ControlError::ValueOutOfRange {
@@ -539,6 +543,11 @@ impl DualShock4Controller {
 
     /// Latest accepted host values and revision, retained after close.
     /// USB worker snapshots refresh during service and orderly close.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnavailableInRealization`] when the selected backend
+    /// retains no output state for this target.
     pub fn host_outputs(&self) -> Result<crate::retained::DualShock4OutputState, ControlError> {
         self.0.retained_outputs()
     }
@@ -614,15 +623,30 @@ impl DualShock4Controller {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::UnsupportedControl`] when the update would press opposing
+    /// D-pad directions.
     pub fn set_digital(&mut self, u: DigitalControlUpdate) -> Result<(), ControlError> {
         self.0.apply_digital(u)
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. The edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_native(&mut self, c: DualShock4Control, p: bool) -> Result<(), ControlError> {
         self.edit_inputs(|s| {
             s.set_native(c, p);
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. The edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_left_stick(
         &mut self,
         x: DualShock4Axis,
@@ -633,6 +657,11 @@ impl DualShock4Controller {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. The edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_right_stick(
         &mut self,
         x: DualShock4Axis,
@@ -643,6 +672,11 @@ impl DualShock4Controller {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. The edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_triggers(
         &mut self,
         l: DualShock4Trigger,
@@ -653,6 +687,11 @@ impl DualShock4Controller {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::UnavailableInRealization`] when the selected target cannot
+    /// report motion.
     pub fn set_motion(&mut self, m: DualShock4MotionSample) -> Result<(), ControlError> {
         let target = self.0.selection().target;
         self.edit_inputs(|state| {
@@ -661,6 +700,10 @@ impl DualShock4Controller {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::ValueOutOfRange`] for a contact ID above 127.
     pub fn set_touch(
         &mut self,
         slot: DualShock4TouchSlot,
@@ -673,6 +716,10 @@ impl DualShock4Controller {
     }
     /// Release inputs as one accepted edit; call `commit()` to deliver it.
     /// Preserves identity, battery metadata and host outputs. Changed inputs advance clocks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close.
     pub fn neutralize(&mut self) -> Result<(), ControlError> {
         self.0.neutralize()
     }
@@ -705,6 +752,10 @@ impl DualShock4Controller {
             })?;
         self.0.commit()
     }
+    /// # Errors
+    ///
+    /// Returns [`CommitError::Closed`] after close or [`CommitError::Backend`] when
+    /// the driver cannot encode the state or the target rejects the frame.
     pub fn commit(&mut self) -> Result<(), CommitError> {
         self.0.commit()
     }
@@ -712,6 +763,10 @@ impl DualShock4Controller {
         self.0.close();
     }
     /// Compatibility alias for [`Self::service`]; this performs required protocol work.
+    ///
+    /// # Errors
+    ///
+    /// Forwards any [`ProviderError`] from [`service`](Self::service).
     pub fn poll_output(
         &mut self,
         callback: &mut dyn FnMut(DualShock4OutputEvent),
@@ -727,6 +782,12 @@ impl DualShock4Controller {
     /// Required curated HID/evdev replies are processed before optional output
     /// callbacks. Callbacks must return promptly to permit the next service cycle.
     /// See the crate-level scheduling contract. No thread or executor is started.
+    ///
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from protocol drain, including
+    /// [`ProviderError::Closed`] for a closed worker backend and
+    /// [`ProviderError::Read`] when the transport cannot be read.
     pub fn service(
         &mut self,
         callback: &mut dyn FnMut(DualShock4OutputEvent),
@@ -899,6 +960,12 @@ impl Default for DualShock4DeviceData {
 }
 impl DualShock4DeviceData {
     /// Atomically validate two numbered USB feature reports.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`std::io::Error`] of kind `InvalidData` when either report has
+    /// the wrong ID or length, or when the calibration report has a zero motion
+    /// denominator. No partial data is returned.
     pub fn from_feature_reports(calibration: &[u8], firmware: &[u8]) -> std::io::Result<Self> {
         Self::default()
             .with_feature_report(0x02, calibration)?
@@ -908,6 +975,12 @@ impl DualShock4DeviceData {
     ///
     /// Address-bearing feature reports are not accepted. Identity is held
     /// separately by `DualShock4Identity`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`std::io::Error`] of kind `InvalidData` for an unsupported
+    /// report ID, a wrong length or leading ID byte, or a calibration report with a
+    /// zero motion denominator.
     pub fn with_feature_report(mut self, id: u8, bytes: &[u8]) -> std::io::Result<Self> {
         crate::sony_device_data::update_feature_pair(
             &mut self.calibration,
@@ -924,6 +997,13 @@ impl DualShock4DeviceData {
         crate::sony_device_data::feature_from_pair(&self.calibration, &self.firmware, id)
     }
     /// Import a strict UTF-8 file selected by the caller at runtime.
+    ///
+    /// # Errors
+    ///
+    /// Returns any [`std::io::Error`] from reading the file, or one of kind
+    /// `InvalidData` when the file is too large, has an unsupported version line,
+    /// missing, malformed, reordered or extra rows, or reports that fail
+    /// validation.
     pub fn load_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
         let (calibration, firmware) = crate::sony_device_data::load_feature_pair(path, 0x02, 0xa3)?;
         Ok(Self {
@@ -932,6 +1012,10 @@ impl DualShock4DeviceData {
         })
     }
     /// Write only calibration and firmware to a caller-selected file.
+    ///
+    /// # Errors
+    ///
+    /// Returns any [`std::io::Error`] from writing the file.
     pub fn save_file(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
         crate::sony_device_data::save(path, &self.calibration, &self.firmware)
     }
@@ -947,6 +1031,10 @@ impl DualShock4DeviceData {
 pub struct DualShock4Identity([u8; 6]);
 impl DualShock4Identity {
     /// Generate identity from OS entropy. No provider is opened.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Open`] when OS entropy cannot be read.
     pub fn generate() -> Result<Self, ProviderError> {
         common::creation_identity().map(Self)
     }
@@ -968,6 +1056,11 @@ impl DualShock4Identity {
         )
     }
     /// Restore pairing-feature bytes with locally administered unicast flags.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Open`] unless the bytes form a locally
+    /// administered unicast address.
     pub fn from_bytes(bytes: [u8; 6]) -> Result<Self, ProviderError> {
         common::validate_address(bytes, "DualShock4").map(Self)
     }
@@ -1032,6 +1125,15 @@ impl DualShock4Options {
 }
 
 /// Create an exact realization with fresh session state.
+///
+/// # Errors
+///
+/// Returns [`ProviderError::Unsupported`] for an unknown target, a realization
+/// the manifest cannot prepare, caller-supplied device data on Bluetooth-bus
+/// UHID, or a restored identity on a target other than USB- or Bluetooth-bus
+/// UHID; [`ProviderError::Preflight`] with `UnsupportedPlatform` for UHID off
+/// Linux; and [`ProviderError::Open`] from identity generation, session
+/// creation or the initial input report.
 pub fn create_dualshock4(
     options: CreationOptions,
     family: DualShock4Options,
