@@ -131,6 +131,65 @@ class CrossTargetLintTests(unittest.TestCase):
         self.assertEqual(targets, REAL_TARGETS)
         self.assertEqual(clippy, CLIPPY)
 
+    def test_unrelated_multiline_run_before_clippy_still_parses(self):
+        step = (
+            "      - name: Show versions\n"
+            "        run: |\n"
+            "          rustc --version\n"
+            "          cargo --version\n"
+        )
+        text = CI_TEXT.replace(
+            "      - name: Clippy for target\n",
+            step + "      - name: Clippy for target\n",
+            1,
+        )
+        targets, clippy = lint.parse_ci(text)
+        self.assertEqual(targets, REAL_TARGETS)
+        self.assertEqual(clippy, CLIPPY)
+
+    def test_unrelated_multiline_run_after_clippy_still_parses(self):
+        step = (
+            "      - name: Show versions after\n"
+            "        run: |\n"
+            "          rustc --version\n"
+            "          cargo --version\n"
+        )
+        clippy_line = (
+            "        run: cargo clippy --locked --workspace --all-targets "
+            '--all-features --target "$TARGET" -- -D warnings\n'
+        )
+        text = CI_TEXT.replace(clippy_line, clippy_line + step, 1)
+        targets, clippy = lint.parse_ci(text)
+        self.assertEqual(targets, REAL_TARGETS)
+        self.assertEqual(clippy, CLIPPY)
+
+    def test_multiline_folded_clippy_run_fails_loudly(self):
+        original = (
+            "        run: cargo clippy --locked --workspace --all-targets "
+            '--all-features --target "$TARGET" -- -D warnings\n'
+        )
+        replacement = (
+            "        run: >-\n"
+            "          cargo clippy --locked --workspace --all-targets "
+            '--all-features --target "$TARGET" -- -D warnings\n'
+        )
+        text = CI_TEXT.replace(original, replacement, 1)
+        self.assert_parse_error(text, "multi-line run: block")
+
+    def test_job_before_with_its_own_matrix_target_is_ignored(self):
+        extra = (
+            "  unrelated-before:\n"
+            "    strategy:\n"
+            "      matrix:\n"
+            "        target: [x86_64-unknown-linux-gnu]\n"
+        )
+        text = CI_TEXT.replace(
+            "  cross-target-lint:\n", extra + "  cross-target-lint:\n", 1
+        )
+        targets, clippy = lint.parse_ci(text)
+        self.assertEqual(targets, REAL_TARGETS)
+        self.assertEqual(clippy, CLIPPY)
+
     def test_reordered_targets_still_parse(self):
         text = CI_TEXT.replace(
             "target: [aarch64-apple-darwin, x86_64-pc-windows-msvc]",

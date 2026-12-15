@@ -63,6 +63,20 @@ def strip_inline_comment(value: str) -> str:
     return value.strip()
 
 
+def block_scalar_body(lines: list[str], start: int, end: int) -> list[str]:
+    """Return the body of the block scalar whose run: key is lines[start]."""
+    key_indent = indent(lines[start])
+    body = []
+    number = start + 1
+    while number < end:
+        line = lines[number]
+        if line.strip() and indent(line) <= key_indent:
+            break
+        body.append(line)
+        number += 1
+    return body
+
+
 def job_blocks(lines: list[str]) -> dict[str, tuple[int, int]]:
     jobs_start = None
     jobs_end = len(lines)
@@ -169,23 +183,26 @@ def parse_targets(lines: list[str], start: int, end: int) -> list[str]:
 
 def parse_clippy(lines: list[str], start: int, end: int) -> list[str]:
     found: list[list[str]] = []
-    for number in range(start, end):
+    number = start
+    while number < end:
         line = lines[number]
         stripped = line.strip()
         if not stripped.startswith("run:"):
+            number += 1
             continue
         command = stripped[len("run:") :].strip()
         if command.startswith(("|", ">")):
-            following = " ".join(lines[number + 1 : end])
-            if "cargo clippy" in following:
+            body = block_scalar_body(lines, number, end)
+            if "cargo clippy" in "\n".join(body):
                 raise CiParseError(
                     f"{CI_NAME}: job {JOB_NAME} clippy step uses a multi-line run: "
                     "block, which this script does not parse"
                 )
+            number += 1 + len(body)
             continue
-        if "cargo clippy" not in command:
-            continue
-        found.append(shlex.split(command))
+        if "cargo clippy" in command:
+            found.append(shlex.split(command))
+        number += 1
     if not found:
         raise CiParseError(f"{CI_NAME}: job {JOB_NAME} has no run: cargo clippy line")
     if len(found) > 1:
