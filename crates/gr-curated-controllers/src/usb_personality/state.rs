@@ -31,6 +31,7 @@ impl NativeState {
         }
     }
     /// Decode only the family compiled into the owning worker session.
+    ///
     /// # Errors
     ///
     /// Returns [`StateError::Malformed`] when `bytes` is longer than 128 bytes,
@@ -137,6 +138,7 @@ impl Transactions {
     }
     /// Returns true only for a newly applied transaction. All rejection paths
     /// preserve both accepted state and sequence; acknowledgements echo sequence.
+    ///
     /// # Errors
     ///
     /// Returns [`StateError::Stale`] for a generation mismatch, a zero or

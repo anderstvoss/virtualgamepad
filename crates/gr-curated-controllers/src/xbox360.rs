@@ -385,6 +385,7 @@ pub struct Xbox360Controller(common::ControllerSession<Xbox360Definition>);
 impl Xbox360Controller {
     /// Latest accepted host values and revision, retained after close.
     /// USB worker snapshots refresh during service and orderly close.
+    ///
     /// # Errors
     ///
     /// Returns [`ControlError::UnavailableInRealization`] when the selected backend
@@ -473,6 +474,7 @@ impl Xbox360Controller {
         self.0.apply_digital(update)
     }
     /// Enable or hide the semantic battery state without recreating the controller.
+    ///
     /// # Errors
     ///
     /// Returns [`ControlError::Closed`] after close, or
@@ -485,6 +487,7 @@ impl Xbox360Controller {
         })
     }
     /// Update the semantic battery percentage without recreating the controller.
+    ///
     /// # Errors
     ///
     /// Returns [`ControlError::Closed`] after close, or
@@ -498,9 +501,9 @@ impl Xbox360Controller {
     }
     /// # Errors
     ///
-    /// Returns [`ControlError::Closed`] after close,
-    /// [`ControlError::UnavailableInRealization`] for an unsupported target, or
-    /// [`ControlError::UnsupportedControl`] for an invalid hat state.
+    /// Returns [`ControlError::Closed`] after close. This edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_native(
         &mut self,
         control: Xbox360Control,
@@ -513,9 +516,9 @@ impl Xbox360Controller {
     }
     /// # Errors
     ///
-    /// Returns [`ControlError::Closed`] after close,
-    /// [`ControlError::UnavailableInRealization`] for an unsupported target, or
-    /// [`ControlError::UnsupportedControl`] for an invalid hat state.
+    /// Returns [`ControlError::Closed`] after close. This edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_left_stick(&mut self, x: Xbox360Axis, y: Xbox360Axis) -> Result<(), ControlError> {
         self.edit_inputs(|state| {
             state.left = (x, y);
@@ -524,9 +527,9 @@ impl Xbox360Controller {
     }
     /// # Errors
     ///
-    /// Returns [`ControlError::Closed`] after close,
-    /// [`ControlError::UnavailableInRealization`] for an unsupported target, or
-    /// [`ControlError::UnsupportedControl`] for an invalid hat state.
+    /// Returns [`ControlError::Closed`] after close. This edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_right_stick(&mut self, x: Xbox360Axis, y: Xbox360Axis) -> Result<(), ControlError> {
         self.edit_inputs(|state| {
             state.right = (x, y);
@@ -535,9 +538,9 @@ impl Xbox360Controller {
     }
     /// # Errors
     ///
-    /// Returns [`ControlError::Closed`] after close,
-    /// [`ControlError::UnavailableInRealization`] for an unsupported target, or
-    /// [`ControlError::UnsupportedControl`] for an invalid hat state.
+    /// Returns [`ControlError::Closed`] after close. This edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_triggers(
         &mut self,
         left: Xbox360Trigger,
@@ -550,6 +553,7 @@ impl Xbox360Controller {
     }
     /// Release inputs as one accepted edit; call `commit()` to deliver it.
     /// Identity, battery metadata, protocol clocks and host-owned outputs survive.
+    ///
     /// # Errors
     ///
     /// Returns [`ControlError::Closed`] after close, or
@@ -579,6 +583,7 @@ impl Xbox360Controller {
         self.0.close();
     }
     /// Compatibility alias for [`Self::service`]; this performs required protocol work.
+    ///
     /// # Errors
     ///
     /// Forwards any [`ProviderError`] from [`service`](Self::service).
@@ -597,6 +602,7 @@ impl Xbox360Controller {
     /// Required curated HID/evdev replies are processed before optional output
     /// callbacks. Callbacks must return promptly to permit the next service cycle.
     /// See the crate-level scheduling contract. No thread or executor is started.
+    ///
     /// # Errors
     ///
     /// Returns any [`ProviderError`] from the provider drain, including
@@ -715,6 +721,7 @@ fn hid_realization() -> NativeControllerRealization {
 pub struct Xbox360Options {}
 
 /// Create an exact realization with fresh session state.
+///
 /// # Errors
 ///
 /// Returns [`ProviderError::Unsupported`] for an unknown target, and any

@@ -778,6 +778,7 @@ impl SwitchProController {
 
     /// Latest accepted host values and revision, retained after close. USB
     /// workers are unavailable: their lossy event channel has no recovery query.
+    ///
     /// # Errors
     ///
     /// Returns [`ControlError::UnavailableInRealization`] when the selected backend
@@ -799,10 +800,11 @@ impl SwitchProController {
         self.0.state().1.battery
     }
     /// Live caller battery metadata; updates the subsequent 0x30 and 0x21 prefixes.
+    ///
     /// # Errors
     ///
-    /// Returns [`ControlError::Closed`] after close, or a validation error from the
-    /// selected target.
+    /// Returns [`ControlError::Closed`] after close. Battery metadata is not
+    /// validated further.
     pub fn set_battery(&mut self, battery: SwitchProBattery) -> Result<(), ControlError> {
         self.0.update_state(|state| {
             state.1.battery = battery;
@@ -902,8 +904,9 @@ impl SwitchProController {
     }
     /// # Errors
     ///
-    /// Returns [`ControlError::Closed`] after close, or a validation error such as
-    /// [`ControlError::UnsupportedControl`].
+    /// Returns [`ControlError::Closed`] after close. This edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_native(&mut self, c: SwitchProControl, p: bool) -> Result<(), ControlError> {
         self.edit_inputs(|s| {
             s.set_native(c, p);
@@ -912,8 +915,9 @@ impl SwitchProController {
     }
     /// # Errors
     ///
-    /// Returns [`ControlError::Closed`] after close, or a validation error such as
-    /// [`ControlError::UnsupportedControl`].
+    /// Returns [`ControlError::Closed`] after close. A stick edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_left_stick(
         &mut self,
         x: SwitchProAxis,
@@ -926,8 +930,9 @@ impl SwitchProController {
     }
     /// # Errors
     ///
-    /// Returns [`ControlError::Closed`] after close, or a validation error such as
-    /// [`ControlError::UnsupportedControl`].
+    /// Returns [`ControlError::Closed`] after close. A stick edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_right_stick(
         &mut self,
         x: SwitchProAxis,
@@ -953,10 +958,10 @@ impl SwitchProController {
     }
     /// Release inputs as one accepted edit; call `commit()` to deliver it.
     /// Preserves identity, battery metadata and host outputs. Changed inputs advance clocks.
+    ///
     /// # Errors
     ///
-    /// Returns [`ControlError::Closed`] after close, or a validation error from the
-    /// selected target.
+    /// Returns [`ControlError::Closed`] after close.
     pub fn neutralize(&mut self) -> Result<(), ControlError> {
         self.0.neutralize()
     }
@@ -1051,6 +1056,7 @@ impl SwitchProController {
         ));
     }
     /// Compatibility alias for [`Self::service`]; this performs required protocol work.
+    ///
     /// # Errors
     ///
     /// Forwards any [`ProviderError`] from [`service`](Self::service).
@@ -1069,6 +1075,7 @@ impl SwitchProController {
     /// Required curated HID/evdev replies are processed before optional output
     /// callbacks. Callbacks must return promptly to permit the next service cycle.
     /// See the crate-level scheduling contract. No thread or executor is started.
+    ///
     /// # Errors
     ///
     /// Returns any [`ProviderError`] from protocol drain or reply submission,
@@ -1369,6 +1376,7 @@ impl SwitchProOptions {
 }
 
 /// Create an exact realization with fresh session state.
+///
 /// # Errors
 ///
 /// Returns [`ProviderError::Unsupported`] for an unknown target or a

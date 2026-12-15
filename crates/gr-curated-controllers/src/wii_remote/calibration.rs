@@ -15,6 +15,7 @@ pub struct WiiExtensionCalibration {
 impl WiiExtensionCalibration {
     /// Validate the complete block's CRC32, or clear it with `None`.
     /// Layout: `wii-gap-dolphin-motionplus-crc32-calibration`.
+    ///
     /// # Errors
     ///
     /// Returns [`ControlError::UnsupportedControl`] when the stored CRC32 does not
@@ -35,6 +36,7 @@ impl WiiExtensionCalibration {
 
     /// Validate the complete Nunchuk block, or clear it with `None`.
     /// Layout: `wii-gap-dolphin-nunchuk-calibration-layout`.
+    ///
     /// # Errors
     ///
     /// Returns [`ControlError::UnsupportedControl`] when the stored additive checksum
@@ -47,6 +49,7 @@ impl WiiExtensionCalibration {
 
     /// Validate the complete Classic block, or clear it with `None`.
     /// Layout: `wii-gap-dolphin-classic-calibration-layout`.
+    ///
     /// # Errors
     ///
     /// Returns [`ControlError::UnsupportedControl`] when the stored additive checksum

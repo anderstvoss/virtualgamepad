@@ -96,6 +96,7 @@ impl<D: TargetAwareControllerDriver, S: FrameSink<Frame = D::Frame>> ControllerR
     }
     /// Edit one isolated candidate, validate it, derive transitions, and install
     /// only a changed state. Existing dirty work survives an unchanged edit.
+    ///
     /// # Errors
     ///
     /// Returns [`ControlError::Closed`] after [`close`](Self::close), the error

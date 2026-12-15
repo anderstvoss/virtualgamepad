@@ -93,6 +93,7 @@ pub trait WorkerBridge<S>: Send {
     /// [`ProviderError::Read`] when provider cleanup fails.
     fn close(&mut self) -> Result<(), ProviderError>;
     /// Refresh the latest validated snapshot independently of observations.
+    ///
     /// # Errors
     ///
     /// Returns any [`ProviderError`] from the worker's refresh, typically

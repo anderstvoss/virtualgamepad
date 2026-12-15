@@ -48,6 +48,7 @@ pub struct XboxSeriesController(
 );
 
 /// Create an Xbox Series controller using the exact selected realization.
+///
 /// # Errors
 ///
 /// Returns [`ProviderError::Unsupported`] for a target other than uinput or

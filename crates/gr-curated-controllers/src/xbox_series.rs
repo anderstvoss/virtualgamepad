@@ -19,6 +19,7 @@ pub struct XboxSeriesIdentity([u8; 6]);
 
 impl XboxSeriesIdentity {
     /// Generate a fresh synthetic identity using OS entropy, without opening a provider.
+    ///
     /// # Errors
     ///
     /// Returns [`gr_realization_api::ProviderError::Open`] when OS entropy cannot be
@@ -28,6 +29,7 @@ impl XboxSeriesIdentity {
     }
 
     /// Restore a locally administered unicast identity from caller storage.
+    ///
     /// # Errors
     ///
     /// Returns [`gr_realization_api::ProviderError::Open`] unless the address is a
@@ -182,6 +184,7 @@ impl XboxSeriesInputs {
     }
 
     /// Update both trigger positions atomically after validating both values.
+    ///
     /// # Errors
     ///
     /// Returns [`ControlError::ValueOutOfRange`] when either trigger exceeds 1023.

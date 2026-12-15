@@ -23,6 +23,7 @@ pub struct WiiRemoteController {
     close_drain: Option<uhid_drain::Outcome>,
 }
 /// Create a Remote with optional caller-owned EEPROM and compatibility settings.
+///
 /// # Errors
 ///
 /// Returns [`ProviderError::Unsupported`] when the revision lacks identity
@@ -157,6 +158,7 @@ impl WiiRemoteController {
         self.live.topology_generation()
     }
     /// Attachment edits are transactional; an accepted status edge retains its bytes.
+    ///
     /// # Errors
     ///
     /// Returns [`ControlError::UnsupportedControl`] for invalid extension values or a
@@ -300,6 +302,7 @@ impl WiiRemoteController {
     /// To clear attached inputs, call `neutralize()` or clone `inputs()` and
     /// neutralize the clone. Default inputs have no extension and are rejected
     /// when an extension is attached.
+    ///
     /// # Errors
     ///
     /// Returns [`ControlError::Closed`] after close, or a validation error such as
@@ -350,6 +353,7 @@ impl WiiRemoteController {
     /// Update native battery metadata. Call `commit()` to service pending work.
     /// Future status reports carry this value; accepted queued reports retain
     /// their original bytes.
+    ///
     /// # Errors
     ///
     /// Returns [`ControlError::Closed`] after close; a rejected protocol update

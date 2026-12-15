@@ -128,6 +128,7 @@ impl SteamController2026Identity {
 }
 
 /// Create a controller with a fresh identity unless the caller supplies one.
+///
 /// # Errors
 ///
 /// Returns [`ProviderError::Unsupported`] for a target other than uinput or wired
@@ -338,9 +339,8 @@ impl SteamController2026Controller {
     ///
     /// Returns [`ControlError::Closed`] after close, or a validation error from the
     /// driver: [`ControlError::ValueOutOfRange`] for a negative native trigger
-    /// word, [`ControlError::UnavailableInRealization`] for uinput motion, touch
-    /// or pad pressure, or [`ControlError::UnsupportedControl`] when the snapshot
-    /// cannot be represented.
+    /// word, or [`ControlError::UnavailableInRealization`] for uinput motion, touch
+    /// or pad pressure.
     pub fn set_inputs(&mut self, state: SteamController2026Inputs) -> Result<(), ControlError> {
         self.edit_inputs(|current| {
             *current = state;
@@ -350,8 +350,9 @@ impl SteamController2026Controller {
 
     /// # Errors
     ///
-    /// Returns [`ControlError::Closed`] after close, or a validation error from the
-    /// driver such as [`ControlError::UnsupportedControl`].
+    /// Returns [`ControlError::Closed`] after close. A button edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_button(
         &mut self,
         button: super::SteamController2026Button,

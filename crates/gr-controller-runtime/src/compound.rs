@@ -154,6 +154,7 @@ pub struct CompoundSession {
 impl CompoundSession {
     /// Prepare exact component labels before any I/O, then preflight/open atomically
     /// at the logical level. Separate kernel nodes are not externally atomic.
+    ///
     /// # Errors
     ///
     /// Returns [`CompoundOpenError::UnsupportedAssociation`] for a `DummyHcd`
@@ -192,6 +193,7 @@ impl CompoundSession {
     /// labels. This permits a reviewed controller-specific lab namespace without
     /// losing exact component selection or logical creation metadata. All labels
     /// must be present and distinct before any provider is opened.
+    ///
     /// # Errors
     ///
     /// Returns [`CompoundOpenError::UnsupportedAssociation`] when a component is not
@@ -231,6 +233,7 @@ impl CompoundSession {
     }
 
     /// Preflight and open all components, rolling back partial opens.
+    ///
     /// # Errors
     ///
     /// Returns [`CompoundOpenError::InvalidComponentOrder`] for duplicate component
@@ -281,6 +284,7 @@ impl CompoundSession {
     }
 
     /// Send a complete frame set in deterministic component order.
+    ///
     /// # Errors
     ///
     /// Returns [`CompoundSessionError::Closed`] after close and
@@ -320,6 +324,7 @@ impl CompoundSession {
     /// Request IDs are scoped to a component. The caller owns request validation,
     /// bounded retry and deadline policy. This method preserves provider
     /// errors and never resends input snapshots or retries implicitly.
+    ///
     /// # Errors
     ///
     /// Returns [`CompoundSessionError::Closed`] after close,
@@ -360,6 +365,7 @@ impl CompoundSession {
     ///
     /// Records already delivered remain visible if a later read fails. The caller
     /// must complete or cancel requests under its protocol lifecycle policy.
+    ///
     /// # Errors
     ///
     /// Returns [`CompoundSessionError::Closed`] after close, or
