@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-#![allow(clippy::missing_errors_doc)]
 //! Compiled, controller-native implementations for the curated public API.
 //!
 //! Controller modules deliberately share transport helpers, not controller
@@ -39,7 +38,15 @@ pub use common::WorkerBridge;
 pub use dualsense::create_dualsense_usb_worker;
 pub use dualshock4::create_dualshock4_usb_worker;
 pub use xbox360::create_xbox360_usb_worker;
+#[allow(
+    clippy::missing_errors_doc,
+    reason = "Sony modules get # Errors docs after cleanup PRs #548-#550 merge"
+)]
 pub mod dualsense;
+#[allow(
+    clippy::missing_errors_doc,
+    reason = "Sony modules get # Errors docs after cleanup PRs #548-#550 merge"
+)]
 pub mod dualshock4;
 pub mod switch_pro;
 pub mod usb_personality;
@@ -116,6 +123,9 @@ impl BatteryLevel {
         self.0
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::ValueOutOfRange`] when `percent` exceeds 100.
     pub fn new(percent: u8) -> Result<Self, ControlError> {
         if percent > 100 {
             return Err(ControlError::ValueOutOfRange {

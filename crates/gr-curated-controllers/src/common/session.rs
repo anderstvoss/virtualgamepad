@@ -70,7 +70,15 @@ pub(crate) trait HidDriver:
 /// crate owns transport setup; curated controllers keep edit validation and
 /// typed output conversion. No socket or protocol type appears here.
 pub trait WorkerBridge<S>: Send {
+    /// # Errors
+    ///
+    /// Returns the [`ProviderError`] reported by the application worker, which
+    /// typically uses [`ProviderError::Write`] when it cannot submit `state`.
     fn update(&mut self, state: &S) -> Result<(), ProviderError>;
+    /// # Errors
+    ///
+    /// Returns the [`ProviderError`] reported by the worker read, typically
+    /// [`ProviderError::Read`] when the worker transport fails.
     fn output(&mut self) -> Result<Option<RawReverseEvent>, ProviderError>;
     fn diagnostics(&mut self) -> gr_realization_api::ProviderDiagnostics;
     /// Host object verified while establishing the worker attachment.
@@ -79,8 +87,16 @@ pub trait WorkerBridge<S>: Send {
     }
     /// Cumulative worker-side output loss, retained after closure.
     fn dropped_output_events(&self) -> u64;
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the worker's `close`, typically
+    /// [`ProviderError::Read`] when provider cleanup fails.
     fn close(&mut self) -> Result<(), ProviderError>;
     /// Refresh the latest validated snapshot independently of observations.
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the worker's refresh, typically
+    /// [`ProviderError::Read`] when the retained-output query fails.
     fn refresh_outputs(&mut self) -> Result<(), ProviderError> {
         Ok(())
     }

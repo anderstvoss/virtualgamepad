@@ -711,10 +711,17 @@ fn evdev_realization() -> NativeControllerRealization {
 pub struct SwitchProIdentity([u8; 6]);
 
 impl SwitchProIdentity {
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Open`] unless the address is a locally administered
+    /// unicast address.
     pub fn from_bytes(address: [u8; 6]) -> Result<Self, ProviderError> {
         common::validate_address(address, "Switch Pro").map(Self)
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Open`] when OS entropy cannot be read.
     pub fn generate() -> Result<Self, ProviderError> {
         common::creation_identity().map(Self)
     }
@@ -771,6 +778,10 @@ impl SwitchProController {
 
     /// Latest accepted host values and revision, retained after close. USB
     /// workers are unavailable: their lossy event channel has no recovery query.
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnavailableInRealization`] when the selected backend
+    /// retains no output state for this target.
     pub fn host_outputs(&self) -> Result<crate::retained::SwitchProOutputState, ControlError> {
         self.0.retained_outputs()
     }
@@ -788,6 +799,10 @@ impl SwitchProController {
         self.0.state().1.battery
     }
     /// Live caller battery metadata; updates the subsequent 0x30 and 0x21 prefixes.
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or a validation error from the
+    /// selected target.
     pub fn set_battery(&mut self, battery: SwitchProBattery) -> Result<(), ControlError> {
         self.0.update_state(|state| {
             state.1.battery = battery;
@@ -876,15 +891,29 @@ impl SwitchProController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or any error from the driver's
+    /// `apply_digital` and `validate_state`, including
+    /// [`ControlError::UnsupportedControl`] and
+    /// [`ControlError::UnavailableInRealization`].
     pub fn set_digital(&mut self, u: DigitalControlUpdate) -> Result<(), ControlError> {
         self.0.apply_digital(u)
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or a validation error such as
+    /// [`ControlError::UnsupportedControl`].
     pub fn set_native(&mut self, c: SwitchProControl, p: bool) -> Result<(), ControlError> {
         self.edit_inputs(|s| {
             s.set_native(c, p);
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or a validation error such as
+    /// [`ControlError::UnsupportedControl`].
     pub fn set_left_stick(
         &mut self,
         x: SwitchProAxis,
@@ -895,6 +924,10 @@ impl SwitchProController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or a validation error such as
+    /// [`ControlError::UnsupportedControl`].
     pub fn set_right_stick(
         &mut self,
         x: SwitchProAxis,
@@ -905,6 +938,11 @@ impl SwitchProController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close,
+    /// [`ControlError::UnavailableInRealization`] when the target is not UHID USB,
+    /// UHID Bluetooth or dummy HCD, or another validation error.
     pub fn set_motion(&mut self, m: SwitchProMotionSample) -> Result<(), ControlError> {
         let target = self.0.selection().target;
         self.edit_inputs(|state| {
@@ -915,6 +953,10 @@ impl SwitchProController {
     }
     /// Release inputs as one accepted edit; call `commit()` to deliver it.
     /// Preserves identity, battery metadata and host outputs. Changed inputs advance clocks.
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or a validation error from the
+    /// selected target.
     pub fn neutralize(&mut self) -> Result<(), ControlError> {
         self.0.neutralize()
     }
@@ -938,9 +980,17 @@ impl SwitchProController {
         }
         diagnostics
     }
+    /// # Errors
+    ///
+    /// Returns [`CommitError::Closed`] after close or [`CommitError::Backend`] when
+    /// the driver cannot encode the state or the target rejects the frame.
     pub fn commit(&mut self) -> Result<(), CommitError> {
         self.0.commit()
     }
+    /// # Errors
+    ///
+    /// Returns [`CommitError::Backend`] when the non-UHID state update fails, and any
+    /// error from [`commit`](Self::commit), including [`CommitError::Closed`].
     pub fn refresh_motion(&mut self) -> Result<(), CommitError> {
         if matches!(
             self.0.selection().target,
@@ -1001,6 +1051,9 @@ impl SwitchProController {
         ));
     }
     /// Compatibility alias for [`Self::service`]; this performs required protocol work.
+    /// # Errors
+    ///
+    /// Forwards any [`ProviderError`] from [`service`](Self::service).
     pub fn poll_output(
         &mut self,
         callback: &mut dyn FnMut(SwitchProOutputEvent),
@@ -1016,6 +1069,10 @@ impl SwitchProController {
     /// Required curated HID/evdev replies are processed before optional output
     /// callbacks. Callbacks must return promptly to permit the next service cycle.
     /// See the crate-level scheduling contract. No thread or executor is started.
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from protocol drain or reply submission;
+    /// state-activation errors are wrapped as [`ProviderError::Open`].
     pub fn service(
         &mut self,
         callback: &mut dyn FnMut(SwitchProOutputEvent),
@@ -1311,6 +1368,12 @@ impl SwitchProOptions {
 }
 
 /// Create an exact realization with fresh session state.
+/// # Errors
+///
+/// Returns [`ProviderError::Unsupported`] for an unknown target or an identity
+/// without source-backed representation, [`ProviderError::Preflight`] with
+/// `UnsupportedPlatform` off Linux, and [`ProviderError::Open`] from identity
+/// generation, session creation, initial state or the dummy-HCD commit.
 pub fn create_switch_pro(
     options: CreationOptions,
     family: SwitchProOptions,

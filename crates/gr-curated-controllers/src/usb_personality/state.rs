@@ -31,6 +31,13 @@ impl NativeState {
         }
     }
     /// Decode only the family compiled into the owning worker session.
+    /// # Errors
+    ///
+    /// Returns [`StateError::Malformed`] when `bytes` is longer than 128 bytes,
+    /// truncated, or has trailing bytes; [`StateError::Version`] for a version byte
+    /// other than 1; and [`StateError::Family`] when the family does not match
+    /// `expected_family` or is unknown. A family payload that fails its own domain
+    /// checks also returns [`StateError::Malformed`].
     pub fn decode(bytes: &[u8], expected_family: u8) -> Result<Self, StateError> {
         if bytes.len() > 128 {
             return Err(StateError::Malformed);
@@ -112,6 +119,9 @@ pub struct Transactions {
     state: NativeState,
 }
 impl Transactions {
+    /// # Errors
+    ///
+    /// Returns [`StateError::Malformed`] when `generation` is zero.
     pub fn new(generation: u64, state: NativeState) -> Result<Self, StateError> {
         if generation == 0 {
             return Err(StateError::Malformed);
@@ -127,6 +137,14 @@ impl Transactions {
     }
     /// Returns true only for a newly applied transaction. All rejection paths
     /// preserve both accepted state and sequence; acknowledgements echo sequence.
+    /// # Errors
+    ///
+    /// Returns [`StateError::Stale`] for a generation mismatch, a zero or
+    /// non-consecutive sequence, or a sequence below the accepted one;
+    /// [`StateError::ConflictingRetry`] when the last sequence is repeated with
+    /// different bytes. A new sequence returns any [`StateError`] from
+    /// [`NativeState::decode`], including [`StateError::Malformed`],
+    /// [`StateError::Version`] and [`StateError::Family`].
     pub fn apply(
         &mut self,
         generation: u64,
