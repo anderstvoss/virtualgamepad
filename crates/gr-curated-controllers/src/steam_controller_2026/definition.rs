@@ -243,7 +243,20 @@ impl TargetAwareControllerDriver for SteamController2026Definition {
     }
 }
 impl crate::common::HidDriver for SteamController2026Definition {
-    type HostCommand = std::convert::Infallible;
+    type HostCommand = super::SteamController2026HostCommand;
+
+    fn hid_journal_limits(&self) -> Option<crate::host_output::FamilyJournalLimits> {
+        self.haptic_streaming
+            .then_some(super::streaming::JOURNAL_LIMITS)
+    }
+
+    fn attach_journal(
+        protocol: &mut Self::Hid,
+        journal: crate::host_output::Journal<Self::HostCommand>,
+    ) {
+        protocol.journal = Some(journal);
+    }
+
     type Hid = super::codec::SteamHidProtocol;
 
     fn neutralize_state(state: &mut Self::State) {
@@ -286,7 +299,7 @@ impl ControllerFamily for SteamController2026Definition {
         FamilyOperation {
             name: "haptic_streaming",
             targets: WIRED_UHID,
-            detail: "Opt-in internal haptic PCM with a bounded compatibility FIFO.",
+            detail: "Opt-in internal haptic PCM with bounded protocol feedback and journal replay.",
         },
         FamilyOperation {
             name: "lizard_mode",

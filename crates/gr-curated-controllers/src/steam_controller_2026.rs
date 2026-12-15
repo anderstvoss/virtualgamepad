@@ -38,7 +38,10 @@ pub use controller::{
     create_steam_controller_2026,
 };
 pub(crate) use definition::SteamController2026Definition;
-pub use streaming::{SteamController2026StreamOutputs, SteamController2026StreamPacket};
+pub use streaming::{
+    SteamController2026HostCommand, SteamController2026Pcm, SteamController2026StreamOutputs,
+    SteamController2026StreamPacket,
+};
 
 /// Stable compiled family ID for the wired Steam family.
 pub use gr_controller_wire::registry::ids::STEAM_CONTROLLER_2026 as STEAM_CONTROLLER_2026_ID;

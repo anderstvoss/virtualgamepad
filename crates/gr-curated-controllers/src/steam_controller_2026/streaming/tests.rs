@@ -10,7 +10,7 @@ fn configure(operation: u8, target: u8) -> SteamController2026StreamPacket {
 
 #[test]
 fn captured_configurations_have_exact_feedback_and_do_not_accept_pad_8khz() {
-    let mut state = StreamState::new(true);
+    let mut state = StreamFeedback::new(true);
     for (operation, target, expected) in [
         (1, 2, vec![[0x44, 1, 2, 0, 0, 0], [0x44, 0, 2, 0, 0, 0]]),
         (1, 5, vec![[0x44, 4, 2, 0, 0, 0], [0x44, 3, 2, 0, 0, 0]]),
@@ -107,7 +107,7 @@ fn framing_preserves_pcm_bytes_and_rejects_unknown_modes_types_and_partial_sampl
 
 #[test]
 fn compat_fifo_drains_at_16k_bytes_per_second_and_stops_without_extra_state_changes() {
-    let mut state = StreamState::new(true);
+    let mut state = StreamFeedback::new(true);
     state.accept(&configure(2, 2), 0).unwrap();
     state.poll(0).unwrap();
     state.accept(&mono(0, 62), 0).unwrap();
@@ -134,7 +134,7 @@ fn compat_fifo_drains_at_16k_bytes_per_second_and_stops_without_extra_state_chan
 
 #[test]
 fn queue_capacity_and_feedback_backpressure_are_explicit_and_atomic() {
-    let mut state = StreamState::new(true);
+    let mut state = StreamFeedback::new(true);
     state.accept(&configure(2, 2), 0).unwrap();
     state.poll(0).unwrap();
     for _ in 0..100 {
@@ -161,7 +161,7 @@ fn queue_capacity_and_feedback_backpressure_are_explicit_and_atomic() {
 
 #[test]
 fn invalid_stereo_and_repeated_enable_never_partially_mutate_channels() {
-    let mut state = StreamState::new(true);
+    let mut state = StreamFeedback::new(true);
     let stereo = SteamController2026StreamPacket::Stereo {
         left: vec![1; 30],
         right: vec![2; 30],
