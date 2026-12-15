@@ -75,7 +75,7 @@ impl HostHidReport {
         decoder(self.report_id, payload)
     }
 
-    fn new(submission: HostHidSubmission, report: &Report) -> Self {
+    pub(crate) fn new(submission: HostHidSubmission, report: &Report) -> Self {
         Self {
             submission,
             report_type: report.kind,
@@ -163,6 +163,10 @@ pub enum HostOutputDiagnostic {
         report: HostHidReport,
         rejection: HostHidPartialRejection,
     },
+    /// Wired Steam 8-kHz pad-group configuration refused with status 0x10.
+    SteamPadStreamRejected {
+        report: HostHidReport,
+    },
     ForceFeedbackRejected(ForceFeedbackEvent),
     ForceFeedbackInvalidPlayback {
         effect_id: u16,
@@ -210,7 +214,8 @@ impl JournalPayload for HostOutputDiagnostic {
                     report: Some(report),
                     ..
                 }
-                | Self::HidPartRejected { report, .. } => report.wire.len(),
+                | Self::HidPartRejected { report, .. }
+                | Self::SteamPadStreamRejected { report } => report.wire.len(),
                 _ => 0,
             }
     }

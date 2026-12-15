@@ -348,6 +348,8 @@ impl SteamController2026Controller {
         self.session.drain(callback).inspect_err(|_| self.close())
     }
 
+    crate::host_output::journal_reads!(session, super::SteamController2026HostCommand);
+
     pub fn diagnostics(&mut self) -> ProviderDiagnostics {
         self.session.diagnostics()
     }
@@ -409,6 +411,120 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn stream_journal_survives_host_restart_and_controller_close() {
+        use crate::host_output::{HostOutputKind, HostOutputReadError, StreamCloseReason};
+        use gr_hid::Lifecycle;
+
+        let factory = Arc::new(Factory::default());
+        let options = SteamController2026Options::default().with_haptic_streaming(true);
+        let mut controller = create_wired(options.clone(), &factory);
+        let cursor = controller.host_output_cursor().unwrap();
+        let service = |controller: &mut SteamController2026Controller, event| {
+            factory.record.lock().unwrap().events.push_back(event);
+            controller.service(&mut |_| {}).unwrap();
+        };
+        let start = RawReverseEvent::HidLifecycle(Lifecycle::Start {
+            numbered_input: true,
+            numbered_output: true,
+            numbered_feature: true,
+        });
+        let write = |id, bytes| RawReverseEvent::HidOutput {
+            report_id: Some(id),
+            bytes,
+        };
+        service(&mut controller, start.clone());
+        service(&mut controller, write(0x86, vec![2, 2, 0]));
+        service(&mut controller, write(0x87, vec![0, 1, 2]));
+        assert_eq!(
+            controller.host_outputs().unwrap().streaming.received_bytes[0],
+            2
+        );
+
+        service(
+            &mut controller,
+            RawReverseEvent::HidLifecycle(Lifecycle::Stop),
+        );
+        service(&mut controller, start);
+        let outputs = controller.host_outputs().unwrap();
+        assert_eq!(outputs.streaming.configured, [false; 4]);
+        assert_eq!(outputs.streaming.buffered_bytes, [0; 4]);
+
+        service(&mut controller, write(0x86, vec![2, 2, 0]));
+        service(&mut controller, write(0x87, vec![0, 1, 2]));
+        let before = controller.read_host_output(cursor, 64).unwrap();
+        assert_eq!(before.counters.accepted_commands, 4);
+        assert!(before.terminal.is_none());
+        assert!(
+            before
+                .records
+                .iter()
+                .all(|entry| entry.position.epoch == cursor.epoch)
+        );
+        assert!(before.records.iter().any(|entry| matches!(
+            entry.kind,
+            HostOutputKind::Diagnostic(crate::host_output::HostOutputDiagnostic::HidLifecycle(
+                Lifecycle::Stop
+            ))
+        )));
+
+        controller.close();
+        controller.close();
+        let after = controller.read_host_output(cursor, 64).unwrap();
+        assert_eq!(after.records, before.records);
+        assert_eq!(
+            after.terminal.unwrap().reason,
+            StreamCloseReason::OrderlyClose
+        );
+        assert_eq!(factory.record.lock().unwrap().destroys, 1);
+        assert!(
+            controller
+                .service(&mut |_| panic!("closed callback"))
+                .is_err()
+        );
+
+        let mut recreated = create_wired(options, &Arc::new(Factory::default()));
+        assert!(matches!(
+            recreated.read_host_output(cursor, 1),
+            Err(HostOutputReadError::EpochMismatch { .. })
+        ));
+        assert_eq!(recreated.host_output_cursor().unwrap().next_sequence, 1);
+        recreated.close();
+    }
+
+    #[test]
+    fn stream_journal_requires_opt_in_and_wired_uhid() {
+        use crate::common::session_tests::input_validation_session;
+        use crate::host_output::HostOutputReadError;
+        let factory = Arc::new(Factory::default());
+        let mut controller = create_wired(SteamController2026Options::default(), &factory);
+        assert_eq!(
+            controller.host_output_cursor(),
+            Err(HostOutputReadError::Unsupported(
+                RealizationTarget::LINUX_UHID_USB
+            ))
+        );
+        controller.close();
+
+        for target in [
+            RealizationTarget::LINUX_UINPUT,
+            RealizationTarget::LINUX_USBIP_USB_AUDIO,
+        ] {
+            let session = input_validation_session(
+                SteamController2026Definition::new(
+                    "VGP-FAKE".into(),
+                    &SteamController2026Options::default().with_haptic_streaming(true),
+                ),
+                target,
+                [true; 3],
+            );
+            assert_eq!(
+                session.host_output_cursor(),
+                Err(HostOutputReadError::Unsupported(target))
+            );
+        }
     }
 
     #[test]

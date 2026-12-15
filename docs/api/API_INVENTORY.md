@@ -1032,7 +1032,7 @@ impl<C> UnwindSafe for HostOutputCommand<C>where C: UnwindSafe,
 Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
 
 ```rust
-#[non_exhaustive]pub enum HostOutputDiagnostic { HidLifecycle(Lifecycle), HidRejected { submission: HostHidSubmission, report_type: ReportType, report_id: Option<u8>, wire_len: usize, report: Option<HostHidReport>, error: ReplyError, }, HidPartRejected { report: HostHidReport, rejection: HostHidPartialRejection, }, ForceFeedbackRejected(ForceFeedbackEvent), ForceFeedbackInvalidPlayback { effect_id: u16, value: i32, }, }
+#[non_exhaustive]pub enum HostOutputDiagnostic { HidLifecycle(Lifecycle), HidRejected { submission: HostHidSubmission, report_type: ReportType, report_id: Option<u8>, wire_len: usize, report: Option<HostHidReport>, error: ReplyError, }, HidPartRejected { report: HostHidReport, rejection: HostHidPartialRejection, }, SteamPadStreamRejected { report: HostHidReport, }, ForceFeedbackRejected(ForceFeedbackEvent), ForceFeedbackInvalidPlayback { effect_id: u16, value: i32, }, }
 ```
 
 Trait implementations:
@@ -1365,7 +1365,7 @@ impl UnwindSafe for SteamController2026Button
 Owner/source: `../src/gr_curated_controllers/steam_controller_2026/codec.rs.html`
 
 ```rust
-#[non_exhaustive]pub enum SteamController2026Haptic { Stream(Box<SteamController2026StreamPacket>), Rumble { kind: u8, intensity: u16, left_speed: u16, left_gain: u8, right_speed: u16, right_gain: u8, }, Pulse { side: u8, on_us: u16, off_us: u16, count: u16, }, Command { side: u8, command: u8, gain_db: i8, }, Lfo { side: u8, gain_db: i8, frequency: u16, duration_ms: u16, lfo_frequency: u16, depth: u8, }, Sweep { side: u8, gain_db: i8, duration_ms: u16, start: u16, end: u16, }, Script { side: u8, script: u8, gain_db: i8, }, }
+#[non_exhaustive]pub enum SteamController2026Haptic { Rumble { kind: u8, intensity: u16, left_speed: u16, left_gain: u8, right_speed: u16, right_gain: u8, }, Pulse { side: u8, on_us: u16, off_us: u16, count: u16, }, Command { side: u8, command: u8, gain_db: i8, }, Lfo { side: u8, gain_db: i8, frequency: u16, duration_ms: u16, lfo_frequency: u16, depth: u8, }, Sweep { side: u8, gain_db: i8, duration_ms: u16, start: u16, end: u16, }, Script { side: u8, script: u8, gain_db: i8, }, }
 ```
 
 Trait implementations:
@@ -1513,6 +1513,31 @@ impl Sync for SwitchProControl
 impl Unpin for SwitchProControl
 impl UnsafeUnpin for SwitchProControl
 impl UnwindSafe for SwitchProControl
+```
+
+### `SteamController2026HostCommand`
+
+Owner/source: `../src/gr_curated_controllers/steam_controller_2026/streaming.rs.html`
+
+```rust
+#[non_exhaustive]pub enum SteamController2026HostCommand { Configure { operation: u8, group: u8, mode: u8, }, Mono { target: u8, pcm: SteamController2026Pcm, }, Stereo { left: SteamController2026Pcm, right: SteamController2026Pcm, }, MidiLfo { side: u8, gain_db: i8, frequency: u16, duration_ms: u16, lfo_frequency: u16, depth: u8, }, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for SteamController2026HostCommand
+impl Debug for SteamController2026HostCommand
+impl PartialEq for SteamController2026HostCommand
+impl Eq for SteamController2026HostCommand
+impl StructuralPartialEq for SteamController2026HostCommand
+impl Freeze for SteamController2026HostCommand
+impl RefUnwindSafe for SteamController2026HostCommand
+impl Send for SteamController2026HostCommand
+impl Sync for SteamController2026HostCommand
+impl Unpin for SteamController2026HostCommand
+impl UnsafeUnpin for SteamController2026HostCommand
+impl UnwindSafe for SteamController2026HostCommand
 ```
 
 ### `SwitchProHostCommand`
@@ -4174,6 +4199,8 @@ pub fn inputs(&self) -> &SteamController2026Inputs
 pub fn status(&self) -> SteamController2026Status
 pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut SteamController2026Inputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>
 pub fn host_outputs(&self) -> Result<SteamController2026Outputs, ControlError>
+pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>
+pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<SteamController2026HostCommand>, HostOutputReadError>
 pub fn surface(&self) -> &'static ControllerSurface
 pub fn wants_write(&self) -> bool
 pub fn next_service_in(&self) -> Option<Duration>
@@ -4322,6 +4349,32 @@ impl UnsafeUnpin for SteamController2026Outputs
 impl UnwindSafe for SteamController2026Outputs
 ```
 
+### `SteamController2026Pcm`
+
+Owner/source: `../src/gr_curated_controllers/steam_controller_2026/streaming.rs.html`
+
+```rust
+pub struct SteamController2026Pcm { /* private fields */ }
+pub fn samples(&self) -> &[i16]
+```
+
+Trait implementations:
+
+```rust
+impl Clone for SteamController2026Pcm
+impl Debug for SteamController2026Pcm
+impl PartialEq for SteamController2026Pcm
+impl Eq for SteamController2026Pcm
+impl StructuralPartialEq for SteamController2026Pcm
+impl Freeze for SteamController2026Pcm
+impl RefUnwindSafe for SteamController2026Pcm
+impl Send for SteamController2026Pcm
+impl Sync for SteamController2026Pcm
+impl Unpin for SteamController2026Pcm
+impl UnsafeUnpin for SteamController2026Pcm
+impl UnwindSafe for SteamController2026Pcm
+```
+
 ### `SteamController2026Status`
 
 Owner/source: `../src/gr_curated_controllers/steam_controller_2026.rs.html`
@@ -4361,7 +4414,7 @@ impl UnwindSafe for SteamController2026Status
 Owner/source: `../src/gr_curated_controllers/steam_controller_2026/streaming.rs.html`
 
 ```rust
-#[non_exhaustive]pub struct SteamController2026StreamOutputs { pub enabled: bool, pub configured: [bool; 4], pub buffered_bytes: [u16; 4], pub received_bytes: [u64; 4], pub overrun_bytes: [u64; 4], pub last_packet: Option<SteamController2026StreamPacket>, }
+#[non_exhaustive]pub struct SteamController2026StreamOutputs { pub enabled: bool, pub configured: [bool; 4], pub buffered_bytes: [u16; 4], pub received_bytes: [u64; 4], pub overrun_bytes: [u64; 4], }
 ```
 
 Trait implementations:

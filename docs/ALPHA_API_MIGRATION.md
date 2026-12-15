@@ -92,9 +92,43 @@ entries. None of the capacities can be configured by callers.
 USB/IP returns `HostOutputReadError::Unsupported` because the worker supports
 retained snapshots without ordered replay. The legacy dummy-hcd gadget also
 returns `Unsupported` because its reverse events lack controller-owned
-acceptance. The journal adds no worker operation or IPC field. Steam remains
-scheduled for V2b. See [ADR-0024](adr/ADR-0024-host-output-stream.md) and the
-[mixed-report decision](https://github.com/anderstvoss/virtualgamepad/issues/344#issuecomment-7180108481).
+acceptance. The journal adds no worker operation or IPC field.
+[ADR-0024](adr/ADR-0024-host-output-stream.md), [mixed-report decision](https://github.com/anderstvoss/virtualgamepad/issues/344#issuecomment-7180108481).
+
+## Alpha 2 VG-2 V2b — Steam Controller 2026 haptic journal
+
+The root and curated `SteamController2026Controller` handles add
+`host_output_cursor()` and `read_host_output(cursor, max_batch)` with the same
+signatures as V2a, using `HostOutputRead<SteamController2026HostCommand>`.
+Replay is available on wired UHID with `haptic_streaming` enabled.
+The read methods return `HostOutputReadError::Unsupported` when the option is
+off or the realization is uinput or USB/IP. Uinput still has no HID PCM channel,
+and Steam USB/IP creation remains unsupported.
+
+The root and Steam supporting module export `SteamController2026HostCommand`
+(`Configure`, `Mono`, `Stereo`, and `MidiLfo`) and `SteamController2026Pcm`
+(`samples() -> &[i16]`). The existing `HostHidReport::wire()` supplies the whole
+accepted write, including report ID and any padding. PCM exposes only meaningful
+8-kHz signed 16-bit samples. Identical and short writes occupy distinct ordered
+positions. Mode-0 pad-group configure reports
+`HostOutputDiagnostic::SteamPadStreamRejected { report }` for status `0x10`.
+Malformed and unconfigured writes use `HidRejected`. Scheduled `0x44` feedback
+continues on the HID path. Receipt of a journal record does not establish
+actuator output.
+
+| Family | Records | Payload bytes | Max record bytes | Max read batch | Basis |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Steam Controller 2026 | 256 | 65,536 | 256 | 64 | A 64-byte wire packet plus inline decoded stereo samples and HID metadata fits in 256 bytes. The payload budget can hold all 256 slots even at that charge. The ring spans many 4-ms feedback polls of writes, and each read copies at most a quarter of the ring. |
+
+Remove `SteamController2026StreamOutputs::last_packet` and
+`SteamController2026Haptic::Stream`. Move PCM consumers to the journal:
+`service()` no longer emits raw `0x87` or `0x88` observations. Existing
+configuration and other native observations, retained non-PCM haptics, and
+stream buffer/received/overrun counters remain available. The pure
+`SteamController2026StreamPacket::from_output()` decoder still accepts
+caller-supplied bytes. The bounded feedback model tracks buffer occupancy and
+pending status reports without storing PCM. Overrun counts bytes beyond that
+model's buffer capacity. A journal gap describes missing replay positions.
 
 ## Alpha 2: descriptive realization levels (#408)
 
@@ -303,8 +337,7 @@ target, mode }` (u8 fields), `Mono { target: u8, data: Vec<u8> }` and
 Retained stream fields are `enabled: bool`, `configured: [bool; 4]`,
 `buffered_bytes: [u16; 4]`, `received_bytes: [u64; 4]`,
 `overrun_bytes: [u64; 4]` and `last_packet: Option<SteamController2026StreamPacket>`.
-These compatibility payload paths remain until the separately scoped typed
-stream migration under ADR-0024; step e does not implement that migration.
+VG-2 V2b removes these compatibility payload paths as described above.
 
 ### #308 · Steam retained LED intent (`f7fec82`)
 

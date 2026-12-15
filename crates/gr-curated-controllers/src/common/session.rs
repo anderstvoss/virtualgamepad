@@ -19,6 +19,9 @@ pub(crate) trait HidDriver:
     type Hid: Protocol<State = Self::State, Output = RawReverseEvent> + Send;
     type HostCommand: Clone + Send;
     const JOURNAL_LIMITS: Option<FamilyJournalLimits> = None;
+    fn hid_journal_limits(&self) -> Option<FamilyJournalLimits> {
+        Self::JOURNAL_LIMITS
+    }
     fn attach_journal(_: &mut Self::Hid, _: Journal<Self::HostCommand>) {}
     const RETRY_NATIVE_REPLIES: bool = true;
     fn neutralize_state(state: &mut Self::State);
@@ -203,7 +206,7 @@ impl<D: HidDriver> ControllerSession<D> {
             Some(identity) => identity,
             None => driver.hid_identity()?,
         };
-        let journal = D::JOURNAL_LIMITS.map(Journal::new).transpose()?;
+        let journal = driver.hid_journal_limits().map(Journal::new).transpose()?;
         let mut protocol =
             driver.hid_protocol_for_target(request.session, identity, selection.target);
         if let Some(journal) = &journal {
@@ -232,7 +235,9 @@ impl<D: HidDriver> ControllerSession<D> {
         identity: [u8; 6],
         target: gr_realization_api::RealizationTarget,
     ) -> Self {
-        let journal = D::JOURNAL_LIMITS.map(|limits| Journal::new(limits).unwrap());
+        let journal = driver
+            .hid_journal_limits()
+            .map(|limits| Journal::new(limits).unwrap());
         if let Some(journal) = &journal {
             runtime
                 .update_protocol(|protocol| {
