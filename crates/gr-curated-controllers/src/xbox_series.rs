@@ -19,11 +19,21 @@ pub struct XboxSeriesIdentity([u8; 6]);
 
 impl XboxSeriesIdentity {
     /// Generate a fresh synthetic identity using OS entropy, without opening a provider.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`gr_realization_api::ProviderError::Open`] when OS entropy cannot be
+    /// read.
     pub fn generate() -> Result<Self, gr_realization_api::ProviderError> {
         crate::common::creation_identity().map(Self)
     }
 
     /// Restore a locally administered unicast identity from caller storage.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`gr_realization_api::ProviderError::Open`] unless the address is a
+    /// locally administered unicast address.
     pub fn from_bytes(bytes: [u8; 6]) -> Result<Self, gr_realization_api::ProviderError> {
         crate::common::validate_address(bytes, "Xbox Series").map(Self)
     }
@@ -88,6 +98,9 @@ pub struct XboxSeriesTrigger(u16);
 impl XboxSeriesTrigger {
     pub(crate) const MAXIMUM: u16 = 1023;
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::ValueOutOfRange`] when `raw` exceeds 1023.
     pub fn new(raw: u16) -> Result<Self, ControlError> {
         if raw > Self::MAXIMUM {
             return Err(ControlError::ValueOutOfRange {
@@ -171,6 +184,11 @@ impl XboxSeriesInputs {
     }
 
     /// Update both trigger positions atomically after validating both values.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::ValueOutOfRange`] when either trigger exceeds 1023.
+    /// Neither value is installed when validation fails.
     pub fn set_triggers(&mut self, left: u16, right: u16) -> Result<(), ControlError> {
         self.triggers = [
             XboxSeriesTrigger::new(left)?,

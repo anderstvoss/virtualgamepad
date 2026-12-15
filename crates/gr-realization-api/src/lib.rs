@@ -751,23 +751,38 @@ impl<T: Extend<ProviderReverseEvent>> ProviderReverseEventSink for T {
         self.extend(std::iter::once(event));
     }
 }
-#[allow(clippy::missing_errors_doc)]
 pub trait NativeProviderSession: Send {
     /// Observed host object, when the provider can query it. Never inferred from a name.
     /// Validity is limited to this open session; callers must verify ancestry/labels.
     fn host_path(&self) -> Option<String> {
         None
     }
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the provider write: implementations report
+    /// [`ProviderError::Closed`] after close, [`ProviderError::Write`] for transport
+    /// failure, [`ProviderError::Unsupported`] for a frame the realization cannot
+    /// carry, and [`ProviderError::WouldBlock`] for retryable backpressure.
     fn send(&mut self, frame: ProviderFrame) -> Result<(), ProviderError>;
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the provider read, including
+    /// [`ProviderError::Closed`] after close, [`ProviderError::Read`] on transport
+    /// failure, and [`ProviderError::WouldBlock`] when no event is ready. When
+    /// delivery fails, events already pushed remain delivered.
     fn drain_reverse_events(
         &mut self,
         out: &mut dyn ProviderReverseEventSink,
     ) -> Result<(), ProviderError>;
     fn readiness(&self) -> EventReadiness;
     fn diagnostics(&self) -> ProviderDiagnostics;
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from provider teardown, typically
+    /// [`ProviderError::Write`] when the destroy request cannot be written. Closing
+    /// an already closed session returns `Ok`.
     fn close(&mut self) -> Result<(), ProviderError>;
 }
-#[allow(clippy::missing_errors_doc)]
 pub trait NativeProviderFactory: Send + Sync {
     fn capabilities(&self) -> ProviderCapabilities;
     /// Check host prerequisites for one complete prepared request.
@@ -777,6 +792,12 @@ pub trait NativeProviderFactory: Send + Sync {
     /// Returns [`ProviderPreflightError`] when the selected host facility is
     /// absent or inaccessible to the current process.
     fn preflight(&self, request: &ProviderOpenRequest) -> Result<(), ProviderPreflightError>;
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from opening: [`ProviderError::Unsupported`] for
+    /// a realization the provider cannot represent, [`ProviderError::Open`] for host
+    /// setup failure, or [`ProviderError::Preflight`] when prerequisite validation is
+    /// repeated here.
     fn open(
         &self,
         request: ProviderOpenRequest,

@@ -11,6 +11,10 @@ pub struct WiiEepromImage {
     calibration: super::WiiExtensionCalibration,
 }
 impl WiiEepromImage {
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when `bytes` exceeds the
+    /// source-backed 16-bit address window.
     pub fn import(bytes: Vec<u8>) -> Result<Self, ControlError> {
         // The compatibility source routes EEPROM through a 16-bit address.
         // Do not freeze the unverified0x1700 hypothesis into a physical map.

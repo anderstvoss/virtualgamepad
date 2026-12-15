@@ -418,7 +418,18 @@ impl InputTopology {
         typed_inputs: &[],
     };
 
-    #[allow(clippy::missing_errors_doc)]
+    /// # Errors
+    ///
+    /// Returns [`InputTopologyError::EmptyIdentifier`] for an empty control ID and
+    /// [`InputTopologyError::DuplicateIdentifier`] for an ID repeated across any
+    /// control list. A face-button cluster returns
+    /// [`InputTopologyError::InvalidPlacement`] for a negative placement and
+    /// [`InputTopologyError::DuplicatePlacement`] for two buttons sharing one
+    /// placement. Ranges that fail their minimum/maximum/neutral invariants return
+    /// [`InputTopologyError::InvalidAxisRange`], zero-sized touchpads return
+    /// [`InputTopologyError::InvalidTouchpad`], motion inputs with a zero scaling
+    /// denominator return [`InputTopologyError::InvalidScale`], and typed inputs
+    /// return [`InputTopologyError::InvalidTypedInput`].
     pub fn validate(&self) -> Result<(), InputTopologyError> {
         let mut ids = Vec::new();
         let mut add_id = |id: InputControlId| {
@@ -880,21 +891,39 @@ impl PreparedRealization {
         self.entry
     }
 }
-#[allow(clippy::missing_errors_doc)]
 pub trait TargetAwareControllerDriver: RealizationControllerDefinition {
     type State: Clone + Send + 'static;
     type Frame: Send + 'static;
     fn neutral_state(&self) -> Self::State;
+    /// # Errors
+    ///
+    /// Returns a [`ControlError`] when the family cannot apply the update, such as
+    /// [`ControlError::UnsupportedControl`] for a control it does not model,
+    /// [`ControlError::ValueOutOfRange`] for a value outside its native domain, or
+    /// [`ControlError::UnavailableInRealization`] for a feature absent from the
+    /// selected target. Closed sessions are rejected before the driver is called.
     fn apply_digital(
         &self,
         state: &mut Self::State,
         update: DigitalControlUpdate,
     ) -> Result<(), ControlError>;
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnavailableInRealization`] when the state uses a
+    /// feature the selected target cannot represent, or another [`ControlError`]
+    /// such as [`ControlError::UnsupportedControl`] for invalid native values and
+    /// [`ControlError::ValueOutOfRange`] for a field outside its documented domain.
     fn validate_state(
         &self,
         selection: RealizationSelection,
         state: &Self::State,
     ) -> Result<(), ControlError>;
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnavailableInRealization`] or
+    /// [`ControlError::UnsupportedControl`] when the validated state cannot be
+    /// encoded for the selected target. The runtime maps any error here to
+    /// `CommitError::Backend`.
     fn encode(
         &self,
         selection: RealizationSelection,
@@ -928,7 +957,12 @@ pub enum ManifestError {
         driver_controller: ControllerId,
     },
 }
-#[allow(clippy::missing_errors_doc)]
+/// # Errors
+///
+/// Returns [`ManifestError::Empty`] when the definition declares no realizations,
+/// [`ManifestError::InvalidAudioSidecar`] for an invalid audio sidecar,
+/// [`ManifestError::DuplicateTarget`] when two entries share a target, and
+/// [`ManifestError::UnsupportedTarget`] when `target` is not declared.
 pub fn prepare_realization(
     definition: &dyn RealizationControllerDefinition,
     target: RealizationTarget,
