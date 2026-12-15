@@ -1,5 +1,5 @@
 //! Bounded typed callback and reply primitives for controller packages.
-#![allow(clippy::missing_errors_doc, clippy::needless_pass_by_value)]
+#![allow(clippy::needless_pass_by_value)]
 
 use std::{
     marker::PhantomData,
@@ -63,6 +63,11 @@ impl<E: Send + 'static> ReverseSubscription<E> {
             worker: Mutex::new(Some(worker)),
         }
     }
+    /// # Errors
+    ///
+    /// Returns [`SubscriptionError::Closed`] after [`close`](Self::close) or when the
+    /// worker disconnected, and [`SubscriptionError::Full`] when the bounded queue is
+    /// full; `Full` increments the dropped counter.
     pub fn publish(&self, event: E) -> Result<(), SubscriptionError> {
         if self.state.closed.load(Ordering::Acquire) {
             return Err(SubscriptionError::Closed);
@@ -156,6 +161,11 @@ impl<R> ReplyToken<R> {
     pub const fn id(&self) -> u64 {
         self.id
     }
+    /// # Errors
+    ///
+    /// Returns [`ReplyError::AlreadyReplied`] when this token was used before,
+    /// [`ReplyError::Full`] when the reply queue is full, and [`ReplyError::Closed`]
+    /// when the inbox or worker has been dropped.
     pub fn reply(self, reply: R) -> Result<(), ReplyError> {
         if self.used.swap(true, Ordering::AcqRel) {
             return Err(ReplyError::AlreadyReplied);

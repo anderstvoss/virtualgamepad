@@ -17,9 +17,13 @@ pub use reverse_delivery::{
     CallbackDiagnostics, ReplyError, ReplyInbox, ReplyToken, ReverseSubscription, SubscriptionError,
 };
 
-#[allow(clippy::missing_errors_doc)]
 pub trait FrameSink: Send {
     type Frame: Send + 'static;
+    /// # Errors
+    ///
+    /// Returns any [`CommitError`] reported by the sink. Implementations use
+    /// [`CommitError::Backend`] when the target rejects a frame and
+    /// [`CommitError::Closed`] after the sink has shut down.
     fn send(&mut self, frame: Self::Frame) -> Result<(), CommitError>;
 }
 pub struct ControllerRuntime<D: TargetAwareControllerDriver, S: FrameSink<Frame = D::Frame>> {
@@ -30,8 +34,11 @@ pub struct ControllerRuntime<D: TargetAwareControllerDriver, S: FrameSink<Frame 
     dirty: bool,
     closed: bool,
 }
-#[allow(clippy::missing_errors_doc)]
 impl<D: TargetAwareControllerDriver, S: FrameSink<Frame = D::Frame>> ControllerRuntime<D, S> {
+    /// # Errors
+    ///
+    /// Returns [`ManifestError::ControllerMismatch`] when `prepared` belongs to a
+    /// different controller than `driver`.
     pub fn new(driver: D, sink: S, prepared: PreparedRealization) -> Result<Self, ManifestError> {
         if prepared.selection().controller != driver.controller_id() {
             return Err(ManifestError::ControllerMismatch {
@@ -49,6 +56,11 @@ impl<D: TargetAwareControllerDriver, S: FrameSink<Frame = D::Frame>> ControllerR
             closed: false,
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after [`close`](Self::close). Otherwise
+    /// forwards any [`ControlError`] from the driver's `apply_digital` (for example
+    /// [`ControlError::UnsupportedControl`]) or `validate_state`.
     pub fn apply_digital(&mut self, update: DigitalControlUpdate) -> Result<(), ControlError> {
         if self.closed {
             return Err(ControlError::Closed);
@@ -61,6 +73,11 @@ impl<D: TargetAwareControllerDriver, S: FrameSink<Frame = D::Frame>> ControllerR
         self.dirty = true;
         Ok(())
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after [`close`](Self::close), the error
+    /// returned by `update`, or any [`ControlError`] from the driver's
+    /// `validate_state` (for example [`ControlError::UnavailableInRealization`]).
     pub fn update_state<F>(&mut self, update: F) -> Result<(), ControlError>
     where
         F: FnOnce(&mut D::State) -> Result<(), ControlError>,
@@ -78,6 +95,11 @@ impl<D: TargetAwareControllerDriver, S: FrameSink<Frame = D::Frame>> ControllerR
     }
     /// Edit one isolated candidate, validate it, derive transitions, and install
     /// only a changed state. Existing dirty work survives an unchanged edit.
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after [`close`](Self::close), the error
+    /// returned by `edit`, or any [`ControlError`] from the driver's `validate_state`
+    /// (for example [`ControlError::UnsupportedControl`]).
     pub fn edit_state(
         &mut self,
         edit: impl FnOnce(&D, &D::State, &mut D::State) -> Result<(), ControlError>,
@@ -100,6 +122,11 @@ impl<D: TargetAwareControllerDriver, S: FrameSink<Frame = D::Frame>> ControllerR
         }
         Ok(())
     }
+    /// # Errors
+    ///
+    /// Returns [`CommitError::Closed`] after [`close`](Self::close),
+    /// [`CommitError::Backend`] when the driver cannot encode the current state, or
+    /// any [`CommitError`] from the sink's `send`.
     pub fn commit(&mut self) -> Result<(), CommitError> {
         if self.closed {
             return Err(CommitError::Closed);
