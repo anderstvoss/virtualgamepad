@@ -1071,8 +1071,9 @@ impl SwitchProController {
     /// See the crate-level scheduling contract. No thread or executor is started.
     /// # Errors
     ///
-    /// Returns any [`ProviderError`] from protocol drain or reply submission;
-    /// state-activation errors are wrapped as [`ProviderError::Open`].
+    /// Returns any [`ProviderError`] from protocol drain or reply submission,
+    /// including [`ProviderError::Unsupported`] for a frame dummy HCD cannot
+    /// encode; state-activation errors are wrapped as [`ProviderError::Open`].
     pub fn service(
         &mut self,
         callback: &mut dyn FnMut(SwitchProOutputEvent),
@@ -1370,8 +1371,8 @@ impl SwitchProOptions {
 /// Create an exact realization with fresh session state.
 /// # Errors
 ///
-/// Returns [`ProviderError::Unsupported`] for an unknown target or an identity
-/// without source-backed representation, [`ProviderError::Preflight`] with
+/// Returns [`ProviderError::Unsupported`] for an unknown target or a
+/// realization the manifest cannot prepare, [`ProviderError::Preflight`] with
 /// `UnsupportedPlatform` off Linux, and [`ProviderError::Open`] from identity
 /// generation, session creation, initial state or the dummy-HCD commit.
 pub fn create_switch_pro(

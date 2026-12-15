@@ -21,9 +21,10 @@ pub trait FrameSink: Send {
     type Frame: Send + 'static;
     /// # Errors
     ///
-    /// Returns any [`CommitError`] reported by the sink. Implementations use
-    /// [`CommitError::Backend`] when the target rejects a frame and
-    /// [`CommitError::Closed`] after the sink has shut down.
+    /// Returns any [`CommitError`] reported by the sink. The sink decides whether
+    /// a failure is [`CommitError::Backend`] or [`CommitError::Closed`]; the
+    /// in-tree provider sink reports every provider write failure as
+    /// [`CommitError::Backend`].
     fn send(&mut self, frame: Self::Frame) -> Result<(), CommitError>;
 }
 pub struct ControllerRuntime<D: TargetAwareControllerDriver, S: FrameSink<Frame = D::Frame>> {
