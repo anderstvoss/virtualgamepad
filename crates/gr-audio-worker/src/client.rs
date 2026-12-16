@@ -21,6 +21,14 @@ impl Control {
     pub const fn is_closed(&self) -> bool {
         self.closed
     }
+    /// Create a control client over `socket` for a nonzero `generation` and
+    /// controller `family` (`1..=3`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::InvalidInput`] when `generation` is zero or `family`
+    /// is outside `1..=3`, or passes through the [`io::Error`] from
+    /// [`UnixStream::set_write_timeout`] when configuring the socket.
     pub fn new(socket: UnixStream, generation: u64, family: u8) -> io::Result<Self> {
         if generation == 0 || !(1..=3).contains(&family) {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -87,6 +95,19 @@ impl Control {
         let (tag, body) = read_startup_frame(&self.socket, Duration::from_millis(20)).ok()?;
         worker_failure(self.generation, tag, &body)
     }
+    /// Send a native-state update for the controller family this client serves.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::InvalidInput`] when `state` does not decode as this
+    /// client's family; [`io::ErrorKind::Other`] when the transaction sequence is
+    /// exhausted, the worker rejects or reports failure for the state, the
+    /// acknowledgement is malformed, or a terminal cause is retained; otherwise
+    /// passes through the `exchange` errors: [`io::ErrorKind::BrokenPipe`] after
+    /// terminal close without a retained cause, or framing/socket failures such as
+    /// [`io::ErrorKind::TimedOut`], [`io::ErrorKind::WouldBlock`],
+    /// [`io::ErrorKind::UnexpectedEof`] and [`io::ErrorKind::InvalidData`] from
+    /// `write_message` and `read_startup_frame`.
     pub fn update(&mut self, state: &NativeState) -> io::Result<()> {
         let bytes = state.encode();
         if NativeState::decode(&bytes, self.family).is_err() {
@@ -111,6 +132,17 @@ impl Control {
         self.sequence = sequence;
         Ok(())
     }
+    /// Poll one retained host output event from the worker.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::Other`] and closes the control when the reply is
+    /// neither `[0]` nor a `[1, report, ..]` HID output with at most 240 payload
+    /// bytes, or when the worker reports failure, a stale acknowledgement or a
+    /// retained terminal cause; returns [`io::ErrorKind::BrokenPipe`] after close
+    /// without a retained cause. Framing and socket failures surface as
+    /// [`io::ErrorKind::TimedOut`], [`io::ErrorKind::WouldBlock`],
+    /// [`io::ErrorKind::UnexpectedEof`], [`io::ErrorKind::InvalidData`] or OS I/O.
     pub fn output(&mut self) -> io::Result<Option<RawReverseEvent>> {
         let response = self.exchange(2, &[])?;
         match response.as_slice() {
@@ -122,6 +154,17 @@ impl Control {
             _ => self.invalid("invalid worker output"),
         }
     }
+    /// Read the nine retained worker diagnostics counters.
+    ///
+    /// A closed control returns the cached counters without I/O.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::Other`] when an open control receives a reply that
+    /// is not 72 bytes, reports a worker failure or stale acknowledgement; a
+    /// malformed reply closes the control. Framing and socket failures surface as
+    /// [`io::ErrorKind::TimedOut`], [`io::ErrorKind::WouldBlock`],
+    /// [`io::ErrorKind::UnexpectedEof`], [`io::ErrorKind::InvalidData`] or OS I/O.
     pub fn diagnostics(&mut self) -> io::Result<[u64; 9]> {
         if self.closed {
             return Ok(self.retained);
@@ -136,6 +179,15 @@ impl Control {
         Ok(self.retained)
     }
     /// Consumed queue frames, independent of completed USB transfer counters.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::Other`] when the reply is not 8 bytes, the exchange
+    /// reports a worker failure or stale acknowledgement, or a terminal error is
+    /// retained; [`io::ErrorKind::BrokenPipe`] after close without a retained cause.
+    /// Exchange framing and socket failures surface as [`io::ErrorKind::TimedOut`],
+    /// [`io::ErrorKind::WouldBlock`], [`io::ErrorKind::UnexpectedEof`] and
+    /// [`io::ErrorKind::InvalidData`], or OS I/O.
     pub fn microphone_consumed_frames(&mut self) -> io::Result<u64> {
         let response = self.exchange(5, &[])?;
         if response.len() != 8 {
@@ -147,6 +199,15 @@ impl Control {
     }
     /// Host media-frame progress and underrun count in one bounded exchange.
     /// Operation 7 is required by the root audio scheduler.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::Other`] when the reply is not 16 bytes, its silence
+    /// count exceeds host frames, the exchange reports a worker failure or stale
+    /// acknowledgement, or a terminal error is retained; [`io::ErrorKind::BrokenPipe`]
+    /// after close without a retained cause. Exchange framing and socket failures
+    /// surface as [`io::ErrorKind::TimedOut`], [`io::ErrorKind::WouldBlock`],
+    /// [`io::ErrorKind::UnexpectedEof`] and [`io::ErrorKind::InvalidData`], or OS I/O.
     pub fn microphone_host_frames(&mut self) -> io::Result<(u64, u64)> {
         let response = self.exchange(7, &[])?;
         if response.len() != 16 {
@@ -161,6 +222,15 @@ impl Control {
     }
     /// Largest excess over the PCM pump's 500 µs nominal iteration interval.
     /// A scheduling diagnostic, not an end-to-end latency measurement.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::Other`] for a reply that is not 8 bytes, a worker
+    /// failure, a stale acknowledgement or a retained terminal cause;
+    /// [`io::ErrorKind::BrokenPipe`] after close without a retained cause; or the
+    /// exchange's framing and socket errors ([`io::ErrorKind::TimedOut`],
+    /// [`io::ErrorKind::WouldBlock`], [`io::ErrorKind::UnexpectedEof`],
+    /// [`io::ErrorKind::InvalidData`] or OS I/O).
     pub fn maximum_pcm_pump_lateness_us(&mut self) -> io::Result<u64> {
         let response = self.exchange(6, &[])?;
         if response.len() != 8 {
@@ -175,6 +245,17 @@ impl Control {
         self.outputs.as_ref()
     }
 
+    /// Refresh the retained worker output snapshot using the live operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::Other`] when the reply has the wrong version or
+    /// mode, cannot be decoded for this controller family, regresses or changes the
+    /// retained revision, a worker failure or stale acknowledgement is reported, or
+    /// a terminal cause is retained; returns [`io::ErrorKind::BrokenPipe`] after
+    /// close without a retained cause; and surfaces exchange framing and socket
+    /// errors ([`io::ErrorKind::TimedOut`], [`io::ErrorKind::WouldBlock`],
+    /// [`io::ErrorKind::UnexpectedEof`], [`io::ErrorKind::InvalidData`] or OS I/O).
     pub fn refresh_outputs(&mut self) -> io::Result<()> {
         self.snapshot(output_control::LIVE)
     }
@@ -200,6 +281,17 @@ impl Control {
         Ok(())
     }
 
+    /// Close the worker control connection terminally and idempotently.
+    ///
+    /// # Errors
+    ///
+    /// A repeated close returns `Ok(())`. The first close returns
+    /// [`io::ErrorKind::Other`] for an invalid close acknowledgement or retained
+    /// output snapshot, a worker failure, or a stale acknowledgement, and surfaces
+    /// exchange framing and socket errors ([`io::ErrorKind::TimedOut`],
+    /// [`io::ErrorKind::WouldBlock`], [`io::ErrorKind::UnexpectedEof`],
+    /// [`io::ErrorKind::InvalidData`] or OS I/O); the control is closed even when an
+    /// error is returned.
     pub fn close(&mut self) -> io::Result<()> {
         if self.closed {
             return Ok(());
