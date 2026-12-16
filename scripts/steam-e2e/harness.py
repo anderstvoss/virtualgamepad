@@ -319,7 +319,9 @@ class Synchronizer:
             try:
                 self.wait_for_baseline(region)
             except Uncertain as error:
-                return step_result("inconclusive", str(error), frames={}, baseline_verified=False)
+                return step_result(
+                    "inconclusive", str(error), terminal=False, frames={}, baseline_verified=False
+                )
 
         baseline_matched_ns = monotonic()
         def capture():

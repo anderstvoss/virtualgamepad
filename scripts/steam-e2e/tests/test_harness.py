@@ -347,6 +347,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse(result["baseline_verified"])
         self.assertEqual(result["verdict"], "inconclusive")
         self.assertEqual(probe.commands, [])
+        self.assertFalse(result["terminal"])
 
     def test_failed_transition_requeries_ocr_before_retry(self):
         class FakeDesktop(Desktop):
