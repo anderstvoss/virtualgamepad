@@ -171,6 +171,24 @@ impl Drop for Threads {
     }
 }
 
+/// Validate `setup` and `channels`, dispatch the compiled controller profile, and
+/// run its worker, control and PCM threads until close or terminal failure.
+///
+/// # Errors
+///
+/// Returns [`io::ErrorKind::Other`] for an unknown or non-audio profile or invalid
+/// worker setup, broker control contract failures, thread panics, combined
+/// worker/control causes, and [`gr_audio_contract::AudioError::Unsupported`] or
+/// PCM queue `Closed`/`InvalidRequirement` mapped through `io::Error::other`.
+/// Returns [`io::ErrorKind::InvalidData`] for PCM format or queue mismatches,
+/// malformed broker or USB/IP frames, and worker-side protocol, deadline, quota,
+/// HID-input or PCM queue failures (including wrapped [`gr_usbip::Error`] and
+/// [`gr_usbip::pending::PendingError`]);
+/// [`io::ErrorKind::UnexpectedEof`] when a peer closes mid-frame;
+/// [`io::ErrorKind::TimedOut`], [`io::ErrorKind::BrokenPipe`],
+/// [`io::ErrorKind::WriteZero`] or another OS [`io::Error`] from socket
+/// reads/writes, `peer_addr`, timeout and clone setup, `poll`, thread spawning, or
+/// the worker and PCM pumps.
 pub fn run(setup: Setup, channels: Channels) -> io::Result<()> {
     Profile::for_session(
         gr_usbip::profile::spec(setup.profile)?,

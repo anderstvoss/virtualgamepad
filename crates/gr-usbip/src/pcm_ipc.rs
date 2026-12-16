@@ -27,6 +27,13 @@ pub struct Format {
     generation: u64,
 }
 impl Format {
+    /// Build the PCM channel format for a compiled profile and direction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::InvalidData`] when `generation` is zero, when
+    /// `profile` is not a known registry family, or when the family lacks a
+    /// compiled USB profile or broker tag.
     pub fn new(profile: ControllerId, direction: Direction, generation: u64) -> io::Result<Self> {
         if generation == 0 {
             return Err(invalid("zero PCM generation"));
@@ -195,10 +202,26 @@ impl Drop for Channel {
 
 pub struct Sender(Channel);
 impl Sender {
+    /// Wrap `socket` as a non-blocking PCM sender for `format`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`io::Error`] from [`UnixStream::set_nonblocking`] if the socket
+    /// cannot be switched to non-blocking mode; construction has no other failure.
     pub fn new(socket: UnixStream, format: Format) -> io::Result<Self> {
         Ok(Self(Channel::new(socket, format)?))
     }
     /// Accept at most one small block. Zero means backpressure; retry the suffix.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::InvalidData`] for a sample slice not aligned to the
+    /// channel count, a block whose frame range or deadline overflows, or an
+    /// encoding failure. Also returns the errors of [`Sender::pump`]:
+    /// [`io::ErrorKind::BrokenPipe`] after close, [`io::ErrorKind::TimedOut`] for
+    /// a reversed clock or expired partial-frame deadline,
+    /// [`io::ErrorKind::WriteZero`] when the peer stops accepting bytes, or the
+    /// underlying socket write error.
     pub fn send(
         &mut self,
         samples: &[i16],
@@ -231,6 +254,15 @@ impl Sender {
         self.pump(now)?;
         Ok(frames)
     }
+    /// Advance any pending frame on the non-blocking socket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::BrokenPipe`] if the channel is closed,
+    /// [`io::ErrorKind::TimedOut`] when `now` moves backward or a partial frame
+    /// misses its absolute deadline (closing the channel), and
+    /// [`io::ErrorKind::WriteZero`] or the underlying socket write error when the
+    /// peer rejects the write; a blocked write returns `Ok(())` for retry.
     pub fn pump(&mut self, now: u64) -> io::Result<()> {
         let c = &mut self.0;
         c.check(now)?;
@@ -272,6 +304,12 @@ pub struct Receiver {
     next_frame: u64,
 }
 impl Receiver {
+    /// Wrap `socket` as a non-blocking PCM receiver for `format`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`io::Error`] reported while making `socket` non-blocking through
+    /// [`UnixStream::set_nonblocking`]; no framing or buffer check can fail here.
     pub fn new(socket: UnixStream, format: Format) -> io::Result<Self> {
         Ok(Self {
             channel: Channel::new(socket, format)?,
@@ -279,6 +317,16 @@ impl Receiver {
         })
     }
     /// Caller supplies space for 128 frames; a partial packet is retained.
+    ///
+    /// # Errors
+    ///
+    /// On any error the receiver closes its channel and socket. Returns
+    /// [`io::ErrorKind::BrokenPipe`] when already closed,
+    /// [`io::ErrorKind::TimedOut`] for a reversed clock or expired partial-frame
+    /// deadline, [`io::ErrorKind::InvalidData`] for a short destination, malformed
+    /// header/version/format/generation, invalid frame bounds or duplicate,
+    /// reordered or unannounced-gap positions, [`io::ErrorKind::UnexpectedEof`]
+    /// when the peer closes mid-frame, or the underlying socket read error.
     pub fn receive(&mut self, dest: &mut [i16], now: u64) -> io::Result<Option<Block>> {
         let result = self.receive_inner(dest, now);
         if result.is_err() {
@@ -471,6 +519,14 @@ fn validate_queue(format: Format, pcm: &gr_audio_contract::PcmFormat) -> io::Res
     }
 }
 impl Outbound {
+    /// Build a bounded queue-to-socket pump after validating the queue format.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::InvalidData`] when the source queue's
+    /// [`gr_audio_contract::PcmFormat`] does not match the compiled profile's
+    /// rate and channel count for `format`'s direction, or the [`io::Error`] from
+    /// [`UnixStream::set_nonblocking`] when creating the sender's channel fails.
     pub fn new(
         source: gr_audio_contract::queue::PcmConsumer,
         socket: UnixStream,
@@ -484,6 +540,16 @@ impl Outbound {
             pending: None,
         })
     }
+    /// Pump one pending IPC frame and then one queue block toward the socket.
+    ///
+    /// # Errors
+    ///
+    /// On error the outbound pump closes its sender and source queue. Returns
+    /// [`io::ErrorKind::BrokenPipe`], [`io::ErrorKind::TimedOut`],
+    /// [`io::ErrorKind::WriteZero`], [`io::ErrorKind::InvalidData`] or the socket
+    /// write error from the sender, and maps
+    /// [`gr_audio_contract::AudioError::Closed`] from the aligned fixed-size
+    /// source read to [`io::ErrorKind::Other`].
     pub fn pump(&mut self, now: u64) -> io::Result<()> {
         let result = self.pump_inner(now);
         if result.is_err() {
@@ -529,6 +595,12 @@ impl Inbound {
     /// Wait for incoming PCM without delaying the pump's other deadlines.
     /// The half-millisecond timeout also services the outbound queue when
     /// the microphone is idle. No descriptor or unsafe operation escapes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::Other`] when `poll` reports `POLLERR` or `POLLNVAL`,
+    /// or passes through the [`io::Error`] converted from a non-`EINTR` `poll`
+    /// failure; `EINTR` returns `Ok(false)`.
     pub fn wait_readable(&self) -> io::Result<bool> {
         use rustix::event::{PollFd, PollFlags, Timespec, poll};
         let mut fds = [PollFd::new(&self.receiver.channel.socket, PollFlags::IN)];
@@ -547,6 +619,14 @@ impl Inbound {
         }
         Ok(ready > 0 && flags.intersects(PollFlags::IN | PollFlags::HUP))
     }
+    /// Build a bounded socket-to-queue pump after validating the queue format.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::InvalidData`] if the destination queue format
+    /// disagrees with the compiled profile for `format`'s direction, or the
+    /// [`io::Error`] from making `socket` non-blocking when constructing the
+    /// receiver.
     pub fn new(
         destination: gr_audio_contract::queue::PcmProducer,
         socket: UnixStream,
@@ -560,6 +640,17 @@ impl Inbound {
             next_frame: 0,
         })
     }
+    /// Receive at most one IPC block and publish it into the destination queue.
+    ///
+    /// # Errors
+    ///
+    /// On error the inbound pump closes its receiver and destination queue.
+    /// Returns the receiver's [`io::ErrorKind::BrokenPipe`],
+    /// [`io::ErrorKind::TimedOut`], [`io::ErrorKind::InvalidData`],
+    /// [`io::ErrorKind::UnexpectedEof`] or socket read error, and maps
+    /// [`gr_audio_contract::AudioError::Closed`] and
+    /// [`gr_audio_contract::AudioError::InvalidRequirement`] from the destination
+    /// queue's `discard` and `push` calls to [`io::ErrorKind::Other`].
     pub fn pump(&mut self, now: u64) -> io::Result<()> {
         let result = self.pump_inner(now);
         if result.is_err() {
