@@ -1,7 +1,8 @@
 # Working root API inventory
 
 Baseline: final VG-1b a–d API through #390 (`a0398b7`); step e reconciles consumers and docs.
-Generated from Linux all-feature rustdoc. Supporting crates and
+Originally generated from Linux all-feature rustdoc; reconciled against the
+checked-in all-feature API snapshot and current public re-exports. Supporting crates and
 `experimental` are outside the alpha application compatibility promise.
 This inventory records final input/status names; no new compatibility freeze is declared.
 Ordinary-root declarations are available with every feature set on all
@@ -29,6 +30,8 @@ the change/remove migration is in [migration notes](../ALPHA_API_MIGRATION.md).
 
 Concrete and auto trait implementations follow each declaration. Compiler
 blanket implementations and inherited trait method bodies are omitted.
+Compiler-internal traits retained from earlier rustdoc output are informational;
+new sections list the application traits recorded in the reviewed snapshot.
 This rustdoc inventory is an audit aid, not a complete semver checker.
 
 ## Exact current public declarations
@@ -826,6 +829,7 @@ Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
 
 ```rust
 #[non_exhaustive]pub enum HostForceFeedbackCommand { Upload { effect: RumbleEffect, }, Play { effect: RumbleEffect, repetitions: u32, }, Stop { effect: RumbleEffect, }, Erase { effect_id: u32, }, }
+pub fn playback_event(&self) -> Option<ForceFeedbackEvent>
 ```
 
 Trait implementations:
@@ -903,7 +907,7 @@ impl UnwindSafe for Lifecycle
 Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
 
 ```rust
-#[non_exhaustive]pub enum HostHidPartialRejection { SwitchSubcommand { subcommand: u8, error: ReplyError, }, WiiSpeakerDataUnsupported, WiiMemoryWrite { result: u8, }, WiiMemoryRead { result: Option<u8>, }, }
+#[non_exhaustive]pub enum HostHidPartialRejection { SwitchSubcommand { subcommand: u8, error: ReplyError, }, WiiSpeakerDataInvalid, WiiMemoryWrite { result: u8, }, WiiMemoryRead { result: Option<u8>, }, }
 ```
 
 Trait implementations:
@@ -1546,6 +1550,7 @@ Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
 
 ```rust
 #[non_exhaustive]pub enum SwitchProHostCommand { UsbHandshake { command: u8, }, Rumble(SwitchProRumble), Subcommand { rumble: SwitchProRumble, operation: SwitchProHostSubcommand, }, }
+pub fn rumble(&self) -> Option<SwitchProRumble>
 ```
 
 Trait implementations:
@@ -1780,7 +1785,7 @@ impl UnwindSafe for WiiRemoteButton
 Owner/source: `../src/gr_curated_controllers/wii_remote.rs.html`
 
 ```rust
-#[non_exhaustive]pub enum WiiRemoteHostOperation { Rumble, PlayerLeds { leds: [bool; 4], }, ReportMode { mode: u8, continuous: bool, }, Infrared { channel: u8, enabled: bool, }, SpeakerEnable { enabled: bool, }, SpeakerMute { muted: bool, }, RequestStatus, MemoryWrite { space: u8, slave: u8, address: u16, length: u8, }, MemoryRead { space: u8, slave: u8, address: u16, length: u16, }, }
+#[non_exhaustive]pub enum WiiRemoteHostOperation { Rumble, PlayerLeds { leds: [bool; 4], }, ReportMode { mode: u8, continuous: bool, }, Infrared { channel: u8, enabled: bool, }, SpeakerEnable { enabled: bool, }, SpeakerMute { muted: bool, }, SpeakerConfiguration { configuration: WiiSpeakerConfiguration, }, SpeakerData { configuration: WiiSpeakerConfiguration, disposition: WiiSpeakerDataDisposition, enabled: bool, muted: bool, length: u8, samples: [i16; 40], sample_count: u8, }, RequestStatus, MemoryWrite { space: u8, slave: u8, address: u16, length: u8, }, MemoryRead { space: u8, slave: u8, address: u16, length: u16, }, }
 ```
 
 Trait implementations:
@@ -1879,6 +1884,52 @@ impl Sync for WiiResourceDisposition
 impl Unpin for WiiResourceDisposition
 impl UnsafeUnpin for WiiResourceDisposition
 impl UnwindSafe for WiiResourceDisposition
+```
+
+### `WiiSpeakerDataDisposition`
+
+Owner/source: `../src/gr_curated_controllers/wii_remote/codec/speaker_decode.rs.html`
+
+```rust
+pub enum WiiSpeakerDataDisposition { Decoded, DecodedWhileDisabled, Muted, Empty, Oversized, Unconfigured, UnknownFormat, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for WiiSpeakerDataDisposition
+impl Debug for WiiSpeakerDataDisposition
+impl PartialEq for WiiSpeakerDataDisposition
+impl Copy for WiiSpeakerDataDisposition
+impl Eq for WiiSpeakerDataDisposition
+impl RefUnwindSafe for WiiSpeakerDataDisposition
+impl Send for WiiSpeakerDataDisposition
+impl Sync for WiiSpeakerDataDisposition
+impl Unpin for WiiSpeakerDataDisposition
+impl UnwindSafe for WiiSpeakerDataDisposition
+```
+
+### `WiiSpeakerFormat`
+
+Owner/source: `../src/gr_curated_controllers/wii_remote/codec/speaker_decode.rs.html`
+
+```rust
+pub enum WiiSpeakerFormat { YamahaAdpcm, SignedPcm8, Unknown(u8), }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for WiiSpeakerFormat
+impl Debug for WiiSpeakerFormat
+impl PartialEq for WiiSpeakerFormat
+impl Copy for WiiSpeakerFormat
+impl Eq for WiiSpeakerFormat
+impl RefUnwindSafe for WiiSpeakerFormat
+impl Send for WiiSpeakerFormat
+impl Sync for WiiSpeakerFormat
+impl Unpin for WiiSpeakerFormat
+impl UnwindSafe for WiiSpeakerFormat
 ```
 
 ### `Xbox360Control`
@@ -2834,6 +2885,7 @@ Owner/source: `../src/gr_curated_controllers/dualsense.rs.html`
 
 ```rust
 #[non_exhaustive]pub struct DualSenseHostCommand {Show 19 fields pub valid_flag0: u8, pub valid_flag1: u8, pub valid_flag2: u8, pub right_motor: Option<u8>, pub left_motor: Option<u8>, pub right_trigger_effect: [u8; 11], pub left_trigger_effect: [u8; 11], pub mute_button_led: Option<DualSenseMuteLed>, pub microphone_muted: Option<bool>, pub audio_path: Option<DualSenseAudioPath>, pub speaker_volume: Option<u8>, pub microphone_volume: Option<u8>, pub speaker_preamp: Option<u8>, pub led_brightness: u8, pub lightbar_setup: Option<u8>, pub release_leds: Option<bool>, pub player_leds: Option<u8>, pub player_led_instant: Option<bool>, pub lightbar_rgb: Option<[u8; 3]>, }
+pub fn trigger_effects( &self, ) -> (DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate)
 ```
 
 Trait implementations:
@@ -3640,6 +3692,7 @@ Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
 ```rust
 pub struct HostHidReport { pub submission: HostHidSubmission, pub report_type: ReportType, pub report_id: Option<u8>, /* private fields */ }
 pub fn wire(&self) -> &[u8] ⓘ
+pub fn decode_payload<T>( &self, decoder: fn(Option<u8>, &[u8]) -> Option<T>, ) -> Option<T>
 ```
 
 Trait implementations:
@@ -5689,6 +5742,29 @@ impl Sync for WiiRemoteStatus
 impl Unpin for WiiRemoteStatus
 impl UnsafeUnpin for WiiRemoteStatus
 impl UnwindSafe for WiiRemoteStatus
+```
+
+### `WiiSpeakerConfiguration`
+
+Owner/source: `../src/gr_curated_controllers/wii_remote/codec/speaker_decode.rs.html`
+
+```rust
+pub struct WiiSpeakerConfiguration { pub raw: [u8; 10], pub format: WiiSpeakerFormat, pub divisor: u16, pub sample_rate_hz: Option<u32>, pub volume: u8, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for WiiSpeakerConfiguration
+impl Debug for WiiSpeakerConfiguration
+impl PartialEq for WiiSpeakerConfiguration
+impl Copy for WiiSpeakerConfiguration
+impl Eq for WiiSpeakerConfiguration
+impl RefUnwindSafe for WiiSpeakerConfiguration
+impl Send for WiiSpeakerConfiguration
+impl Sync for WiiSpeakerConfiguration
+impl Unpin for WiiSpeakerConfiguration
+impl UnwindSafe for WiiSpeakerConfiguration
 ```
 
 ### `Xbox360Axis`

@@ -48,6 +48,13 @@ pub struct XboxSeriesController(
 );
 
 /// Create an Xbox Series controller using the exact selected realization.
+///
+/// # Errors
+///
+/// Returns [`ProviderError::Unsupported`] for a target other than uinput or
+/// Bluetooth UHID, [`ProviderError::Preflight`] with `UnsupportedPlatform` off
+/// Linux, and [`ProviderError::Open`] from identity generation, session creation
+/// or the initial commit.
 pub fn create_xbox_series(
     options: CreationOptions,
     family: XboxSeriesOptions,
@@ -130,6 +137,11 @@ impl XboxSeriesController {
         }
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::UnavailableInRealization`] when the selected target is not
+    /// uinput or Bluetooth UHID.
     pub fn set_digital(&mut self, update: DigitalControlUpdate) -> Result<(), ControlError> {
         self.0.apply_digital(update)
     }
@@ -147,6 +159,11 @@ impl XboxSeriesController {
     ) -> Result<(), ControlError> {
         self.0.edit_inputs(edit)
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::UnavailableInRealization`] when the selected target is not
+    /// uinput or Bluetooth UHID.
     pub fn set_inputs(&mut self, state: XboxSeriesInputs) -> Result<(), ControlError> {
         self.edit_inputs(|current| {
             *current = state;
@@ -154,6 +171,11 @@ impl XboxSeriesController {
         })
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::UnavailableInRealization`] when the selected target is not
+    /// uinput or Bluetooth UHID.
     pub fn set_button(
         &mut self,
         button: XboxSeriesButton,
@@ -165,10 +187,20 @@ impl XboxSeriesController {
         })
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::UnavailableInRealization`] when the selected target is not
+    /// uinput or Bluetooth UHID.
     pub fn neutralize(&mut self) -> Result<(), ControlError> {
         self.0.neutralize()
     }
 
+    /// # Errors
+    ///
+    /// Returns [`CommitError::Closed`] after close, [`CommitError::Backend`] when the
+    /// driver cannot encode the state or the target rejects the frame, and closes the
+    /// session after a fatal native write.
     pub fn commit(&mut self) -> Result<(), CommitError> {
         if let Err(error) = self.0.commit() {
             if self.0.is_closed() || self.0.fatal_native_write() {
@@ -180,6 +212,11 @@ impl XboxSeriesController {
         Ok(())
     }
 
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the session drain, including
+    /// [`ProviderError::Closed`] and [`ProviderError::Read`], and closes the session
+    /// when the drain fails.
     pub fn service(
         &mut self,
         observe: &mut dyn FnMut(RawReverseEvent),
@@ -187,6 +224,10 @@ impl XboxSeriesController {
         self.0.drain(observe).inspect_err(|_| self.close())
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnavailableInRealization`] when the selected backend
+    /// retains no output state for this target.
     pub fn host_outputs(&self) -> Result<XboxSeriesOutputState, ControlError> {
         self.0.retained_outputs()
     }

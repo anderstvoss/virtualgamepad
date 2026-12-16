@@ -62,6 +62,11 @@ impl WorkerOutputs {
         bytes
     }
 
+    /// # Errors
+    ///
+    /// Returns [`StateError::Malformed`] when `bytes` exceeds the payload bound, is
+    /// truncated, or carries an invalid field, and [`StateError::Family`] when the
+    /// family byte differs from `expected_family` or is unknown.
     pub fn decode(bytes: &[u8], expected_family: u8) -> Result<Self, StateError> {
         if bytes.len() > MAX_PAYLOAD {
             return Err(StateError::Malformed);
