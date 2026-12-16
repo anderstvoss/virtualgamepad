@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-#![allow(clippy::missing_errors_doc)]
 //! Controller-owned audio implementation. Integration hooks are supporting SPI;
 //! the application root re-exports only its existing reviewed audio types.
 mod audio;
