@@ -6,6 +6,22 @@ use gr_privileged_broker::{socket_wire::read_startup_frame, write_message};
 use gr_realization_api::RawReverseEvent;
 use std::{io, net::Shutdown, os::unix::net::UnixStream, time::Duration};
 
+/// Client for one worker's control connection.
+///
+/// # Request errors
+///
+/// Every operation that talks to the worker shares one request path. Any error
+/// on it closes the control terminally. Once the control is closed, a later
+/// request returns [`io::ErrorKind::Other`] carrying the retained cause, or
+/// [`io::ErrorKind::BrokenPipe`] if none was retained; [`Control::diagnostics`]
+/// and [`Control::close`] instead return the cached counters and `Ok(())`. On an
+/// open control the request path returns:
+///
+/// - [`io::ErrorKind::Other`] when the worker reports a failure or sends a stale
+///   or mismatched acknowledgement;
+/// - [`io::ErrorKind::TimedOut`], [`io::ErrorKind::WouldBlock`],
+///   [`io::ErrorKind::UnexpectedEof`] or [`io::ErrorKind::InvalidData`] from
+///   framing, or any other socket [`io::Error`].
 pub struct Control {
     socket: UnixStream,
     generation: u64,
@@ -100,14 +116,9 @@ impl Control {
     /// # Errors
     ///
     /// Returns [`io::ErrorKind::InvalidInput`] when `state` does not decode as this
-    /// client's family; [`io::ErrorKind::Other`] when the transaction sequence is
-    /// exhausted, the worker rejects or reports failure for the state, the
-    /// acknowledgement is malformed, or a terminal cause is retained; otherwise
-    /// passes through the `exchange` errors: [`io::ErrorKind::BrokenPipe`] after
-    /// terminal close without a retained cause, or framing/socket failures such as
-    /// [`io::ErrorKind::TimedOut`], [`io::ErrorKind::WouldBlock`],
-    /// [`io::ErrorKind::UnexpectedEof`] and [`io::ErrorKind::InvalidData`] from
-    /// `write_message` and `read_startup_frame`.
+    /// client's family, [`io::ErrorKind::Other`] when the transaction sequence is
+    /// exhausted, the worker rejects the state or the acknowledgement is malformed,
+    /// and the [request errors](Control#request-errors).
     pub fn update(&mut self, state: &NativeState) -> io::Result<()> {
         let bytes = state.encode();
         if NativeState::decode(&bytes, self.family).is_err() {
@@ -138,11 +149,7 @@ impl Control {
     ///
     /// Returns [`io::ErrorKind::Other`] and closes the control when the reply is
     /// neither `[0]` nor a `[1, report, ..]` HID output with at most 240 payload
-    /// bytes, or when the worker reports failure, a stale acknowledgement or a
-    /// retained terminal cause; returns [`io::ErrorKind::BrokenPipe`] after close
-    /// without a retained cause. Framing and socket failures surface as
-    /// [`io::ErrorKind::TimedOut`], [`io::ErrorKind::WouldBlock`],
-    /// [`io::ErrorKind::UnexpectedEof`], [`io::ErrorKind::InvalidData`] or OS I/O.
+    /// bytes, and the [request errors](Control#request-errors).
     pub fn output(&mut self) -> io::Result<Option<RawReverseEvent>> {
         let response = self.exchange(2, &[])?;
         match response.as_slice() {
@@ -160,11 +167,8 @@ impl Control {
     ///
     /// # Errors
     ///
-    /// Returns [`io::ErrorKind::Other`] when an open control receives a reply that
-    /// is not 72 bytes, reports a worker failure or stale acknowledgement; a
-    /// malformed reply closes the control. Framing and socket failures surface as
-    /// [`io::ErrorKind::TimedOut`], [`io::ErrorKind::WouldBlock`],
-    /// [`io::ErrorKind::UnexpectedEof`], [`io::ErrorKind::InvalidData`] or OS I/O.
+    /// Returns [`io::ErrorKind::Other`] and closes the control when the reply is not
+    /// 72 bytes, and the [request errors](Control#request-errors).
     pub fn diagnostics(&mut self) -> io::Result<[u64; 9]> {
         if self.closed {
             return Ok(self.retained);
@@ -182,12 +186,8 @@ impl Control {
     ///
     /// # Errors
     ///
-    /// Returns [`io::ErrorKind::Other`] when the reply is not 8 bytes, the exchange
-    /// reports a worker failure or stale acknowledgement, or a terminal error is
-    /// retained; [`io::ErrorKind::BrokenPipe`] after close without a retained cause.
-    /// Exchange framing and socket failures surface as [`io::ErrorKind::TimedOut`],
-    /// [`io::ErrorKind::WouldBlock`], [`io::ErrorKind::UnexpectedEof`] and
-    /// [`io::ErrorKind::InvalidData`], or OS I/O.
+    /// Returns [`io::ErrorKind::Other`] when the reply is not 8 bytes, and the
+    /// [request errors](Control#request-errors).
     pub fn microphone_consumed_frames(&mut self) -> io::Result<u64> {
         let response = self.exchange(5, &[])?;
         if response.len() != 8 {
@@ -202,12 +202,8 @@ impl Control {
     ///
     /// # Errors
     ///
-    /// Returns [`io::ErrorKind::Other`] when the reply is not 16 bytes, its silence
-    /// count exceeds host frames, the exchange reports a worker failure or stale
-    /// acknowledgement, or a terminal error is retained; [`io::ErrorKind::BrokenPipe`]
-    /// after close without a retained cause. Exchange framing and socket failures
-    /// surface as [`io::ErrorKind::TimedOut`], [`io::ErrorKind::WouldBlock`],
-    /// [`io::ErrorKind::UnexpectedEof`] and [`io::ErrorKind::InvalidData`], or OS I/O.
+    /// Returns [`io::ErrorKind::Other`] when the reply is not 16 bytes or its
+    /// silence count exceeds host frames, and the [request errors](Control#request-errors).
     pub fn microphone_host_frames(&mut self) -> io::Result<(u64, u64)> {
         let response = self.exchange(7, &[])?;
         if response.len() != 16 {
@@ -225,12 +221,8 @@ impl Control {
     ///
     /// # Errors
     ///
-    /// Returns [`io::ErrorKind::Other`] for a reply that is not 8 bytes, a worker
-    /// failure, a stale acknowledgement or a retained terminal cause;
-    /// [`io::ErrorKind::BrokenPipe`] after close without a retained cause; or the
-    /// exchange's framing and socket errors ([`io::ErrorKind::TimedOut`],
-    /// [`io::ErrorKind::WouldBlock`], [`io::ErrorKind::UnexpectedEof`],
-    /// [`io::ErrorKind::InvalidData`] or OS I/O).
+    /// Returns [`io::ErrorKind::Other`] when the reply is not 8 bytes, and the
+    /// [request errors](Control#request-errors).
     pub fn maximum_pcm_pump_lateness_us(&mut self) -> io::Result<u64> {
         let response = self.exchange(6, &[])?;
         if response.len() != 8 {
@@ -250,12 +242,8 @@ impl Control {
     /// # Errors
     ///
     /// Returns [`io::ErrorKind::Other`] when the reply has the wrong version or
-    /// mode, cannot be decoded for this controller family, regresses or changes the
-    /// retained revision, a worker failure or stale acknowledgement is reported, or
-    /// a terminal cause is retained; returns [`io::ErrorKind::BrokenPipe`] after
-    /// close without a retained cause; and surfaces exchange framing and socket
-    /// errors ([`io::ErrorKind::TimedOut`], [`io::ErrorKind::WouldBlock`],
-    /// [`io::ErrorKind::UnexpectedEof`], [`io::ErrorKind::InvalidData`] or OS I/O).
+    /// mode, cannot be decoded for this controller family, or regresses or changes
+    /// the retained revision, and the [request errors](Control#request-errors).
     pub fn refresh_outputs(&mut self) -> io::Result<()> {
         self.snapshot(output_control::LIVE)
     }
@@ -283,15 +271,13 @@ impl Control {
 
     /// Close the worker control connection terminally and idempotently.
     ///
+    /// A repeated close returns `Ok(())` without I/O. The control is closed even
+    /// when the first close returns an error.
+    ///
     /// # Errors
     ///
-    /// A repeated close returns `Ok(())`. The first close returns
-    /// [`io::ErrorKind::Other`] for an invalid close acknowledgement or retained
-    /// output snapshot, a worker failure, or a stale acknowledgement, and surfaces
-    /// exchange framing and socket errors ([`io::ErrorKind::TimedOut`],
-    /// [`io::ErrorKind::WouldBlock`], [`io::ErrorKind::UnexpectedEof`],
-    /// [`io::ErrorKind::InvalidData`] or OS I/O); the control is closed even when an
-    /// error is returned.
+    /// Returns [`io::ErrorKind::Other`] for an invalid close acknowledgement or
+    /// retained output snapshot, and the [request errors](Control#request-errors).
     pub fn close(&mut self) -> io::Result<()> {
         if self.closed {
             return Ok(());

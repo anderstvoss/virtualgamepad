@@ -99,7 +99,8 @@ impl SampleStreams {
     /// [`gr_curated_controllers::audio::for_controller`] rejects `profile` as
     /// [`AudioError::Unsupported`] (unknown or non-audio family),
     /// [`io::ErrorKind::InvalidData`] from [`Format::new`] when `generation` is zero
-    /// or the profile lacks PCM metadata, and the [`io::Error`] from configuring
+    /// or the family has no compiled USB profile or broker tag, and the
+    /// [`io::Error`] from configuring
     /// either non-blocking PCM endpoint or spawning the pump thread. The fixed
     /// 4096/1024-frame queues cannot fail capacity validation.
     pub fn new(
