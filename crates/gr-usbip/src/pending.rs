@@ -46,6 +46,16 @@ impl Pending {
             entries: std::array::from_fn(|_| None),
         }
     }
+    /// Register a submit header and return its ownership ticket.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PendingError::Clock`] when `now` moves backward, the deadline
+    /// overflows, or the ticket generation is exhausted; [`PendingError::NotSubmit`]
+    /// for an unlink header; [`PendingError::Duplicate`] when an outstanding entry
+    /// already uses the header's sequence number; [`PendingError::Full`] when all
+    /// 128 slots are occupied; and [`PendingError::Deadline`] unless `timeout_us`
+    /// lies in `1..=1_000_000`.
     pub fn insert(
         &mut self,
         header: Header,
@@ -96,6 +106,14 @@ impl Pending {
     }
     /// Successful completion transfers ownership exactly once. An expired entry
     /// stays pending so the worker can emit its required timeout completion.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PendingError::Clock`] when `now` moves backward,
+    /// [`PendingError::Stale`] when no entry matches the ticket's sequence or the
+    /// sequence belongs to a different connection, generation or completed entry,
+    /// and [`PendingError::Deadline`] when `now` is at or past the entry deadline;
+    /// the expired entry remains pending for [`Pending::expire`].
     pub fn complete(&mut self, ticket: Ticket, now: u64) -> Result<Header, PendingError> {
         if now < self.now {
             return Err(PendingError::Clock);
@@ -131,6 +149,11 @@ impl Pending {
             .is_some_and(|entry| entry.take().is_some())
     }
     /// Drain one timeout at a time without allocating an output batch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PendingError::Clock`] when `now` moves backward; when no entry has
+    /// reached its deadline the result is `Ok(None)`.
     pub fn expire(&mut self, now: u64) -> Result<Option<Header>, PendingError> {
         if now < self.now {
             return Err(PendingError::Clock);
