@@ -1,0 +1,1753 @@
+{
+  "baseline": "5569dda151f741ce4af4134d525c0f686977e236",
+  "tree": "0933fa596ccc8e089aa9ffeeaa852c06f7608468",
+  "scope": "All tracked Markdown and selected text, agent/skill paths, root policy config, Git hooks and GitHub config. Excludes untracked/ignored runtime skills, submodule content and prose embedded in source. File role is not a claim classification.",
+  "count": 218,
+  "total_bytes": 2423496,
+  "files": [
+    {
+      "path": ".agents/.gitkeep",
+      "bytes": 0,
+      "blob": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".githooks/pre-commit",
+      "bytes": 619,
+      "blob": "420c4c07e24209ee3ffdc44c9d690ba68bea7708",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".githooks/pre-push",
+      "bytes": 1268,
+      "blob": "6153bf920427e64d6fbb4d0e4fbd0f30275f5711",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".github/CODEOWNERS",
+      "bytes": 585,
+      "blob": "2ebcc5bee7ba7b0ad67f9f9f03041f06b2dbf5c5",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/bug_report.md",
+      "bytes": 609,
+      "blob": "6b3251b8221b265fc53ccb231df80e3f49a67e8f",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/config.yml",
+      "bytes": 266,
+      "blob": "d4a86fe1841bf4b78757d67f5604d9891678f247",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".github/ISSUE_TEMPLATE/feature_request.md",
+      "bytes": 500,
+      "blob": "b3a0f3f2df050ecac5336f8d172ecfb7b6ca139d",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".github/PULL_REQUEST_TEMPLATE.md",
+      "bytes": 436,
+      "blob": "3cf2e59a361b9a6b23da0c028827df6388f97fb1",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".github/dependabot.yml",
+      "bytes": 769,
+      "blob": "c8b2c73d9b0ed516f44a5c0bb094635fab0aced0",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".github/requirements/pre-commit.in",
+      "bytes": 11,
+      "blob": "416634f5288f7f60a9b9f68eb63afd0bed3443a2",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".github/requirements/pre-commit.txt",
+      "bytes": 8508,
+      "blob": "1f312394201de4c7320647ae92f88fb9d9b32af7",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "bytes": 20382,
+      "blob": "6c81e5f996f2147b7ae2bfec5192e8ce611f54ee",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".github/workflows/codeql.yml",
+      "bytes": 7092,
+      "blob": "91de7cdea0b59a0800b343bc5faeb584897f6d4e",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".github/workflows/gitleaks-history.yml",
+      "bytes": 2614,
+      "blob": "6dd34249e341fd324341fdccf6264c71246b68b0",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".github/workflows/provider-tier-b.yml",
+      "bytes": 3455,
+      "blob": "3881c9c1d8053fcf4e16d4341ed9ec64b65564f4",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".github/workflows/sbom.yml",
+      "bytes": 2616,
+      "blob": "ef4afc5db05164e88f52e0591f76ab5cc07dd9d6",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".github/workflows/scorecard.yml",
+      "bytes": 1230,
+      "blob": "f491585e3cc0dcbed0bc4a885dce714c475ad454",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".gitignore",
+      "bytes": 840,
+      "blob": "d3f2e7ec66a8f2f254e54034a3fde8181dd9e278",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".gitleaksignore",
+      "bytes": 254,
+      "blob": "f876aaf261a962fafe8dabe9f05d7e643ec223dc",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".gitmodules",
+      "bytes": 159,
+      "blob": "c28983bf948e949db607b8d7e361f80a4c832c34",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": ".pre-commit-config.yaml",
+      "bytes": 4429,
+      "blob": "66c23af32f83ac4fb90d0a78647dd3401ea2b31b",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "AGENTS.md",
+      "bytes": 4578,
+      "blob": "c47b2f7fc5b58dccfbdc742d058b1525e3f0013e",
+      "role": "root instructions",
+      "eval": "root",
+      "claim_audit": "partial-line-item-review"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "bytes": 6963,
+      "blob": "c11f6fc6e7a1e70552e6aa2a44cf4356e66dafe6",
+      "role": "human policy or release history",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "bytes": 4508,
+      "blob": "342e55c5716a9195262ebd96791bfecd178d9d02",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "Cargo.toml",
+      "bytes": 3207,
+      "blob": "68ebe806fd1656076def4c9bf320bd62ebe5f62d",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 34523,
+      "blob": "be3f7b28e564e7dd05eaf59d64adba1a4065ac0e",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "README.md",
+      "bytes": 4172,
+      "blob": "5db50dca30b7a37464f7d99b5b42e948ba1c6735",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "SECURITY.md",
+      "bytes": 2481,
+      "blob": "cb64bb0d1f19dfb0677450cc88ca6eeaff1cd344",
+      "role": "human policy or release history",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "acceptance/README.md",
+      "bytes": 2461,
+      "blob": "24c4d1b6f06acbeaf3edfc8d5fe947a568d72549",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "deny.toml",
+      "bytes": 587,
+      "blob": "3ae2be5d6a68740872da9edd706d3626aaa49cbf",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/ACCEPTANCE_RUNS.md",
+      "bytes": 6487,
+      "blob": "9cba70489fce5f50e3d6fd3fd50e666a40356b4a",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/ALPHA1_HOST_RUNS.md",
+      "bytes": 6482,
+      "blob": "9e83c4c894415d34cfac5c5b3fba118de32818ed",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/ALPHA2_P5A_FOLLOWUP.md",
+      "bytes": 4603,
+      "blob": "bd4ffab2684ba17b9fd3d5e20ba40e79a0856a47",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/ALPHA2_P5A_USB_HOST_ACCEPTANCE.md",
+      "bytes": 13679,
+      "blob": "aca4bbba1e2123a7a2edbdf3722348f2f0a4c625",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/ALPHA2_POLISH_CLEANUP.md",
+      "bytes": 12591,
+      "blob": "b28386111e3e327e8388478f075514b3886bde76",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/ALPHA_2_HOST_AUDIT.md",
+      "bytes": 31259,
+      "blob": "ddf6cd965111fb4f5cbd64131d26a3865851b5f8",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/ALPHA_API_MIGRATION.md",
+      "bytes": 81846,
+      "blob": "1b21baea3ac535a017c1559bab60bbbc3375de67",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/ALPHA_RELEASE_NOTES.md",
+      "bytes": 4351,
+      "blob": "f3f332195e8638af130f1816c398ac09b260a246",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/APPLICATION_API.md",
+      "bytes": 26465,
+      "blob": "a40a09e9da7f353c7ea17020a22b3f04f961f092",
+      "role": "compiler-input documentation",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/AUDIO_LOSS_ACCOUNTING.md",
+      "bytes": 16351,
+      "blob": "e6d8484b1607fade1a5ac07da01c2488dc9f6d4c",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/C6_D9_ACCEPTANCE.md",
+      "bytes": 62610,
+      "blob": "9259f9593d0590ea84754298da874ab9ac404a05",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/CONTROLLER_AUDIO.md",
+      "bytes": 27796,
+      "blob": "439025ec38028281a7bb9d991d79e14662b2f897",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/CONTROLLER_SUPPORT.md",
+      "bytes": 8681,
+      "blob": "6f93985181c234ec507107b06c4bb467e7c32320",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/CORE_ARCHITECTURE.md",
+      "bytes": 23078,
+      "blob": "3a607d9a055e9d10753ab307f024e6af4bf357f0",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/DEMO_LAB.md",
+      "bytes": 13309,
+      "blob": "d426061c180a5dbc062c59f5de25b39282d87d6f",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/DEPLOYMENT_AND_VALIDATION.md",
+      "bytes": 22597,
+      "blob": "854cc68d758331e0e1fb86d7cef6416e06e36363",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/DEVICE_DATA.md",
+      "bytes": 12762,
+      "blob": "ffc05dc4719e252f3d3c77b0a1e6130bdd989e91",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/DUALSENSE_BLUETOOTH_UHID.md",
+      "bytes": 3485,
+      "blob": "892f5d01695fb67bf464f1712c4722fe07af007b",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/HARDENING-CHECKLIST.md",
+      "bytes": 9197,
+      "blob": "21782920b0bf846d5b605d13fd700e4caf88bf11",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/PHYSICAL_VALIDATION_POLICY.md",
+      "bytes": 5117,
+      "blob": "098f1a7286f4f7a00fc260283347e10daf16c7a2",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/README.md",
+      "bytes": 2451,
+      "blob": "a891ef197de1c6e39984ccaa91c3236b98a24390",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/REPO-SETUP.md",
+      "bytes": 12215,
+      "blob": "32496344df541dc57cf7d3c592625f927eef3539",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/RUMBLE_RECORDS.md",
+      "bytes": 9559,
+      "blob": "2af310e3b90468370ce7589c07067915f0949465",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/SDL_ACCEPTANCE.md",
+      "bytes": 15385,
+      "blob": "2619cdfe6bbdd6e432c1076b9b35f009e401d007",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/SDL_DIFFERENTIAL.md",
+      "bytes": 6549,
+      "blob": "444448012570fbf7788eda95a9c713c6ceef849a",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/STATUS.md",
+      "bytes": 22400,
+      "blob": "a81eee0c8184392de9f310eaba1f8f243abb6e13",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/STEAM_CONTROLLER_2026.md",
+      "bytes": 29407,
+      "blob": "2263f8b6d28c331e26f977462a55160fd1519a74",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/STEAM_HAPTICS_STREAMING.md",
+      "bytes": 7762,
+      "blob": "519fded7b7ebae7da91b1cfba85767b4937f559d",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/STEAM_LED_CONTROLS.md",
+      "bytes": 4452,
+      "blob": "6c5acfaca52140abfe7979a84cf3ad8a494a60aa",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/STEAM_LIZARD_MODE.md",
+      "bytes": 5233,
+      "blob": "f08ffec2f4c0ad4c821054ee30deb459727500ff",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/STEAM_MATRIX_AUTOMATION_REVIEW.md",
+      "bytes": 13227,
+      "blob": "a88eeecf4f2893bc4ec4078210b4995fd9147b61",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/SWITCH_PRO_BLUETOOTH.md",
+      "bytes": 2430,
+      "blob": "174adde8437475cdf749e0c46fb9a9eaaaed7b74",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/SWITCH_PRO_SPI.md",
+      "bytes": 3838,
+      "blob": "dd1bd4d20d84903392b02e5ec3da4e06bd8eb969",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/WII_REMOTE.md",
+      "bytes": 75699,
+      "blob": "47034158c6703c4b9a67d46ca41d7e7ee41961b6",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/WII_SPEAKER_DECODE.md",
+      "bytes": 5085,
+      "blob": "e6bb6ab4a0e3cf35cf8030cab1a5c1224225cea6",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/XBOX_SERIES.md",
+      "bytes": 16582,
+      "blob": "78fe389e7d44b9e0a84f0b60466d57c7612a58e1",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/XBOX_SERIES_CHECKPOINT.md",
+      "bytes": 25866,
+      "blob": "e347a125d4761cd8e98658cfef7bb921c3082550",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0001-settled-scope.md",
+      "bytes": 2479,
+      "blob": "b1780036b339bb600baf2200af9e7fef56f4a297",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0002-early-development-rewrite.md",
+      "bytes": 2106,
+      "blob": "d3fe23ec730496030ea2c9ba0312139b39ed70bb",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0003-corpus-boundary.md",
+      "bytes": 1641,
+      "blob": "17cc0e5ae828e1a5c7b63c61b77cab1037da8df7",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0004-synchronous-hid-session.md",
+      "bytes": 2276,
+      "blob": "e69e502fda92f36864cacca10823b5de9c81da12",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0005-uhid-integration-boundary.md",
+      "bytes": 1982,
+      "blob": "5bfb5e6018e76d98e16e1797f0d3a03dfb60e8b6",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0006-conventional-feedback.md",
+      "bytes": 3817,
+      "blob": "c62ebb80039479b2c75d0f5532ca6c1ecd3468d2",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0007-demo-service-ownership.md",
+      "bytes": 3567,
+      "blob": "7353fc4de787ebcbf886c66c0b8a504295f23aa5",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0008-explicit-sony-identity.md",
+      "bytes": 4228,
+      "blob": "a944c82b4db5d9335884d99d7220e43c75925eba",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0009-compound-terminal-failure.md",
+      "bytes": 2142,
+      "blob": "3e65b41a3181d972f1544e7b7de18473df5c891f",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0010-compound-association.md",
+      "bytes": 4979,
+      "blob": "c93bca25a5ec695bade9906ef6bcabab7e04439b",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0011-neutralization-and-observation.md",
+      "bytes": 2648,
+      "blob": "5ebaf0da7d3b37c00732f4d8eafdda7df697535d",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0012-multiple-uhid-targets.md",
+      "bytes": 860,
+      "blob": "7b11307f4fca1ed0dedba5aaab57ea93c354a064",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0013-persistent-resources.md",
+      "bytes": 983,
+      "blob": "13a3ddef30c17366c121e184fa08abd9b5ae9a6b",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0014-protocol-edits.md",
+      "bytes": 1113,
+      "blob": "e1cccd22ea9f94c834374146b6cd58ffc814644b",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0015-control-exposure.md",
+      "bytes": 834,
+      "blob": "d22f933c54c282a8bc4bd94b787b39eda59b8e79",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0016-sdl-observations.md",
+      "bytes": 1425,
+      "blob": "51918ed4eaec00873a865a1e166b3dd162be9af0",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0017-primary-realization-and-audio-components.md",
+      "bytes": 2542,
+      "blob": "af2c79bdb67ddbee04c166c166ef25d3c98b4db3",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0018-compiled-broker-allowlist.md",
+      "bytes": 3413,
+      "blob": "e5ecfdc962c235c69fde722d01f0322d81900f20",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0019-live-topology.md",
+      "bytes": 3414,
+      "blob": "19017e890605b6453a86adb50ec48dc784d722ce",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0020-retained-outputs-and-kinds.md",
+      "bytes": 3675,
+      "blob": "6a25e1ecb5549f9cf0612101c993160755732769",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0021-presentation-epochs.md",
+      "bytes": 4522,
+      "blob": "951829639661a73bc493b09f9c2d08254f7ad1d7",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0022-receiver-aggregates.md",
+      "bytes": 6330,
+      "blob": "8d924c097b9bb6a0b1f23f4b3a4f34e97120148f",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0023-controller-subsystems.md",
+      "bytes": 4811,
+      "blob": "f3a3b78c2738f706e700492fa54a6ab5749f7212",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0024-host-output-stream.md",
+      "bytes": 26400,
+      "blob": "b493ff9b4b11571b306d08651f706e16aa55c025",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/ADR-0025-input-model.md",
+      "bytes": 6274,
+      "blob": "d5d03a68f7ca8910e9da9cd03288cf781cd74a59",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/adr/README.md",
+      "bytes": 2531,
+      "blob": "53d1fe63c435b81bee5c34204b249d457728865f",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/api/API_INVENTORY.md",
+      "bytes": 190000,
+      "blob": "a0d47467c9b191e3c28dfcb8e80e65d4faa59820",
+      "role": "generated API inventory",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/dualshock4-bluetooth.md",
+      "bytes": 4209,
+      "blob": "81f38ea8dfcfa8a848580225f24483e1704792a6",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/AGENT_START_HERE.md",
+      "bytes": 16459,
+      "blob": "e3e06cc30532a555405bae8c8fbd7d27f41fd091",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/ALPHA_API_REFINEMENT.md",
+      "bytes": 12309,
+      "blob": "7696065f2b898b540fd73c21fad8c3c77488211a",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/ALPHA_BASELINE.md",
+      "bytes": 1483,
+      "blob": "85ec20b0f772002c332c4ce4c695772fbe60d219",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/ALPHA_DEMO_REFINEMENT.md",
+      "bytes": 8105,
+      "blob": "f29a85937cf31c96fd6912e2322c3453e3cd3c0a",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/ALPHA_FINAL_REVIEW.md",
+      "bytes": 6866,
+      "blob": "6e51737b02a0537e7abd93b76e7fa86684dcf4fb",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/ALPHA_FREEZE_CANDIDATE.md",
+      "bytes": 3071,
+      "blob": "4d40e8557d802e0c6277bb972b0a6464a55c8807",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/ALPHA_QUALITY_REVIEW.md",
+      "bytes": 7581,
+      "blob": "050d9d706a89c83de9c20a5f14d6c368bbd50330",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/ALPHA_REMEDIATION_STATUS.md",
+      "bytes": 4516,
+      "blob": "f790726a5af373a5e484c6341101c9a3597895c2",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/ALPHA_ROOT_API_AUDIT.md",
+      "bytes": 10191,
+      "blob": "2817164098118cb2896cea969f344c80fde681bd",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/ARCHITECTURE_DECISION_EXPERIMENTS.md",
+      "bytes": 28934,
+      "blob": "08bcacd451bf817984f4edfab9c310f4ab0c6c48",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/ASSESSMENT.md",
+      "bytes": 7787,
+      "blob": "1c0eebbd951fcb2b3fbd318a745d5cbb1166e36c",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/AUDIO_IMPLEMENTATION.md",
+      "bytes": 27471,
+      "blob": "bc3f6eb08b3c36bb5abde2140a82b23c7712fcf7",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/BASELINE.md",
+      "bytes": 5847,
+      "blob": "b8c2c9c56f70089bc207f87c57c5e79b5e72367a",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/BRANCH_REVIEW.md",
+      "bytes": 11514,
+      "blob": "d0352fe0e3a1bda88c7e881d8ce6840625854121",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/CONTEXT_REASSESSMENT.md",
+      "bytes": 4642,
+      "blob": "d4c04ba11a67250b770bc05e5198b0e69dc7b579",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/CONTROLLER_PROTOCOL_CORPUS_AGENT_HANDOFF.md",
+      "bytes": 32008,
+      "blob": "8147bebfe33f2e20f084f0df6d7bbd0d94f9066f",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/CORE_ACCEPTANCE.md",
+      "bytes": 9112,
+      "blob": "5de33b31338e940e89919e7ed4acf3a9bf482a18",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/CURRENT_CONTROLLER_REFINEMENT.md",
+      "bytes": 5097,
+      "blob": "e4f71922d464fc2956d74fbd0f91df74b12db2fe",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/GATE_STATUS.md",
+      "bytes": 28256,
+      "blob": "01ced187914af64e1e4ed475e3772227bd7e3019",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/HOST_PROVISIONING.md",
+      "bytes": 6143,
+      "blob": "d3b42744eda26ac61e4a6316f0863cb98a3aaef6",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/HOST_READINESS.md",
+      "bytes": 6439,
+      "blob": "962e4c55ff9b11250152ade014ac5bb15b108780",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/INITIAL_WORK_QUEUE.md",
+      "bytes": 4413,
+      "blob": "ea2e8424930fb802c8655c58c136f1e9bf46fafd",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/LANDING_AND_ALPHA_PLAN.md",
+      "bytes": 6374,
+      "blob": "56a1b3def7e0ff28a4734ccf3a8881db789d27fb",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/LOCAL_HOST_HELPER.md",
+      "bytes": 9618,
+      "blob": "c962aa0acdc6e4266e15e493a03ab99351b48a87",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/POST_106_ASSESSMENT.md",
+      "bytes": 7019,
+      "blob": "2d0ea3569977eed70d5baf81b7c8b68bfeb27074",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/POST_106_PLAN.md",
+      "bytes": 2982,
+      "blob": "63a1191d8074bb4a4a322c5bf514070e821eecdd",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/PRELIMINARY_COMPLETION.md",
+      "bytes": 12623,
+      "blob": "b47cf5d06bd57357936b7c708eec3ec33df2f088",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/PRE_ALPHA_STATUS.md",
+      "bytes": 13248,
+      "blob": "0ca035ab37e45ef03baa0b23a11aa1a7d87e6abb",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/PROTOCOL_CORPUS_SUBMODULE_WORKFLOW.md",
+      "bytes": 7990,
+      "blob": "0c736a2b150fb3d781cddc63410bc3f7bcf987e4",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/README.md",
+      "bytes": 3520,
+      "blob": "1fc94242e8e64f5faaec82e8e20fdc6a163fc989",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/REMOVED_IDENTITY_API.md",
+      "bytes": 197,
+      "blob": "106ad4e50baf989efcf6f82a2eb6134528c15c87",
+      "role": "compiler-input documentation",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/REQUIREMENTS_TRIAGE.md",
+      "bytes": 9729,
+      "blob": "8e4df1134bec400b438f772baf2cef9fa98150cb",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/UHID_REBOOT_ACCESS_PLAN.md",
+      "bytes": 17702,
+      "blob": "7b1832d47172a481d05768e90f1b5a38b1f4a727",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/USB_AUDIO_STOCK_LINUX.md",
+      "bytes": 54278,
+      "blob": "4e98b12c51452ad0041d9d3545a02eff977832e2",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/VIRTUALGAMEPAD_ARCHITECTURE_REWRITE_AGENT_HANDOFF.md",
+      "bytes": 40394,
+      "blob": "d9c961a605b8ae1f29f1d4a1cd1ba4981f6d4ce9",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0001-corpus-seed.md",
+      "bytes": 1446,
+      "blob": "42bf757cdf952dabd6a9244ff0c2c38a6eefdf34",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0002-protocol-contract.md",
+      "bytes": 1985,
+      "blob": "3a51cbf595ea5d32c313252dafff9af44cfd8a38",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0003-uhid-migration.md",
+      "bytes": 2828,
+      "blob": "0ce5ae586df742b43f887b656505f9b47b1b1474",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0004-gadget-capability.md",
+      "bytes": 2235,
+      "blob": "78f420c55f293710edaf6661515bdbefb7d67187",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0005-host-access.md",
+      "bytes": 7507,
+      "blob": "d5d51bbac8dc2c8aba326bd23e4328d26c5179f9",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0006-dualsense-live-startup.md",
+      "bytes": 2872,
+      "blob": "2744dbb6d3948af270f8bb01b3cc51a0ade04948",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0007-bus-baseline-comparison.md",
+      "bytes": 3462,
+      "blob": "43949b5c6844ae6bfa2f83a0e049681f46fdc5a4",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0008-sdl-core.md",
+      "bytes": 5627,
+      "blob": "f0d6529b33993dde5fc9922d604faeb20511029d",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0009-family-sdl.md",
+      "bytes": 3530,
+      "blob": "a1863af7a13fe1106cd6542707fc68ab291fe075",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0010-evdev-feedback.md",
+      "bytes": 3503,
+      "blob": "a73559e53a7866a6e0e75e3a16e3bd2112f90bea",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0011-evdev-sdl.md",
+      "bytes": 5292,
+      "blob": "d9d561baab14b199813d2f5e05a1f655d59843b6",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0012-ds4-compound-interruption.md",
+      "bytes": 2892,
+      "blob": "8f0b3a0dce6db1c38fd4a34abe5d0c69665a0b75",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0013-mapping-audit.md",
+      "bytes": 2840,
+      "blob": "eb31a3caf6ae3ff12a80b5b432df1f0224bc892b",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0014-individual-evdev-mapping.md",
+      "bytes": 2756,
+      "blob": "70694ccd92c6a5454b93b92fe7cd2c868f97f8ee",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0015-reference-layouts.md",
+      "bytes": 5191,
+      "blob": "f83694ccc20be55cc0e26c59cfece5e5009337ad",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0016-consumer-mapping-disagreement.md",
+      "bytes": 4749,
+      "blob": "7ac1d1db6ff01c0dd2a435cd7342bc9f7f5c50bb",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0017-individual-hid-and-rumble.md",
+      "bytes": 3882,
+      "blob": "0c98cecbe59cfb41efc4b4bd0e17f7314eba5951",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0018-multi-uhid.md",
+      "bytes": 1649,
+      "blob": "73a0bdbad35324f9e4082c9d645d77e7bc81e168",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0019-persistent-resources.md",
+      "bytes": 2947,
+      "blob": "a48655a0d365416263a71d8f144122ec2a019ad6",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0020-internal-topology.md",
+      "bytes": 2240,
+      "blob": "8bd259ec817380418743395c32386709571f227b",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0021-control-exposure.md",
+      "bytes": 4687,
+      "blob": "5c2b52fac611eae7c9d2856c79be986897d313b9",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0022-sdl-differential.md",
+      "bytes": 4417,
+      "blob": "0b97913224647a78d93478fef126b7a1619ac0fd",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0023-controller-audio.md",
+      "bytes": 26098,
+      "blob": "f6fdbf765bf4fa3566ea72dc3203432b6667a346",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0024-usb-audio-transport-gates.md",
+      "bytes": 3086,
+      "blob": "3670f9607926b8b95b2513598f8d48e0491273f9",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/EXP-0025-local-usbip-audio.md",
+      "bytes": 7628,
+      "blob": "c95b88d81fc0eea51dd87a2ae51337cf3f971f05",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/experiments/README.md",
+      "bytes": 822,
+      "blob": "85d1585f7212e1230d370406780d0b0a53f997aa",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/templates/ADR.md",
+      "bytes": 843,
+      "blob": "40fb6c94d809863cbf12a368120c5d3d8525cb59",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/history/alpha-1/templates/EXPERIMENT.md",
+      "bytes": 2215,
+      "blob": "8c85744aa10bb2ca7547d297243e4d8337c950c9",
+      "role": "historical record",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/P10B_SONY_DEVICE_DATA.md",
+      "bytes": 886,
+      "blob": "ea9f2c2de36546755c9097e0fe5a2550b86454c7",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/01-fixes-switch-pro-spi-and-hygiene.md",
+      "bytes": 2501,
+      "blob": "437dee6a85939e82f40779da55f1e76e23353a2a",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/02-controller-registry.md",
+      "bytes": 4477,
+      "blob": "efadd5ba128cc7d06a4c078ee7e39f7aa4b04a30",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/03-steam-uhid-consumer-probe.md",
+      "bytes": 3749,
+      "blob": "06115979f1858a9898108280710d50bd74340287",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/04-contract-adrs.md",
+      "bytes": 4352,
+      "blob": "5939f50e26c524c3857b1fbfb62d3c89db3336ac",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/05-retained-outputs-and-kinds.md",
+      "bytes": 2846,
+      "blob": "3c36cf324b05e2b1801032d4d15c6db0157ae364",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/06-live-topology.md",
+      "bytes": 2155,
+      "blob": "f4c0b4bd90614f2598ac7dcdf71a865c768c3ab5",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/07-persistent-resources.md",
+      "bytes": 2444,
+      "blob": "d7753611cab2890c838c7018ee52ec9edea7ed27",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/08-epochs-and-receivers.md",
+      "bytes": 2560,
+      "blob": "c86271859265784f44197a145928c3d567183140",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/09-acceptance-runner.md",
+      "bytes": 2693,
+      "blob": "8f55e0fe60214e23379bbedc64c80edfc5c114a8",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/10-facade-tidy-demo.md",
+      "bytes": 2909,
+      "blob": "d724d1bcd76c1efcc4161596d43b2fdc20ffd5e0",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/11-research-ledgers.md",
+      "bytes": 3045,
+      "blob": "0e42512e90df64bf5252460b503e2b1c11ddc108",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/12-windows-ci-downloads.md",
+      "bytes": 1251,
+      "blob": "a25ee7846d1e9fb04ac89ab4fe505289e369498b",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/13-wii-remote-package.md",
+      "bytes": 5995,
+      "blob": "2a6abb9e5ff71043901dbcd8757b5ff1827ea510",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/14-steam-controller-wired-package.md",
+      "bytes": 4127,
+      "blob": "61e3ad4ae268c1b7fe2554aaaf9fde741b8eaf21",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/15-xbox-series-package.md",
+      "bytes": 6110,
+      "blob": "8978296a5fa9886a900e816d5c3fc369c2c59313",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/16-audio-haptics-buildout.md",
+      "bytes": 31720,
+      "blob": "77dc04bc839baf3ce1a2dd4851d85e9eac49a0b4",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/17-gamecube-adapter-package.md",
+      "bytes": 14122,
+      "blob": "fa1627266554ceade752f29fc86e1ee26e17d42e",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/18-joycon-package.md",
+      "bytes": 14732,
+      "blob": "0aa739479bb4668983abb3b564fe307b42038a59",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/19-dualsense-edge-package.md",
+      "bytes": 31101,
+      "blob": "bccda6e245064674fed77cf65955493460549005",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/20-switch2-pro-package.md",
+      "bytes": 28782,
+      "blob": "3f6872eea0a17eec2db49e88c2cb386deea29070",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/21-wii-u-pro-package.md",
+      "bytes": 30611,
+      "blob": "5214bae9f0292a383c7a6823adf76a16eff10549",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/22-xbox-elite-2-package.md",
+      "bytes": 29417,
+      "blob": "94fc170c5e9c3c22097853a09bb5cdd6ff8ceda4",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/23-xbox-one-package.md",
+      "bytes": 27305,
+      "blob": "c4f6d7c80edd2c122462a63d8a83daf9348eaaa1",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/24-xbox-elite-1-package.md",
+      "bytes": 25751,
+      "blob": "617ae3d1859f599f80a2c4f2911205573dcf1d05",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/25-switch2-joycon-package.md",
+      "bytes": 27684,
+      "blob": "c9d789e3d08d5b400f2b14af707836f5208b95c1",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/26-switch2-gamecube-package.md",
+      "bytes": 28543,
+      "blob": "19ed1120b2a55de7e1051a07791d8c90425d6be0",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/27-xbox-elite-3-and-nano-plan.md",
+      "bytes": 27721,
+      "blob": "6939355a4a9cab97885efc0511fee24cb2baa61d",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/28-wii-speaker-s1.md",
+      "bytes": 27544,
+      "blob": "e1dabbc0f86f62c4c7bb3dc0a343f8b9914a4a00",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/29-receiver-lifecycle-package.md",
+      "bytes": 29260,
+      "blob": "fe57e6318171f5dd8b8a3f7849b1106e78888eb7",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/30-audio-profile-fidelity.md",
+      "bytes": 10128,
+      "blob": "e82022656849670ffc848201f5578589eecbf426",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/31-wii-speaker-host-audio-source.md",
+      "bytes": 14273,
+      "blob": "de3b32fc6804c2a35baae25fea76b0036440c4d8",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/32-gadget-composite-real-usb.md",
+      "bytes": 14109,
+      "blob": "33e8009e01e8dc3d3234128123ee7e2541b691e9",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/HOST_SETUP_HANDOFF.md",
+      "bytes": 16712,
+      "blob": "32e22f7f07a4fdba8145961ca0531c589057149e",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/IMPLEMENTATION_PLAN.md",
+      "bytes": 32821,
+      "blob": "4733126ed510c4d73e46b33abea2da5fc719454c",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/POST_CHECKPOINT_FOLLOW_UPS.md",
+      "bytes": 2951,
+      "blob": "347c1290397b834dbbf5a3d885ca24744a35bbd5",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/README.md",
+      "bytes": 10186,
+      "blob": "331bfafd0eb74854f1965eae3a4eb3f1cc3ddd6f",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/plans/pre-controller-buildout/ground-rules.md",
+      "bytes": 4874,
+      "blob": "e43110e0470c801b75a29b953de27fd5cf4a6066",
+      "role": "plan or handoff",
+      "eval": "ablate",
+      "claim_audit": "partial-line-item-review"
+    },
+    {
+      "path": "docs/polish/P2_DUALSENSE_LEDS.md",
+      "bytes": 1722,
+      "blob": "3b6524605722917c92d6d71b985b0e138658b77f",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/pre-commit-hooks.md",
+      "bytes": 7548,
+      "blob": "2fc0d0e5cc49a4dfbd7624577b2daf4679e6335f",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/release/ALPHA_2_CHECKLIST.md",
+      "bytes": 9638,
+      "blob": "7efa0e6b6a9add7d58eebbad06bc4235103209de",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/release/ALPHA_2_RELEASE_NOTES_DRAFT.md",
+      "bytes": 17402,
+      "blob": "9bce24074fc1d5e3c09fd9a91acb7d805dc897a9",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/spec/acceptance-runner-consumer-gaps.md",
+      "bytes": 1344,
+      "blob": "df9c5e174d4b7da5194bd9d7666d5146c2478383",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/spec/creation-neutral-oracle.md",
+      "bytes": 14150,
+      "blob": "6174b81f9290d1bf39fad680c6770a0517ef9eaf",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/spec/demo-topology-editors.md",
+      "bytes": 4058,
+      "blob": "c3efda98689432af5d5bcb5c3c55613b89302c3c",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/spec/implementation/COMPOUND_CONTROLLER_SESSIONS.md",
+      "bytes": 7186,
+      "blob": "d68142af377a0a084f7e8feb91034582d16b3e11",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/spec/implementation/CONTROLLER_FAMILY_MODELING.md",
+      "bytes": 1614,
+      "blob": "55833e9f205b270f22e9c80239a5902ff20d4e0e",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/spec/implementation/CONTROLLER_PACKAGE_ARCHITECTURE.md",
+      "bytes": 8406,
+      "blob": "cb62e688fa913640d2844683afc7a0ecf35ddb99",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/spec/input-model-state-and-mutation.md",
+      "bytes": 61373,
+      "blob": "e5cc6710ac88621362e8b1472178d467da49a424",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/spec/persistent-resource-integration.md",
+      "bytes": 8341,
+      "blob": "b7f04d67e9e3757613a2956410e502b10688c3b9",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/spec/receiver-aggregate-fixture.md",
+      "bytes": 4443,
+      "blob": "3e6caf2387571a6e7842ec2981076d1fdf5fae29",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/spec/receiver-lifecycle-design.md",
+      "bytes": 41542,
+      "blob": "855e96dc3d31e1173014e50770160a202308a628",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "docs/spec/retained-host-outputs.md",
+      "bytes": 4739,
+      "blob": "83be8279226008f23299501d81189a81132411e0",
+      "role": "domain rationale or specification",
+      "eval": "domain",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "reviews/alpha2-code-cleanup-audit.md",
+      "bytes": 36615,
+      "blob": "4a389e4a927b9c1b5ada4caf2d013083da905501",
+      "role": "review evidence",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "reviews/uhid-close-latency-audit.md",
+      "bytes": 29145,
+      "blob": "3274a4f45538536661155ed45d2fb5a75f7a888f",
+      "role": "review evidence",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "ruff.toml",
+      "bytes": 1006,
+      "blob": "0721020393d4dc16f03c9bd71911efd66ebcb23f",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "rust-toolchain.toml",
+      "bytes": 519,
+      "blob": "3de81edb8e8aec91cd04ec3326a84b043857920e",
+      "role": "machine rule, configuration, or placeholder",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "scripts/README.md",
+      "bytes": 2302,
+      "blob": "5b6af5d0f30bf4bc79116ddabec646a4df461f3c",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "scripts/steam-e2e/README.md",
+      "bytes": 7172,
+      "blob": "2703aef75696cc7e41bb4161be233a06c0292a4d",
+      "role": "documentation",
+      "eval": "ablate",
+      "claim_audit": "not-reviewed"
+    },
+    {
+      "path": "tests/ui/alpha_api_boundaries.md",
+      "bytes": 1428,
+      "blob": "a96ed8dfc25988ef1893fc008c22335204c1ca76",
+      "role": "compiler-input documentation",
+      "eval": "shared",
+      "claim_audit": "not-reviewed"
+    }
+  ]
+}

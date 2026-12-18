@@ -4,6 +4,10 @@ target/
 # Python bytecode
 __pycache__/
 *.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 
 # Local environment files
 .env
