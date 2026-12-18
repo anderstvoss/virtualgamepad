@@ -8,7 +8,7 @@ persistent_resources = ["caller-imported-eeprom", "caller-imported-extension-cal
 [[functions]]
 id = "buttons"
 [functions.cells]
-"linux.uinput" = { status = "source-evidence", test_id = "wii_remote::realizations::tests::native_mapping_retains_all_keys_and_source_conversions", evidence = ["wii-kernel-evdev-base-keys"], reason = "Source/synthetic regression only; physical and consumer acceptance not inferred." }
+"linux.uinput" = { status = "virtual-live", live_evidence = "docs/CONTROLLER_SUPPORT.md#p8-posted-host-evidence", test_id = "wii_remote::realizations::tests::native_mapping_retains_all_keys_and_source_conversions", evidence = ["wii-kernel-evdev-base-keys"], reason = "Steam 1794536281 on c9bb38d0178491a8584b9ebc5537cdb6004ca61d observed native A map to B and B map to A across relaunch; owner accepted this real-remote mapping. Other tested buttons highlighted and cleared, but exact 1/2/plus/minus/D-pad glyph confirmation remains open. No physical equivalence asserted." }
 "linux.uhid.bluetooth" = { status = "source-evidence", test_id = "wii_remote::codec::tests::every_core_button_is_independent_of_embedded_acceleration", evidence = ["wii-c5-report-layouts"], reason = "Source/synthetic regression only; physical and consumer acceptance not inferred." }
 
 [[functions]]
