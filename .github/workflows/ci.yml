@@ -84,10 +84,11 @@ jobs:
 
   cross-target-lint:
     name: Cross-target lint (${{ matrix.target }})
-    # Compiles and lints the workspace for macOS and Windows from a Linux
-    # runner, so code that only builds on Linux is caught without waiting
-    # on GitHub's hosted macOS queue. It does not run tests; the
-    # rust-test matrix still runs them on real macOS and Windows runners.
+    # Compiles and lints the whole workspace (all targets, all features)
+    # for macOS and Windows from a Linux runner. Since 2027-01-01 (owner
+    # decision) this is the only macOS/Windows coverage: vg is Linux-only
+    # in practice, and these checks guard against divergence that would
+    # block future macOS or Windows support. They do not run tests.
     # Kept separate from rust-lint so a cross-target failure is reported
     # on its own check.
     if: ${{ !github.event.repository.private }}
@@ -233,7 +234,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Linux only since 2027-01-01 (owner decision). macOS and Windows
+        # build/lint coverage comes from the cross-target-lint job. The
+        # matrix stays so the required check names are unchanged.
+        os: [ubuntu-latest]
 
     steps:
       - name: Harden runner
@@ -278,26 +282,6 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      # Windows runners intermittently fail crate downloads with schannel
-      # CRYPT_E_REVOCATION_OFFLINE (#150). Fetch with a bounded retry before
-      # building. Revocation checking stays on: never set
-      # CARGO_HTTP_CHECK_REVOCATION=false or use a mirror here.
-      - name: Fetch crates (bounded retry)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          for attempt in 1 2 3; do
-            if cargo fetch --locked; then
-              exit 0
-            fi
-            if [ "$attempt" -lt 3 ]; then
-              echo "::warning::cargo fetch attempt $attempt of 3 failed; retrying in $((attempt * 20))s"
-              sleep $((attempt * 20))
-            fi
-          done
-          echo "::error::cargo fetch failed after 3 attempts"
-          exit 1
-
       - name: Check build
         run: cargo check --locked --workspace --all-targets --all-features
 
@@ -312,7 +296,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Linux only since 2027-01-01 (owner decision). macOS and Windows
+        # build/lint coverage comes from the cross-target-lint job. The
+        # matrix stays so the required check names are unchanged.
+        os: [ubuntu-latest]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       # cargo-* hooks are covered by the rust-lint / rust-test jobs.
