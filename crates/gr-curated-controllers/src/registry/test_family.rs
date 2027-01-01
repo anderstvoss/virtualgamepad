@@ -151,6 +151,7 @@ impl TargetAwareControllerDriver for Fifth {
     }
 }
 impl HidDriver for Fifth {
+    type HostCommand = std::convert::Infallible;
     type Hid = FifthProtocol;
     fn neutralize_state(state: &mut Self::State) {
         Xbox360Definition::neutralize_state(state);
@@ -216,14 +217,10 @@ impl ControllerFamily for Fifth {
     }
     fn realizations() -> &'static [FamilyRealization] {
         static REALIZATIONS: &[FamilyRealization] = &[
-            FamilyRealization::new(
-                &UINPUT,
-                RealizationTier::PlayableReduced,
-                PermissionClass::Uinput,
-            ),
+            FamilyRealization::new(&UINPUT, RealizationTier::Generic, PermissionClass::Uinput),
             FamilyRealization::new(
                 &BLUETOOTH,
-                RealizationTier::PlayableFull,
+                RealizationTier::NativeHid,
                 PermissionClass::Uhid,
             ),
         ];
@@ -270,6 +267,8 @@ impl NativeProviderSession for Fake {
             reverse_events_drained: 0,
             write_failures: 0,
             lifecycle_events: 0,
+            dropped_writes: 0,
+            last_dropped_write: None,
             last_error: None,
         }
     }

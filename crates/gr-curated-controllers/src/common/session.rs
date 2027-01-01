@@ -3,6 +3,10 @@ use super::{
     CommitError, ControlError, ControllerRuntime, LinuxUhidProvider, ProviderError, ProviderFrame,
     ProviderOpenRequest, ProviderSessionSink, RawReverseEvent, TargetAwareControllerDriver,
 };
+use crate::host_output::{
+    FamilyJournalLimits, HostOutputCursor, HostOutputRead, HostOutputReadError, Journal,
+    StreamCloseReason,
+};
 use crate::usb_personality::outputs::WorkerOutputs;
 use gr_hid::{Limits, Protocol, Runtime};
 use gr_provider_linux_uhid::HidTransport;
@@ -13,6 +17,12 @@ pub(crate) trait HidDriver:
     TargetAwareControllerDriver<Frame = ProviderFrame, State: PartialEq>
 {
     type Hid: Protocol<State = Self::State, Output = RawReverseEvent> + Send;
+    type HostCommand: Clone + Send;
+    const JOURNAL_LIMITS: Option<FamilyJournalLimits> = None;
+    fn hid_journal_limits(&self) -> Option<FamilyJournalLimits> {
+        Self::JOURNAL_LIMITS
+    }
+    fn attach_journal(_: &mut Self::Hid, _: Journal<Self::HostCommand>) {}
     const RETRY_NATIVE_REPLIES: bool = true;
     fn neutralize_state(state: &mut Self::State);
     fn validate_input_edit(_: &Self::State, _: &Self::State) -> Result<(), ControlError> {
@@ -47,18 +57,47 @@ pub(crate) trait HidDriver:
         session: gr_realization_api::RealizationSessionId,
         identity: [u8; 6],
     ) -> Self::Hid;
+    fn hid_protocol_for_target(
+        &self,
+        session: gr_realization_api::RealizationSessionId,
+        identity: [u8; 6],
+        _target: gr_realization_api::RealizationTarget,
+    ) -> Self::Hid {
+        self.hid_protocol(session, identity)
+    }
 }
 /// Implementation interface for a controller-native worker. The application
 /// crate owns transport setup; curated controllers keep edit validation and
 /// typed output conversion. No socket or protocol type appears here.
 pub trait WorkerBridge<S>: Send {
+    /// # Errors
+    ///
+    /// Returns the [`ProviderError`] reported by the application worker, which
+    /// typically uses [`ProviderError::Write`] when it cannot submit `state`.
     fn update(&mut self, state: &S) -> Result<(), ProviderError>;
+    /// # Errors
+    ///
+    /// Returns the [`ProviderError`] reported by the worker read, typically
+    /// [`ProviderError::Read`] when the worker transport fails.
     fn output(&mut self) -> Result<Option<RawReverseEvent>, ProviderError>;
     fn diagnostics(&mut self) -> gr_realization_api::ProviderDiagnostics;
+    /// Host object verified while establishing the worker attachment.
+    fn observed_host_path(&self) -> Option<&std::path::Path> {
+        None
+    }
     /// Cumulative worker-side output loss, retained after closure.
     fn dropped_output_events(&self) -> u64;
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the worker's `close`, typically
+    /// [`ProviderError::Read`] when provider cleanup fails.
     fn close(&mut self) -> Result<(), ProviderError>;
     /// Refresh the latest validated snapshot independently of observations.
+    ///
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the worker's refresh, typically
+    /// [`ProviderError::Read`] when the retained-output query fails.
     fn refresh_outputs(&mut self) -> Result<(), ProviderError> {
         Ok(())
     }
@@ -108,6 +147,7 @@ pub(crate) struct ControllerSession<D: HidDriver, P = (), W = ()> {
     observations: VecDeque<RawReverseEvent>,
     dropped: u64,
     feedback: super::feedback::Feedback,
+    journal: Option<Journal<D::HostCommand>>,
 }
 impl<D: HidDriver> ControllerSession<D> {
     pub(crate) fn worker(
@@ -116,9 +156,16 @@ impl<D: HidDriver> ControllerSession<D> {
         bridge: Box<dyn WorkerBridge<D::State>>,
     ) -> Self {
         let state = driver.neutral_state();
+        let association = crate::ControllerAssociation {
+            observed_host_path: bridge
+                .observed_host_path()
+                .and_then(std::path::Path::to_str)
+                .map(str::to_owned),
+            ..crate::ControllerAssociation::default()
+        };
         Self {
             selection,
-            association: crate::ControllerAssociation::default(),
+            association,
             backend: Backend::Worker {
                 marker: (),
                 driver,
@@ -132,9 +179,23 @@ impl<D: HidDriver> ControllerSession<D> {
             observations: VecDeque::new(),
             dropped: 0,
             feedback: super::feedback::Feedback::default(),
+            journal: None,
         }
     }
-    pub(super) fn native(runtime: ControllerRuntime<D, ProviderSessionSink>) -> Self {
+    pub(super) fn native_journal(
+        target: gr_realization_api::RealizationId,
+    ) -> Result<Option<Journal<D::HostCommand>>, ProviderError> {
+        if target == gr_realization_api::RealizationTarget::LINUX_UINPUT {
+            D::JOURNAL_LIMITS.map(Journal::new).transpose()
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(super) fn native(
+        runtime: ControllerRuntime<D, ProviderSessionSink>,
+        journal: Option<Journal<D::HostCommand>>,
+    ) -> Self {
         Self {
             selection: runtime.selection(),
             association: crate::ControllerAssociation::default(),
@@ -147,6 +208,7 @@ impl<D: HidDriver> ControllerSession<D> {
             observations: VecDeque::new(),
             dropped: 0,
             feedback: super::feedback::Feedback::default(),
+            journal,
         }
     }
     pub(super) fn hid(
@@ -161,7 +223,12 @@ impl<D: HidDriver> ControllerSession<D> {
             Some(identity) => identity,
             None => driver.hid_identity()?,
         };
-        let protocol = driver.hid_protocol(request.session, identity);
+        let journal = driver.hid_journal_limits().map(Journal::new).transpose()?;
+        let mut protocol =
+            driver.hid_protocol_for_target(request.session, identity, selection.target);
+        if let Some(journal) = &journal {
+            D::attach_journal(&mut protocol, journal.clone());
+        }
         let id = request.session.0;
         let transport = driver.open_hid(request)?;
         let runtime =
@@ -175,15 +242,27 @@ impl<D: HidDriver> ControllerSession<D> {
             observations: VecDeque::new(),
             dropped: 0,
             feedback: super::feedback::Feedback::default(),
+            journal,
         })
     }
     #[cfg(test)]
     pub(super) fn injected_hid(
         driver: D,
-        runtime: Runtime<D::Hid, HidTransport>,
+        mut runtime: Runtime<D::Hid, HidTransport>,
         identity: [u8; 6],
         target: gr_realization_api::RealizationTarget,
     ) -> Self {
+        let journal = driver
+            .hid_journal_limits()
+            .map(|limits| Journal::new(limits).unwrap());
+        if let Some(journal) = &journal {
+            runtime
+                .update_protocol(|protocol| {
+                    D::attach_journal(protocol, journal.clone());
+                    Ok(())
+                })
+                .unwrap();
+        }
         Self {
             selection: gr_realization_api::RealizationSelection {
                 controller: driver.controller_id(),
@@ -196,6 +275,7 @@ impl<D: HidDriver> ControllerSession<D> {
             observations: VecDeque::new(),
             dropped: 0,
             feedback: super::feedback::Feedback::default(),
+            journal,
         }
     }
 
@@ -231,6 +311,7 @@ impl<D: HidDriver> ControllerSession<D> {
             observations: self.observations,
             dropped: self.dropped,
             feedback: self.feedback,
+            journal: self.journal,
         })
     }
 }
@@ -289,7 +370,6 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
             Backend::Worker { dirty, .. } => *dirty,
         }
     }
-    #[allow(dead_code)] // Used by opt-in topology/resource wrappers.
     pub(crate) fn is_closed(&self) -> bool {
         match &self.backend {
             Backend::Native(runtime) => runtime.is_closed(),
@@ -300,7 +380,6 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
     /// Stage both candidates, validating before either is installed. The old
     /// protocol must also accept the neutralized state (detach policy). No I/O
     /// occurs between installation calls; `Protocol::validate` must be pure.
-    #[allow(dead_code)] // Opt-in topology seam; no fields added to fixed families.
     pub(crate) fn update_configuration(
         &mut self,
         edit_state: impl FnOnce(&mut D::State) -> Result<(), ControlError>,
@@ -460,23 +539,59 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
     pub(crate) fn now(&self) -> u64 {
         u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX)
     }
-    fn service_hid(&mut self) -> Result<(), ProviderError> {
+    pub(crate) fn host_output_cursor(&self) -> Result<HostOutputCursor, HostOutputReadError> {
+        self.output_journal().map(Journal::cursor)
+    }
+
+    pub(crate) fn read_host_output(
+        &self,
+        cursor: HostOutputCursor,
+        max_batch: usize,
+    ) -> Result<HostOutputRead<D::HostCommand>, HostOutputReadError> {
+        self.output_journal()?.read(cursor, max_batch)
+    }
+
+    fn output_journal(&self) -> Result<&Journal<D::HostCommand>, HostOutputReadError> {
+        self.journal
+            .as_ref()
+            .ok_or(HostOutputReadError::Unsupported(self.selection.target))
+    }
+
+    /// Return whether this cycle received a host output report.
+    pub(crate) fn service_hid(&mut self) -> Result<bool, ProviderError> {
         let now = self.now();
         let Backend::Hid { runtime, .. } = &mut self.backend else {
-            return Ok(());
+            return Ok(false);
         };
         let (events, error) = match runtime.service(now) {
             Ok(events) => (events, None),
-            Err(error) => (runtime.take_observations(), Some(error)),
+            Err(error) => {
+                if runtime.is_closed() && error != gr_hid::Error::Closed {
+                    if let Some(journal) = &self.journal {
+                        let reason = if matches!(
+                            error,
+                            gr_hid::Error::UncertainDelivery | gr_hid::Error::Deadline
+                        ) {
+                            StreamCloseReason::UncertainDelivery
+                        } else {
+                            StreamCloseReason::ProviderFailure
+                        };
+                        journal.close(reason);
+                    }
+                }
+                (runtime.take_observations(), Some(error))
+            }
         };
+        let mut output = false;
         for event in events {
+            output |= matches!(event, RawReverseEvent::HidOutput { .. });
             if self.observations.len() == 32 {
                 self.observations.pop_front();
                 self.dropped = self.dropped.saturating_add(1);
             }
             self.observations.push_back(event);
         }
-        error.map_or(Ok(()), |e| Err(provider_error(e)))
+        error.map_or(Ok(output), |e| Err(provider_error(e)))
     }
     pub(crate) fn commit(&mut self) -> Result<(), CommitError> {
         if let Backend::Worker {
@@ -556,16 +671,23 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
         if let Backend::Native(r) = &mut self.backend {
             if self.selection.target == gr_realization_api::RealizationTarget::LINUX_UINPUT {
                 let result = r.with_sink(|sink| {
-                    self.feedback
-                        .service(sink, D::RETRY_NATIVE_REPLIES, &mut |event| {
+                    self.feedback.service(
+                        sink,
+                        D::RETRY_NATIVE_REPLIES,
+                        self.journal.as_ref(),
+                        &mut |event| {
                             if self.observations.len() == 32 {
                                 self.observations.pop_front();
                                 self.dropped = self.dropped.saturating_add(1);
                             }
                             self.observations.push_back(event);
-                        })
+                        },
+                    )
                 });
                 if result.is_err() {
+                    if let Some(journal) = &self.journal {
+                        journal.close(StreamCloseReason::ProviderFailure);
+                    }
                     r.close();
                 }
                 while let Some(event) = self.observations.pop_front() {
@@ -575,7 +697,7 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
             }
             return r.with_sink(|sink| sink.drain(callback));
         }
-        let result = self.service_hid();
+        let result = self.service_hid().map(|_| ());
         while let Some(event) = self.observations.pop_front() {
             callback(event);
         }
@@ -666,6 +788,7 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
             available_in: gr_realization_api::RealizationTargetSet::new(&[
                 gr_realization_api::RealizationTarget::LINUX_UINPUT,
                 gr_realization_api::RealizationTarget::LINUX_UHID_USB,
+                gr_realization_api::RealizationTarget::LINUX_UHID_BLUETOOTH,
             ]),
         })
     }
@@ -676,22 +799,44 @@ impl<D: HidDriver, P, W> ControllerSession<D, P, W> {
             Backend::Hid { runtime, .. } => runtime.dropped_observations(),
         })
     }
+    pub(crate) fn fail_output_journal(&self) {
+        if let Some(journal) = &self.journal {
+            journal.close(StreamCloseReason::ProviderFailure);
+        }
+    }
+
     pub(crate) fn close(&mut self) {
+        let pending = match &self.backend {
+            Backend::Hid { runtime, .. } => runtime.has_pending_reply(),
+            _ => self.feedback.pending(),
+        };
         self.feedback.clear();
-        match &mut self.backend {
-            Backend::Native(r) => {
-                r.with_sink(ProviderSessionSink::close);
-                r.close();
+        let cleanup_failed = match &mut self.backend {
+            Backend::Native(runtime) => {
+                let failed = runtime.with_sink(|sink| {
+                    sink.close();
+                    sink.close_error.is_some()
+                });
+                runtime.close();
+                failed
             }
-            Backend::Hid { runtime, .. } => {
-                let _ = runtime.close();
-            }
+            Backend::Hid { runtime, .. } => runtime.close().is_err(),
             Backend::Worker { bridge, closed, .. } => {
                 if !*closed {
                     *closed = true;
                     let _ = bridge.close();
                 }
+                false
             }
+        };
+        if let Some(journal) = &self.journal {
+            journal.close(if pending {
+                StreamCloseReason::UncertainDelivery
+            } else if cleanup_failed {
+                StreamCloseReason::ProviderFailure
+            } else {
+                StreamCloseReason::OrderlyClose
+            });
         }
     }
 }
@@ -734,10 +879,41 @@ fn provider_error(error: gr_hid::Error) -> ProviderError {
 }
 
 pub(crate) fn creation_identity() -> Result<[u8; 6], ProviderError> {
-    let mut source = std::fs::File::open("/dev/urandom").map_err(|error| ProviderError::Open {
-        reason: format!("open OS identity entropy: {error}"),
+    // OS-backed entropy on every supported development platform, without
+    // weakening the per-instance synthetic identity requirement.
+    let mut entropy = [0; 6];
+    getrandom::fill(&mut entropy).map_err(|error| ProviderError::Open {
+        reason: format!("read OS identity entropy: {error}"),
     })?;
-    read_identity(&mut source)
+    read_identity(&mut &entropy[..])
+}
+
+/// Stable identity v1: FNV-1a 64-bit over a version prefix, family tag,
+/// separator and key. Keep the input encoding and little-endian extraction
+/// fixed for compatibility; this is not a cryptographic hash.
+pub(crate) fn derived_identity(family_tag: &str, key: &[u8]) -> [u8; 6] {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in b"vg-identity-v1\0"
+        .iter()
+        .chain(family_tag.as_bytes())
+        .chain(b"\0")
+        .chain(key)
+    {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    let mut identity = [0; 6];
+    identity.copy_from_slice(&hash.to_le_bytes()[..6]);
+    identity[0] = (identity[0] & 0xfc) | 0x02;
+    identity
+}
+
+// The session module is private; the already re-exported session type
+// provides crate-internal access without changing the common module surface.
+impl<D: HidDriver> ControllerSession<D> {
+    pub(crate) fn derived_identity(family_tag: &str, key: &[u8]) -> [u8; 6] {
+        derived_identity(family_tag, key)
+    }
 }
 
 fn read_identity(source: &mut impl std::io::Read) -> Result<[u8; 6], ProviderError> {
@@ -761,6 +937,53 @@ mod identity_tests {
             [254, 1, 2, 3, 4, 5]
         );
         assert!(read_identity(&mut &[1, 2][..]).is_err());
+    }
+
+    #[test]
+    fn derived_identities_have_pinned_vectors_and_valid_flags() {
+        use crate::{
+            dualsense::DualSenseIdentity, dualshock4::DualShock4Identity,
+            switch_pro::SwitchProIdentity,
+        };
+
+        let keys = ["", "com.example.app/player-1", "com.example.app/player-2"];
+        let mut seen = std::collections::BTreeSet::new();
+        let expected = [
+            [18, 206, 92, 128, 95, 181],
+            [106, 220, 39, 91, 196, 146],
+            [30, 222, 39, 91, 196, 147],
+        ];
+        for (key, bytes) in keys.into_iter().zip(expected) {
+            let identity = DualSenseIdentity::derive(key);
+            assert_eq!(identity, DualSenseIdentity::derive(key.as_bytes()));
+            assert_eq!(identity.bytes(), bytes);
+            assert_eq!(DualSenseIdentity::from_bytes(bytes).unwrap(), identity);
+            assert!(seen.insert(bytes));
+        }
+        let expected = [
+            [154, 124, 178, 62, 254, 98],
+            [6, 97, 125, 57, 152, 56],
+            [238, 91, 125, 57, 152, 53],
+        ];
+        for (key, bytes) in keys.into_iter().zip(expected) {
+            let identity = DualShock4Identity::derive(key);
+            assert_eq!(identity, DualShock4Identity::derive(key.as_bytes()));
+            assert_eq!(identity.bytes(), bytes);
+            assert_eq!(DualShock4Identity::from_bytes(bytes).unwrap(), identity);
+            assert!(seen.insert(bytes));
+        }
+        let expected = [
+            [78, 212, 184, 92, 23, 88],
+            [230, 214, 68, 66, 245, 222],
+            [154, 216, 68, 66, 245, 223],
+        ];
+        for (key, bytes) in keys.into_iter().zip(expected) {
+            let identity = SwitchProIdentity::derive(key);
+            assert_eq!(identity, SwitchProIdentity::derive(key.as_bytes()));
+            assert_eq!(identity.bytes(), bytes);
+            assert_eq!(SwitchProIdentity::from_bytes(bytes).unwrap(), identity);
+            assert!(seen.insert(bytes));
+        }
     }
 }
 

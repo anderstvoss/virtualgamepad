@@ -24,11 +24,9 @@
 //! assert_eq!(state, SteamController2026Inputs::default());
 //! ```
 
-#[allow(dead_code)]
 mod codec;
 mod controller;
 mod definition;
-#[allow(dead_code)] // Exact compiled capture is used by wired UHID.
 mod descriptor;
 mod evdev;
 mod lizard;
@@ -40,7 +38,10 @@ pub use controller::{
     create_steam_controller_2026,
 };
 pub(crate) use definition::SteamController2026Definition;
-pub use streaming::{SteamController2026StreamOutputs, SteamController2026StreamPacket};
+pub use streaming::{
+    SteamController2026HostCommand, SteamController2026Pcm, SteamController2026StreamOutputs,
+    SteamController2026StreamPacket,
+};
 
 /// Stable compiled family ID for the wired Steam family.
 pub use gr_controller_wire::registry::ids::STEAM_CONTROLLER_2026 as STEAM_CONTROLLER_2026_ID;
@@ -244,7 +245,7 @@ impl SteamController2026Inputs {
 
 // steam-c6-battery-43: optional caller-supplied raw status; no manufactured
 // voltage, charge state or report cadence is emitted at creation.
-#[allow(dead_code)] // Optional private encoder; no battery API or creation path yet.
+#[cfg(test)] // Private battery fixture encoder; no battery API or creation path yet.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Battery {
     state: u8,

@@ -69,6 +69,9 @@ pub struct Xbox360OutputState {
 pub(crate) trait OutputState: Clone + Default {
     fn apply(&mut self, report: &Report) -> Result<(), ReplyError>;
     fn from_native(playback: NativePlayback) -> Self;
+    fn revision(&self) -> Option<u64> {
+        None
+    }
     fn from_worker(_: WorkerOutputs) -> Option<Self> {
         None
     }
@@ -116,6 +119,9 @@ macro_rules! worker_view {
     };
 }
 impl OutputState for DualSenseOutputState {
+    fn revision(&self) -> Option<u64> {
+        Some(self.revision)
+    }
     worker_view!(DualSense);
     fn apply(&mut self, report: &Report) -> Result<(), ReplyError> {
         // Called only after the personality has accepted the exact report shape.
@@ -129,7 +135,6 @@ impl OutputState for DualSenseOutputState {
             speaker_volume,
             microphone_volume,
             speaker_preamp,
-            player_leds,
             lightbar_rgb,
             ..
         } = crate::dualsense::decode_dualsense_hid_output(report.id(), b.to_vec())
@@ -148,6 +153,11 @@ impl OutputState for DualSenseOutputState {
             if b[1] & 1 != 0 {
                 next.mute_led = Some(b[8]);
             }
+            // The legacy retained field keeps the exact player byte; the
+            // typed HID event splits the five indicators from bit 5.
+            if b[1] & 0x10 != 0 {
+                next.player_leds = Some(b[43]);
+            }
             macro_rules! retain { ($($field:ident),*) => { $(if $field.is_some() { next.$field = $field; })* }; }
             retain!(
                 microphone_muted,
@@ -155,7 +165,6 @@ impl OutputState for DualSenseOutputState {
                 speaker_volume,
                 microphone_volume,
                 speaker_preamp,
-                player_leds,
                 lightbar_rgb
             );
         }
@@ -166,7 +175,17 @@ impl OutputState for DualSenseOutputState {
 impl OutputState for DualShock4OutputState {
     worker_view!(DualShock4);
     fn apply(&mut self, report: &Report) -> Result<(), ReplyError> {
-        let b = report.payload();
+        let payload = report.payload();
+        // BT report 0x11 adds hardware/audio control ahead of the common
+        // effect flags. Its CRC is checked by the controller protocol first.
+        let b = if report.id() == Some(0x11) {
+            payload.get(2..).ok_or(ReplyError::Invalid)?
+        } else {
+            payload
+        };
+        if b.len() < 10 {
+            return Err(ReplyError::Invalid);
+        }
         let mut next = self.clone();
         if b[0] & 1 != 0 {
             next.motors = Some([b[4], b[3]]);

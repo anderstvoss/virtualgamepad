@@ -5,6 +5,8 @@ use crate::steam_controller_2026::{
 use gr_hid::{HostEvent, Limits, Request, RequestId, Runtime, Transport};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
+mod lizard;
+
 fn fixture(name: &str) -> Vec<u8> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures/protocol-research")
@@ -454,12 +456,18 @@ fn haptics_decode_every_distinct_field_and_retain_each_report_without_device_ack
     let mut protocol = SteamProtocol::default();
     for (index, (name, expected)) in OUTPUTS.iter().enumerate() {
         let r = report(ReportType::Output, name);
-        assert_eq!(protocol.output(r.clone(), 0), Ok(Some(expected.clone())));
+        assert_eq!(
+            protocol.output(r.clone(), 0),
+            Ok(Some(WiredHaptic::Legacy(expected.clone())))
+        );
         assert_eq!(protocol.outputs.haptics[index], Some(expected.clone()));
         let revision = protocol.outputs.revision;
         assert_eq!(
             protocol.request(&RequestKind::Set(r), 1),
-            (Reply::Set(Ok(())), Some(expected.clone()))
+            (
+                Reply::Set(Ok(())),
+                Some(WiredHaptic::Legacy(expected.clone()))
+            )
         );
         assert_eq!(protocol.outputs.revision, revision);
         let zero = name.strip_suffix("-fields").unwrap();
@@ -873,7 +881,7 @@ fn fake_runtime_restart_resends_current_state_once_and_error_requests_complete_i
         );
         assert_eq!(
             runtime.service(20 + ordinal).unwrap(),
-            vec![expected.clone()]
+            vec![WiredHaptic::Legacy(expected.clone())]
         );
         assert_eq!(
             fake.0.borrow().commands.last(),
@@ -1089,7 +1097,9 @@ fn wired_codec_emissions_and_acceptance_match_the_physical_descriptor() {
     for id in 1..=u8::MAX {
         for len in 0..=64 {
             let report = Report::new(ReportType::Output, Some(id), vec![0; len]).unwrap();
-            if SteamController2026Haptic::decode(&report).is_ok() {
+            if SteamController2026Haptic::decode(&report).is_ok()
+                || SteamController2026StreamPacket::decode(&report).is_ok()
+            {
                 if id == 0x83 && len == 63 {
                     // A host transport buffer may be padded; the physical
                     // descriptor still declares nine bytes, not 63.
@@ -1156,6 +1166,85 @@ fn serial_reply_supports_the_kernel_request_length() {
         panic!("serial query should succeed");
     };
     assert_eq!(&reply.wire()[..13], b"\x01\xae\x09\x01VGP-TEST\0");
+}
+
+/// steam-alpha2-ae-selector1-short-form and steam-alpha2-ae-virtual-length-rejection:
+/// all three forms retain the same synthetic descriptor-sized GET reply.
+#[test]
+fn serial_selector1_short_form_completes_each_poll_and_closes_once() {
+    for compat in [false, true] {
+        let fake = Fake::default();
+        let mut runtime = Runtime::new(
+            SteamHidProtocol::with_options("VGP-TEST-0123456789".into(), compat),
+            fake.clone(),
+            1,
+            Limits::default(),
+        )
+        .unwrap();
+        let mut expected_wire = [0; 64];
+        expected_wire[..23].copy_from_slice(b"\x01\xae\x14\x01VGP-TEST-0123456789");
+        let serial_reply = Reply::Get(Ok(Report::from_wire(
+            ReportType::Feature,
+            true,
+            &expected_wire,
+        )
+        .unwrap()));
+        runtime.service(0).unwrap();
+        let mut ordinal = 1;
+        for (length, selector, accepted) in [
+            (1, 1, true),
+            (21, 1, true),
+            (22, 1, true),
+            (2, 1, false),
+            (1, 1, true),
+            (1, 2, false),
+            (1, 1, true),
+            (23, 1, false),
+        ] {
+            let mut wire = [0; 64];
+            wire[..4].copy_from_slice(&[1, 0xae, length, selector]);
+            let request = Report::from_wire(ReportType::Feature, true, &wire).unwrap();
+            let (set_reply, get_reply) = if accepted {
+                (Reply::Set(Ok(())), serial_reply.clone())
+            } else {
+                (
+                    Reply::Set(Err(ReplyError::Invalid)),
+                    Reply::Get(Err(ReplyError::Unsupported)),
+                )
+            };
+            for (kind, expected) in [(RequestKind::Set(request), set_reply), (get(), get_reply)] {
+                enqueue(&fake, ordinal, kind);
+                runtime.service(ordinal * 2).unwrap();
+                let command = Command::Reply {
+                    token: RequestId {
+                        session: 1,
+                        ordinal,
+                    },
+                    reply: expected,
+                };
+                assert_eq!(fake.0.borrow().commands.last(), Some(&command));
+                assert!(fake.0.borrow().events.is_empty());
+                assert!(!runtime.wants_write());
+                runtime.service(ordinal * 2 + 1).unwrap();
+                assert_eq!(
+                    fake.0
+                        .borrow()
+                        .commands
+                        .iter()
+                        .filter(|c| matches!(c, Command::Reply { token, .. } if token.ordinal == ordinal))
+                        .count(),
+                    1
+                );
+                assert!(!runtime.wants_write());
+                ordinal += 1;
+            }
+        }
+        runtime.close().unwrap();
+        runtime.close().unwrap();
+        assert_eq!(runtime.service(ordinal * 2), Err(Error::Closed));
+        drop(runtime);
+        assert_eq!(fake.0.borrow().closes, 1);
+    }
 }
 
 fn detection_fixture(name: &str) -> Vec<u8> {
@@ -1650,14 +1739,12 @@ fn runtime_stream_request(
 
 #[test]
 fn streaming_runtime_completes_config_data_rejection_and_stop_in_each_poll() {
+    use crate::host_output::{HostOutputCommand, HostOutputKind};
     let fake = Fake::default();
-    let mut runtime = Runtime::new(
-        SteamHidProtocol::with_streaming_options("VGP-FAKE".into(), false, true),
-        fake.clone(),
-        1,
-        Limits::default(),
-    )
-    .unwrap();
+    let journal = Journal::new(super::super::streaming::JOURNAL_LIMITS).unwrap();
+    let mut protocol = SteamHidProtocol::with_streaming_options("VGP-FAKE".into(), false, true);
+    protocol.journal = Some(journal.clone());
+    let mut runtime = Runtime::new(protocol, fake.clone(), 1, Limits::default()).unwrap();
     runtime.service(0).unwrap();
     let success = Reply::Set(Ok(()));
     for (ordinal, bytes) in [[2, 2, 0], [2, 5, 0]].into_iter().enumerate() {
@@ -1685,10 +1772,7 @@ fn streaming_runtime_completes_config_data_rejection_and_stop_in_each_poll() {
             streamed_output(0x87, &mono),
             success.clone()
         ),
-        vec![RawReverseEvent::HidOutput {
-            report_id: Some(0x87),
-            bytes: mono
-        }]
+        Vec::new()
     );
     let mut stereo = vec![0x11; 63];
     stereo[0] = 30;
@@ -1700,10 +1784,7 @@ fn streaming_runtime_completes_config_data_rejection_and_stop_in_each_poll() {
             streamed_output(0x88, &stereo),
             success.clone()
         ),
-        vec![RawReverseEvent::HidOutput {
-            report_id: Some(0x88),
-            bytes: stereo
-        }]
+        Vec::new()
     );
     for ordinal in 4..=5 {
         let target = if ordinal == 4 { 2 } else { 5 };
@@ -1715,6 +1796,25 @@ fn streaming_runtime_completes_config_data_rejection_and_stop_in_each_poll() {
             success.clone(),
         );
     }
+    let read = journal.read(journal.cursor(), 16).unwrap();
+    assert_eq!(read.gap, None);
+    let pcm = read
+        .records
+        .into_iter()
+        .filter_map(|entry| match entry.kind {
+            HostOutputKind::Accepted(HostOutputCommand::Hid {
+                command:
+                    SteamController2026HostCommand::Mono { .. }
+                    | SteamController2026HostCommand::Stereo { .. },
+                report,
+            }) => Some(report.wire().to_vec()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        pcm,
+        [[vec![0x87], mono].concat(), [vec![0x88], stereo].concat()]
+    );
     let feedback = fake
         .0
         .borrow()
@@ -2256,344 +2356,6 @@ fn negative_trigger_validation_preserves_feature_query_and_input_sequence() {
     assert_eq!(protocol.protocol.sequence, 1);
 }
 
-fn captured_desktop_reports() -> std::collections::BTreeSet<Vec<u8>> {
-    include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/fixtures/protocol-research/steam-d9-lizard-desktop.hex"
-    ))
-    .lines()
-    .map(|line| {
-        line.as_bytes()
-            .chunks_exact(2)
-            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-            .collect()
-    })
-    .collect()
-}
-
-fn desktop_reports(protocol: &mut SteamHidProtocol, state: &State, now: u64) -> Vec<Vec<u8>> {
-    protocol
-        .input(state, now)
-        .unwrap()
-        .into_iter()
-        .filter(|r| matches!(r.id(), Some(0x40 | 0x41)))
-        .map(|r| r.wire())
-        .collect()
-}
-
-#[test]
-fn lizard_option_off_is_silent_and_native_input_is_preserved() {
-    let state = all_buttons();
-    let mut off = SteamHidProtocol::with_desktop_options("VGP-FAKE".into(), true, false, false);
-    assert!(desktop_reports(&mut off, &state, 0).is_empty());
-    assert_eq!(
-        off.input(&state, 1).unwrap()[0].wire()[2..6],
-        state.button_bits().to_le_bytes()
-    );
-    assert!(!crate::steam_controller_2026::SteamController2026Options::default().lizard_mode());
-}
-
-#[test]
-fn lizard_single_keys_match_observed_complete_reports_and_release_once() {
-    for (button, usage) in [
-        (Button::A, 0x28),
-        (Button::B, 0x29),
-        (Button::Menu, 0x29),
-        (Button::View, 0x2b),
-        (Button::Up, 0x52),
-        (Button::Down, 0x51),
-        (Button::Left, 0x50),
-        (Button::Right, 0x4f),
-    ] {
-        let mut p = SteamHidProtocol::with_desktop_options("VGP-FAKE".into(), true, false, true);
-        let mut s = State::default();
-        s.set_button(button, true);
-        let expected = vec![0x41, 0, 0, usage, 0, 0, 0, 0, 0];
-        assert!(captured_desktop_reports().contains(&expected));
-        assert_eq!(desktop_reports(&mut p, &s, 0), vec![expected]);
-        assert!(desktop_reports(&mut p, &s, 1).is_empty());
-        s.neutralize();
-        assert_eq!(
-            desktop_reports(&mut p, &s, 2),
-            vec![vec![0x41, 0, 0, 0, 0, 0, 0, 0, 0]]
-        );
-        assert!(desktop_reports(&mut p, &s, 3).is_empty());
-    }
-    for button in [
-        Button::X,
-        Button::Y,
-        Button::Qam,
-        Button::Steam,
-        Button::L4,
-        Button::L5,
-        Button::R4,
-        Button::R5,
-        Button::LeftShoulder,
-        Button::RightShoulder,
-        Button::LeftStick,
-        Button::RightStick,
-    ] {
-        let mut p = SteamHidProtocol::with_desktop_options("VGP-FAKE".into(), true, false, true);
-        let mut s = State::default();
-        s.set_button(button, true);
-        assert!(desktop_reports(&mut p, &s, 0).is_empty());
-    }
-}
-
-#[test]
-fn lizard_mouse_uses_native_trigger_bits_repeats_and_releases() {
-    for mask in [0, 1, 2] {
-        assert!(captured_desktop_reports().contains(&vec![0x40, mask, 0, 0, 0, 0]));
-    }
-    for (button, mask) in [(Button::LeftTrigger, 2), (Button::RightTrigger, 1)] {
-        let mut p = SteamHidProtocol::with_desktop_options("VGP-FAKE".into(), true, false, true);
-        let mut s = State {
-            triggers: [32767; 2],
-            ..State::default()
-        };
-        assert!(
-            desktop_reports(&mut p, &s, 0).is_empty(),
-            "no guessed analogue threshold"
-        );
-        s.set_button(button, true);
-        assert_eq!(
-            desktop_reports(&mut p, &s, 1),
-            vec![vec![0x40, mask, 0, 0, 0, 0]]
-        );
-        assert_eq!(p.deadline(), Some(4001));
-        assert_eq!(
-            desktop_reports(&mut p, &s, 4001),
-            vec![vec![0x40, mask, 0, 0, 0, 0]]
-        );
-        s.set_button(button, false);
-        assert_eq!(
-            desktop_reports(&mut p, &s, 8001),
-            vec![vec![0x40, 0, 0, 0, 0, 0]]
-        );
-        assert_eq!(p.deadline(), None);
-    }
-}
-
-#[test]
-fn lizard_pad_scaling_fraction_overflow_and_contact_boundaries_are_bounded() {
-    let mut p = SteamHidProtocol::with_desktop_options("VGP-FAKE".into(), true, false, true);
-    let mut s = State::default();
-    s.pads[1].touch = true;
-    s.pads[1].position = [-32000, -32000];
-    assert!(
-        desktop_reports(&mut p, &s, 0).is_empty(),
-        "contact establishes baseline"
-    );
-    s.pads[1].position = [-31936, -31936];
-    assert!(desktop_reports(&mut p, &s, 1).is_empty());
-    s.pads[1].position = [-31872, -31872];
-    assert_eq!(
-        desktop_reports(&mut p, &s, 2),
-        vec![vec![0x40, 0, 1, 255, 0, 0]]
-    );
-    s.pads[1].position = [32000, 32000];
-    let reports = desktop_reports(&mut p, &s, 3);
-    assert!(reports.len() <= 4);
-    assert_eq!(
-        reports
-            .iter()
-            .map(|r| i32::from(i8::from_le_bytes([r[2]])))
-            .sum::<i32>(),
-        499
-    );
-    assert_eq!(
-        reports
-            .iter()
-            .map(|r| i32::from(i8::from_le_bytes([r[3]])))
-            .sum::<i32>(),
-        -499
-    );
-    s.pads[1].touch = false;
-    assert!(desktop_reports(&mut p, &s, 4).is_empty());
-    s.pads[1].position = [-32000, 32000];
-    s.pads[1].touch = true;
-    assert!(desktop_reports(&mut p, &s, 5).is_empty());
-    s.pads[0].touch = true;
-    p.input(&s, 6).unwrap();
-    s.pads[0].position = [1024, 1024];
-    assert_eq!(
-        desktop_reports(&mut p, &s, 7),
-        vec![vec![0x40, 0, 0, 0, 255, 1]]
-    );
-    s.pads[0].click = true;
-    assert!(desktop_reports(&mut p, &s, 8).is_empty());
-    s.pads[1].click = true;
-    assert_eq!(
-        desktop_reports(&mut p, &s, 9),
-        vec![vec![0x40, 1, 0, 0, 0, 0]]
-    );
-}
-
-#[test]
-fn lizard_setting9_gates_mouse_and_mapping_clear_gates_keyboard_independently() {
-    let mut p = SteamHidProtocol::with_desktop_options("VGP-FAKE".into(), true, false, true);
-    let mut s = State::default();
-    s.pads[1].touch = true;
-    p.input(&s, 0).unwrap();
-    assert_eq!(
-        p.request(&compat_setting_request(&[(9, 0)]), 1).0,
-        Reply::Set(Ok(()))
-    );
-    s.pads[1].position = [2048, 2048];
-    s.set_button(Button::A, true);
-    assert_eq!(
-        desktop_reports(&mut p, &s, 2),
-        vec![vec![0x41, 0, 0, 0x28, 0, 0, 0, 0, 0]]
-    );
-    assert_eq!(
-        p.request(&set("feature-lizard-disable-clear"), 3).0,
-        Reply::Set(Ok(()))
-    );
-    assert_eq!(
-        desktop_reports(&mut p, &s, 4),
-        vec![vec![0x41, 0, 0, 0, 0, 0, 0, 0, 0]]
-    );
-    assert_eq!(
-        p.request(&set("feature-lizard-enable-map"), 5).0,
-        Reply::Set(Ok(()))
-    );
-    assert_eq!(
-        desktop_reports(&mut p, &s, 6),
-        vec![vec![0x41, 0, 0, 0x28, 0, 0, 0, 0, 0]]
-    );
-    assert_eq!(
-        p.request(&set("feature-lizard-enable-defaults"), 7).0,
-        Reply::Set(Ok(()))
-    );
-    assert_eq!(
-        p.request(&compat_setting_request(&[(71, 1)]), 8).0,
-        Reply::Set(Ok(()))
-    );
-    s.neutralize();
-    p.input(&s, 9).unwrap();
-    assert!(
-        desktop_reports(&mut p, &s, 10_000_000).is_empty(),
-        "no invented watchdog output"
-    );
-}
-
-#[test]
-fn lizard_fake_polling_acks_every_mode_write_and_cleanup_preserves_sibling() {
-    let a = Fake::default();
-    let b = Fake::default();
-    let mut first = Runtime::new(
-        SteamHidProtocol::with_desktop_options("VGP-A".into(), true, false, true),
-        a.clone(),
-        1,
-        Limits::default(),
-    )
-    .unwrap();
-    let mut sibling = Runtime::new(
-        SteamHidProtocol::with_desktop_options("VGP-B".into(), true, false, true),
-        b.clone(),
-        1,
-        Limits::default(),
-    )
-    .unwrap();
-    first.service(0).unwrap();
-    sibling.service(0).unwrap();
-    for (i, request) in [
-        compat_setting_request(&[(9, 0)]),
-        set("feature-lizard-disable-clear"),
-        set("feature-lizard-enable-map"),
-        set("feature-lizard-enable-defaults"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let i = u64::try_from(i).unwrap() + 1;
-        enqueue(&a, i, request);
-        first.service(i).unwrap();
-        assert_eq!(a.0.borrow().commands.iter().filter(|c|matches!(c,Command::Reply{token,reply:Reply::Set(Ok(()))}if token.ordinal==i)).count(),1);
-        assert!(!first.wants_write());
-    }
-    first
-        .update(|s| {
-            s.set_button(Button::A, true);
-            Ok(())
-        })
-        .unwrap();
-    first.service(20).unwrap();
-    first.close().unwrap();
-    first.close().unwrap();
-    sibling
-        .update(|s| {
-            s.set_button(Button::View, true);
-            Ok(())
-        })
-        .unwrap();
-    sibling.service(21).unwrap();
-    assert!(
-        b.0.borrow()
-            .commands
-            .iter()
-            .any(|c| matches!(c,Command::Input(r)if r.wire()==vec![0x41,0,0,0x2b,0,0,0,0,0]))
-    );
-    assert_eq!(a.0.borrow().closes, 1);
-    sibling.close().unwrap();
-    let mut p = SteamHidProtocol::with_desktop_options("VGP-C".into(), true, false, true);
-    let mut s = State::default();
-    s.set_button(Button::RightTrigger, true);
-    p.input(&s, 0).unwrap();
-    p.lifecycle(Lifecycle::Stop, 1);
-    p.lifecycle(Lifecycle::Stop, 2);
-    assert!(p.input(&s, 3).unwrap().is_empty());
-    assert_eq!(p.deadline(), None);
-    p.lifecycle(
-        Lifecycle::Start {
-            numbered_input: true,
-            numbered_output: true,
-            numbered_feature: true,
-        },
-        4,
-    );
-    assert!(desktop_reports(&mut p, &State::default(), 5).is_empty());
-}
-
-#[test]
-fn lizard_keyboard_deduplicates_shared_keys_and_reports_six_slot_rollover() {
-    let mut p = SteamHidProtocol::with_desktop_options("VGP-FAKE".into(), true, false, true);
-    let mut s = State::default();
-    s.set_button(Button::B, true);
-    s.set_button(Button::Menu, true);
-    assert_eq!(
-        desktop_reports(&mut p, &s, 0),
-        vec![vec![0x41, 0, 0, 0x29, 0, 0, 0, 0, 0]]
-    );
-    s.set_button(Button::B, false);
-    assert!(desktop_reports(&mut p, &s, 1).is_empty());
-    for button in [
-        Button::A,
-        Button::View,
-        Button::Up,
-        Button::Down,
-        Button::Left,
-        Button::Right,
-    ] {
-        s.set_button(button, true);
-    }
-    assert_eq!(
-        desktop_reports(&mut p, &s, 2),
-        vec![vec![0x41, 0, 0, 1, 1, 1, 1, 1, 1]]
-    );
-    s.set_button(Button::A, false);
-    let keys = desktop_reports(&mut p, &s, 3);
-    assert_eq!(
-        keys,
-        vec![vec![0x41, 0, 0, 0x29, 0x2b, 0x4f, 0x50, 0x51, 0x52]]
-    );
-    s.neutralize();
-    assert_eq!(
-        desktop_reports(&mut p, &s, 4),
-        vec![vec![0x41, 0, 0, 0, 0, 0, 0, 0, 0]]
-    );
-}
-
 #[test]
 fn update_and_bootloader_requests_never_schedule_an_accepted_exchange() {
     // Synthetic zero-data requests against a fake transport only. This test
@@ -2632,256 +2394,6 @@ fn update_and_bootloader_requests_never_schedule_an_accepted_exchange() {
     runtime.close().unwrap();
     runtime.close().unwrap();
     assert_eq!(fake.0.borrow().closes, 1);
-}
-
-#[test]
-fn lizard_batched_mode_changes_clear_mouse_history_but_invalid_batches_preserve_it() {
-    let mut p = SteamHidProtocol::with_desktop_options("VGP-FAKE".into(), true, false, true);
-    let mut s = State::default();
-    s.pads[1].touch = true;
-    assert!(desktop_reports(&mut p, &s, 0).is_empty());
-    s.pads[1].position = [128, 0];
-    assert_eq!(
-        desktop_reports(&mut p, &s, 1),
-        vec![vec![0x40, 0, 1, 0, 0, 0]]
-    );
-    // No input poll between either pair of host mode requests.
-    for (off, on) in [
-        (
-            compat_setting_request(&[(9, 0)]),
-            compat_setting_request(&[(9, 1)]),
-        ),
-        (
-            set("feature-lizard-disable-clear"),
-            set("feature-lizard-enable-map"),
-        ),
-    ] {
-        assert_eq!(p.request(&off, 2).0, Reply::Set(Ok(())));
-        assert_eq!(p.request(&on, 3).0, Reply::Set(Ok(())));
-        s.pads[1].position[0] = -s.pads[1].position[0] + 1000;
-        assert!(desktop_reports(&mut p, &s, 4).is_empty());
-        s.pads[1].position[0] += 128;
-        assert_eq!(
-            desktop_reports(&mut p, &s, 5),
-            vec![vec![0x40, 0, 1, 0, 0, 0]]
-        );
-    }
-    assert_eq!(
-        p.request(&compat_setting_request(&[(9, 0), (250, 1)]), 6).0,
-        Reply::Set(Err(ReplyError::Unsupported))
-    );
-    s.pads[1].position[0] += 128;
-    assert_eq!(
-        desktop_reports(&mut p, &s, 7),
-        vec![vec![0x40, 0, 1, 0, 0, 0]]
-    );
-}
-
-#[test]
-fn lizard_mapping_transitions_release_held_mouse_and_keys_exactly_once() {
-    for request in [
-        set("feature-lizard-disable-clear"),
-        set("feature-lizard-enable-map"),
-    ] {
-        let mut p = SteamHidProtocol::with_desktop_options("VGP-FAKE".into(), true, false, true);
-        let mut s = State::default();
-        s.set_button(Button::A, true);
-        s.set_button(Button::RightTrigger, true);
-        assert_eq!(desktop_reports(&mut p, &s, 0).len(), 2);
-        assert_eq!(p.request(&request, 1).0, Reply::Set(Ok(())));
-        assert_eq!(p.deadline(), Some(0));
-        // A second accepted reset before polling must preserve/coalesce releases.
-        assert_eq!(p.request(&request, 2).0, Reply::Set(Ok(())));
-        assert_eq!(
-            desktop_reports(&mut p, &s, 3),
-            vec![
-                vec![0x40, 0, 0, 0, 0, 0],
-                vec![0x41, 0, 0, 0, 0, 0, 0, 0, 0],
-            ]
-        );
-        assert_eq!(p.deadline(), None);
-        s.neutralize();
-        for now in [4, 4_000, 1_000_000] {
-            assert!(desktop_reports(&mut p, &s, now).is_empty());
-        }
-    }
-}
-
-#[test]
-fn lizard_mouse_only_transitions_release_buttons_and_preserve_held_keyboard() {
-    for request in [
-        compat_setting_request(&[(9, 0)]),
-        set("feature-lizard-enable-defaults"),
-    ] {
-        let mut p = SteamHidProtocol::with_desktop_options("VGP-FAKE".into(), true, false, true);
-        let mut s = State::default();
-        s.set_button(Button::A, true);
-        s.set_button(Button::LeftTrigger, true);
-        assert_eq!(desktop_reports(&mut p, &s, 0).len(), 2);
-        assert_eq!(p.request(&request, 1).0, Reply::Set(Ok(())));
-        assert_eq!(p.deadline(), Some(0));
-        assert_eq!(
-            desktop_reports(&mut p, &s, 2),
-            vec![vec![0x40, 0, 0, 0, 0, 0]]
-        );
-        s.set_button(Button::LeftTrigger, false);
-        assert!(desktop_reports(&mut p, &s, 3).is_empty());
-        s.set_button(Button::A, false);
-        assert_eq!(
-            desktop_reports(&mut p, &s, 4),
-            vec![vec![0x41, 0, 0, 0, 0, 0, 0, 0, 0]]
-        );
-        assert!(desktop_reports(&mut p, &s, 5).is_empty());
-    }
-}
-
-#[test]
-fn lizard_empty_or_rejected_mode_changes_queue_no_release() {
-    for request in [
-        set("feature-lizard-disable-clear"),
-        set("feature-lizard-enable-map"),
-        set("feature-lizard-enable-defaults"),
-        compat_setting_request(&[(9, 0)]),
-    ] {
-        let mut p = SteamHidProtocol::with_desktop_options("VGP-FAKE".into(), true, false, true);
-        assert!(desktop_reports(&mut p, &State::default(), 0).is_empty());
-        assert_eq!(p.request(&request, 1).0, Reply::Set(Ok(())));
-        assert_eq!(p.deadline(), None);
-        assert!(desktop_reports(&mut p, &State::default(), 2).is_empty());
-    }
-    let mut p = SteamHidProtocol::with_desktop_options("VGP-FAKE".into(), true, false, true);
-    let mut s = State::default();
-    s.set_button(Button::A, true);
-    s.set_button(Button::RightTrigger, true);
-    p.input(&s, 0).unwrap();
-    let before = p.protocol.outputs.clone();
-    assert_eq!(
-        p.request(&compat_setting_request(&[(9, 0), (250, 1)]), 1).0,
-        Reply::Set(Err(ReplyError::Unsupported))
-    );
-    assert_eq!(p.protocol.outputs, before);
-    assert!(!p.protocol.desktop.has_releases());
-    // The existing held-button refresh is not a release or a key re-press.
-    assert_eq!(
-        desktop_reports(&mut p, &s, 2),
-        vec![vec![0x40, 1, 0, 0, 0, 0]]
-    );
-    assert_eq!(
-        p.request(&compat_setting_request(&[(9, 2)]), 3).0,
-        Reply::Set(Err(ReplyError::Invalid))
-    );
-    assert!(!p.protocol.desktop.has_releases());
-}
-
-#[test]
-fn lizard_runtime_services_release_without_application_input_and_preserves_sibling() {
-    let fake = Fake::default();
-    let sibling_fake = Fake::default();
-    let mut runtime = Runtime::new(
-        SteamHidProtocol::with_desktop_options("VGP-FAKE".into(), true, false, true),
-        fake.clone(),
-        1,
-        Limits::default(),
-    )
-    .unwrap();
-    let mut sibling = Runtime::new(
-        SteamHidProtocol::with_desktop_options("VGP-SIBLING".into(), true, false, true),
-        sibling_fake.clone(),
-        1,
-        Limits::default(),
-    )
-    .unwrap();
-    runtime.service(0).unwrap();
-    sibling.service(0).unwrap();
-    for r in [&mut runtime, &mut sibling] {
-        r.update(|s| {
-            s.set_button(Button::A, true);
-            s.set_button(Button::RightTrigger, true);
-            Ok(())
-        })
-        .unwrap();
-        r.service(1).unwrap();
-    }
-    let rejected_start = fake.0.borrow().commands.len();
-    enqueue(&fake, 1, compat_setting_request(&[(9, 0), (250, 1)]));
-    runtime.service(2).unwrap();
-    let rejected = fake.0.borrow().commands[rejected_start..].to_vec();
-    assert_eq!(rejected.len(), 1);
-    assert!(matches!(
-        &rejected[0],
-        Command::Reply {
-            reply: Reply::Set(Err(ReplyError::Unsupported)),
-            ..
-        }
-    ));
-    let start = fake.0.borrow().commands.len();
-    enqueue(&fake, 2, set("feature-lizard-disable-clear"));
-    runtime.service(3).unwrap();
-    let commands = fake.0.borrow().commands[start..].to_vec();
-    assert!(matches!(
-        &commands[0],
-        Command::Reply {
-            reply: Reply::Set(Ok(())),
-            ..
-        }
-    ));
-    let released: Vec<_> = commands
-        .iter()
-        .filter_map(|c| match c {
-            Command::Input(r) if matches!(r.id(), Some(0x40 | 0x41)) => Some(r.wire()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        released,
-        vec![
-            vec![0x40, 0, 0, 0, 0, 0],
-            vec![0x41, 0, 0, 0, 0, 0, 0, 0, 0]
-        ]
-    );
-    let count = fake.0.borrow().commands.len();
-    for now in [4, 4_001, 20_000] {
-        runtime.service(now).unwrap();
-    }
-    assert_eq!(fake.0.borrow().commands.len(), count);
-    let sibling_start = sibling_fake.0.borrow().commands.len();
-    sibling.service(4_001).unwrap();
-    assert!(
-        sibling_fake.0.borrow().commands[sibling_start..]
-            .iter()
-            .any(|c| matches!(c, Command::Input(r) if r.wire() == vec![0x40, 1, 0, 0, 0, 0]))
-    );
-    runtime.close().unwrap();
-    runtime.close().unwrap();
-    sibling.close().unwrap();
-    assert_eq!(fake.0.borrow().closes, 1);
-    assert_eq!(sibling_fake.0.borrow().closes, 1);
-}
-
-#[test]
-fn lizard_stop_discards_pending_releases_without_replaying_them_after_start() {
-    let mut p = SteamHidProtocol::with_desktop_options("VGP-FAKE".into(), true, false, true);
-    let mut s = State::default();
-    s.set_button(Button::A, true);
-    s.set_button(Button::RightTrigger, true);
-    p.input(&s, 0).unwrap();
-    p.request(&set("feature-lizard-disable-clear"), 1);
-    assert!(p.protocol.desktop.has_releases());
-    p.lifecycle(Lifecycle::Stop, 2);
-    p.lifecycle(Lifecycle::Stop, 3);
-    assert!(!p.protocol.desktop.has_releases());
-    assert_eq!(p.deadline(), None);
-    assert!(p.input(&s, 4).unwrap().is_empty());
-    p.lifecycle(
-        Lifecycle::Start {
-            numbered_input: true,
-            numbered_output: true,
-            numbered_feature: true,
-        },
-        5,
-    );
-    p.request(&set("feature-lizard-enable-map"), 6);
-    assert!(desktop_reports(&mut p, &State::default(), 7).is_empty());
 }
 
 #[test]
@@ -2940,4 +2452,198 @@ fn status_tracks_live_modes_and_counter_without_owning_source_time() {
         3,
     );
     assert_eq!(protocol.status(), before_stop);
+}
+
+#[test]
+fn pcm_identical_and_short_writes_update_retained_counters_without_a_reader() {
+    let mut protocol = SteamHidProtocol::with_streaming_options("VGP-FAKE".into(), false, true);
+    assert_eq!(
+        protocol.request(&streamed_output(0x86, &[2, 2, 0]), 0).0,
+        Reply::Set(Ok(()))
+    );
+    let mut revision = protocol.outputs.revision;
+    for body in [
+        [0, 0x55, 0xaa, 0x34, 0x12].as_slice(),
+        &[0, 0x55, 0xaa, 0x34, 0x12],
+        &[0, 0x78, 0x56],
+    ] {
+        let (reply, event) = protocol.request(&streamed_output(0x87, body), 1);
+        assert_eq!(reply, Reply::Set(Ok(())));
+        assert_eq!(event, None);
+        assert!(protocol.outputs.revision > revision);
+        revision = protocol.outputs.revision;
+    }
+    assert_eq!(protocol.outputs.streaming.received_bytes, [10, 0, 0, 0]);
+}
+
+#[test]
+fn journal_matches_each_pcm_write_and_keeps_rejections_distinct() {
+    use super::super::streaming::JOURNAL_LIMITS;
+    use crate::host_output::{HostOutputCommand, HostOutputKind};
+    let mut protocol = SteamHidProtocol::with_streaming_options("VGP-FAKE".into(), false, true);
+    let journal = Journal::new(JOURNAL_LIMITS).unwrap();
+    protocol.journal = Some(journal.clone());
+    let mono = [0, 0x34, 0x12, 0, 0x80];
+    let short = [4, 0x78, 0x56];
+    let mut stereo = [0xa5; 63];
+    stereo[0] = 2;
+    stereo[1..3].copy_from_slice(&[0xff, 0xff]);
+    stereo[32..34].copy_from_slice(&[0xff, 0x7f]);
+    let writes: [(u8, &[u8], _); 9] = [
+        (0x87, &mono, Err(ReplyError::Invalid)),
+        (0x86, &[2, 5, 0], Ok(())),
+        (0x86, &[2, 2, 0], Ok(())),
+        (0x87, &mono, Ok(())),
+        (0x87, &mono, Ok(())),
+        (0x88, &stereo, Ok(())),
+        (0x87, &short, Ok(())),
+        (0x86, &[1, 2, 0], Ok(())),
+        (0x83, &[0, 0, 0xb8, 1, 0, 0, 0, 0, 0], Ok(())),
+    ];
+    for (id, body, reply) in writes {
+        let (actual, event) = protocol.request(&streamed_output(id, body), 1);
+        assert_eq!(actual, Reply::Set(reply));
+        if matches!(id, 0x87 | 0x88) {
+            assert_eq!(event, None);
+        }
+    }
+    let read = journal.read(journal.cursor(), 16).unwrap();
+    assert_eq!(read.gap, None);
+    assert_eq!(read.records.len(), writes.len());
+    let mut pcm_wires = Vec::new();
+    for (index, (entry, (id, body, _))) in read.records.iter().zip(writes).enumerate() {
+        assert_eq!(entry.position.sequence, index as u64 + 1);
+        match (&entry.kind, index) {
+            (
+                HostOutputKind::Diagnostic(HostOutputDiagnostic::HidRejected {
+                    report: Some(report),
+                    error: ReplyError::Invalid,
+                    ..
+                }),
+                0,
+            )
+            | (
+                HostOutputKind::Diagnostic(HostOutputDiagnostic::SteamPadStreamRejected { report }),
+                1,
+            ) => assert_eq!(report.wire(), [vec![id], body.to_vec()].concat()),
+            (HostOutputKind::Accepted(HostOutputCommand::Hid { command, report }), _) => {
+                assert_eq!(report.wire(), [vec![id], body.to_vec()].concat());
+                assert!(entry.retained_revision_after.is_some());
+                match (command, index) {
+                    (
+                        SteamController2026HostCommand::Configure {
+                            operation: 2,
+                            group: 2,
+                            mode: 0,
+                        },
+                        2,
+                    )
+                    | (
+                        SteamController2026HostCommand::Configure {
+                            operation: 1,
+                            group: 2,
+                            mode: 0,
+                        },
+                        7,
+                    )
+                    | (SteamController2026HostCommand::MidiLfo { frequency: 440, .. }, 8) => {}
+                    (SteamController2026HostCommand::Mono { target: 0, pcm }, 3 | 4) => {
+                        assert_eq!(pcm.samples(), &[0x1234, i16::MIN]);
+                        pcm_wires.push(report.wire().to_vec());
+                    }
+                    (SteamController2026HostCommand::Stereo { left, right }, 5) => {
+                        assert_eq!(left.samples(), &[-1]);
+                        assert_eq!(right.samples(), &[i16::MAX]);
+                        pcm_wires.push(report.wire().to_vec());
+                    }
+                    (SteamController2026HostCommand::Mono { target: 4, pcm }, 6) => {
+                        assert_eq!(pcm.samples(), &[0x5678]);
+                        pcm_wires.push(report.wire().to_vec());
+                    }
+                    _ => panic!("wrong command at {index}: {command:?}"),
+                }
+            }
+            _ => panic!("wrong outcome at {index}: {entry:?}"),
+        }
+    }
+    assert_eq!(pcm_wires.len(), 4);
+}
+
+#[test]
+fn slow_reader_gap_is_independent_of_overrun_and_required_replies() {
+    use super::super::streaming::JOURNAL_LIMITS;
+    use crate::host_output::SequenceGap;
+    let fake = Fake::default();
+    let mut protocol = SteamHidProtocol::with_streaming_options("VGP-FAKE".into(), false, true);
+    let journal = Journal::new(JOURNAL_LIMITS).unwrap();
+    protocol.journal = Some(journal.clone());
+    let cursor = journal.cursor();
+    let mut runtime = Runtime::new(protocol, fake.clone(), 1, Limits::default()).unwrap();
+    let success = Reply::Set(Ok(()));
+    runtime_stream_request(
+        &mut runtime,
+        &fake,
+        1,
+        streamed_output(0x86, &[2, 2, 0]),
+        success.clone(),
+    );
+    // Stay below the 8-ms startup deadline. Service each request immediately,
+    // including status 0x01 after the finite protocol buffer fills.
+    for ordinal in 2..=18 {
+        assert!(
+            runtime_stream_request(
+                &mut runtime,
+                &fake,
+                ordinal,
+                streamed_output(0x87, &[0; 63]),
+                success.clone()
+            )
+            .is_empty()
+        );
+    }
+    let before = journal.read(cursor, 64).unwrap();
+    assert_eq!(before.gap, None);
+    assert_eq!(before.counters.accepted_commands, 18);
+    assert_eq!(runtime.protocol().outputs.streaming.overrun_bytes[0], 30);
+
+    let end = u64::try_from(JOURNAL_LIMITS.records).unwrap() + 42;
+    for ordinal in 19..=end {
+        assert!(
+            runtime_stream_request(
+                &mut runtime,
+                &fake,
+                ordinal,
+                streamed_output(0x87, &[0; 63]),
+                success.clone()
+            )
+            .is_empty()
+        );
+    }
+    let read = journal.read(cursor, 64).unwrap();
+    assert_eq!(
+        read.gap,
+        Some(SequenceGap {
+            first_missing: 1,
+            first_available: 43
+        })
+    );
+    assert!(read.records.is_empty());
+    assert_eq!(read.counters.evicted_records, 42);
+    assert_eq!(read.counters.unstored_positions, 0);
+    assert_eq!(read.counters.accepted_commands, end);
+    assert_eq!(
+        runtime.protocol().outputs.streaming.overrun_bytes[0],
+        (end - 1) * 62 - 1024
+    );
+    let replay = journal.read(read.next_cursor, 64).unwrap();
+    assert_eq!(replay.records.len(), 64);
+    assert_eq!(replay.records[0].position.sequence, 43);
+    assert!(
+        fake.0
+            .borrow()
+            .commands
+            .iter()
+            .any(|command| matches!(command,
+        Command::Input(report) if report.wire() == [0x44, 0, 1, 0, 0, 0]))
+    );
 }

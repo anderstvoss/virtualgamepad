@@ -62,7 +62,8 @@ mod creation;
 #[cfg(all(target_os = "linux", feature = "audio-usbip"))]
 mod usb_audio;
 pub use audio::{
-    AudioDiagnostics, AudioEndpoint, AudioEndpointSelector, AudioRead, ControllerAudio,
+    AudioDiagnostics, AudioDirectionAccounting, AudioEndpoint, AudioEndpointSelector, AudioRead,
+    AudioSidecarAssociation, ControllerAudio,
 };
 mod controllers;
 mod output;
@@ -83,9 +84,10 @@ pub use gr_controller_contract::{
     TriggerInputKind, TriggerStack, TypedInput,
 };
 pub use gr_curated_controllers::steam_controller_2026::{
-    SteamController2026Button, SteamController2026Haptic, SteamController2026Inputs,
-    SteamController2026Outputs, SteamController2026Status, SteamController2026StreamOutputs,
-    SteamController2026StreamPacket, SteamMotionSample, SteamTrackpadState,
+    SteamController2026Button, SteamController2026Haptic, SteamController2026HostCommand,
+    SteamController2026Inputs, SteamController2026Outputs, SteamController2026Pcm,
+    SteamController2026Status, SteamController2026StreamOutputs, SteamController2026StreamPacket,
+    SteamMotionSample, SteamTrackpadState,
 };
 pub use gr_curated_controllers::wii_remote::{
     WiiClassicInputs, WiiEepromImage, WiiExtension, WiiExtensionCalibration, WiiIrPoint,
@@ -93,18 +95,23 @@ pub use gr_curated_controllers::wii_remote::{
     WiiRemoteOutputs, WiiRemoteRevision, WiiRemoteStatus, WiiResourceDisposition,
 };
 pub use gr_curated_controllers::xbox_series::{
-    XboxSeriesBluetoothRumble, XboxSeriesButton, XboxSeriesInputs, XboxSeriesOutputState,
-    XboxSeriesStatus, XboxSeriesTrigger,
+    XboxSeriesBluetoothRumble, XboxSeriesButton, XboxSeriesIdentity, XboxSeriesInputs,
+    XboxSeriesOutputState, XboxSeriesStatus, XboxSeriesTrigger,
 };
 pub use gr_curated_controllers::{
     BatteryLevel, BatteryState, DualSenseAudioPath, DualSenseAxis, DualSenseControl,
-    DualSenseFeature, DualSenseHidOutput, DualSenseInputs, DualSenseStatus, DualSenseSurface,
-    DualSenseTouchContact, DualSenseTrigger, DualShock4Axis, DualShock4Control,
-    DualShock4HidOutput, DualShock4Inputs, DualShock4MotionSample, DualShock4Status,
-    DualShock4Surface, DualShock4TouchContact, DualShock4TouchSlot, DualShock4Trigger,
-    MotionSample, SwitchProAxis, SwitchProControl, SwitchProInputs, SwitchProMotionSample,
-    SwitchProRumble, SwitchProStatus, SwitchProSurface, TouchSlot, Xbox360Axis, Xbox360Control,
-    Xbox360Inputs, Xbox360Status, Xbox360Surface, Xbox360Trigger,
+    DualSenseDeviceData, DualSenseFeature, DualSenseHidOutput, DualSenseInputs, DualSenseMuteLed,
+    DualSenseStatus, DualSenseSurface, DualSenseTouchContact, DualSenseTrigger,
+    DualSenseTriggerEffect, DualSenseTriggerEffectUpdate, DualSenseTriggerZoneForces,
+    DualShock4Axis, DualShock4Control, DualShock4DeviceData, DualShock4HidOutput, DualShock4Inputs,
+    DualShock4MotionSample, DualShock4Status, DualShock4Surface, DualShock4TouchContact,
+    DualShock4TouchSlot, DualShock4Trigger, MotionSample, SwitchProAxis, SwitchProBattery,
+    SwitchProBatteryLevel, SwitchProControl, SwitchProHomeLight, SwitchProInputs,
+    SwitchProMotionSample, SwitchProRumble, SwitchProRumbleBand, SwitchProRumbleDecoded,
+    SwitchProRumbleSample, SwitchProRumbleSamples, SwitchProRumbleWord, SwitchProSpiImage,
+    SwitchProStatus, SwitchProSurface, TouchSlot, Xbox360Axis, Xbox360Control, Xbox360Inputs,
+    Xbox360Status, Xbox360Surface, Xbox360Trigger, decode_dualsense_trigger_effect,
+    decode_switch_pro_rumble_word, decode_switch_pro_rumble_word_with_previous,
 };
 pub use gr_realization_api::{
     ControllerId, ForceFeedbackEffect, ForceFeedbackEvent, RealizationId, RealizationTargetSet,
@@ -113,6 +120,23 @@ pub use gr_realization_api::{
 
 pub use gr_audio_contract::{
     AudioAccess, AudioChannel, AudioError, AudioExposure, AudioOptions, PcmFormat, SampleDirection,
+};
+
+pub use gr_curated_controllers::dualsense::DualSenseHostCommand;
+pub use gr_curated_controllers::dualshock4::DualShock4HostCommand;
+pub use gr_curated_controllers::host_output::{
+    HostForceFeedbackCommand, HostHidPartialRejection, HostHidReport, HostHidSubmission,
+    HostOutputCommand, HostOutputCursor, HostOutputDiagnostic, HostOutputEntry, HostOutputKind,
+    HostOutputPosition, HostOutputRead, HostOutputReadError, JournalCounters, SequenceGap,
+    StreamCloseReason, StreamEpoch, StreamTerminal,
+};
+pub use gr_curated_controllers::switch_pro::{SwitchProHostCommand, SwitchProHostSubcommand};
+pub use gr_curated_controllers::wii_remote::{
+    WiiRemoteHostCommand, WiiRemoteHostOperation, WiiSpeakerConfiguration,
+    WiiSpeakerDataDisposition, WiiSpeakerFormat,
+};
+pub use gr_hid::{
+    Lifecycle as HostHidLifecycle, ReplyError as HostHidError, ReportType as HostHidReportType,
 };
 
 pub use gr_curated_controllers::retained::{

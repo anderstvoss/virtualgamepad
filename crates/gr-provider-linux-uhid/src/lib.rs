@@ -3,14 +3,15 @@
 //!
 //! The only Linux-specific protocol encoding is isolated in `linux_io`; it
 //! neither loads modules nor changes host configuration.
-#![allow(clippy::wildcard_imports)]
 mod transport;
-use gr_realization_api::*;
+use gr_realization_api::provider_support::basic_diagnostics;
+use gr_realization_api::{
+    EventReadiness, NativeControllerRealization, NativeHidRealization, NativeProviderFactory,
+    NativeProviderSession, ProviderCapabilities, ProviderDiagnostics, ProviderError, ProviderFrame,
+    ProviderOpenRequest, ProviderPreflightError, ProviderReverseEvent, ProviderReverseEventSink,
+    ProviderState, RawReverseEvent, RealizationId, RealizationSessionId,
+};
 use std::fs::File;
-#[cfg(target_os = "linux")]
-use std::fs::OpenOptions;
-#[cfg(target_os = "linux")]
-use std::io::{ErrorKind, Read, Write};
 pub use transport::HidTransport;
 
 #[cfg(target_os = "linux")]
@@ -190,6 +191,8 @@ struct Session {
     sent: u64,
     reverse: u64,
     failures: u64,
+    dropped_writes: u64,
+    last_dropped_write: Option<gr_realization_api::DroppedWrite>,
     lifecycle_events: u64,
     last_error: Option<String>,
     numbered_input_reports: bool,
@@ -209,6 +212,8 @@ impl Session {
             sent: 0,
             reverse: 0,
             failures: 0,
+            dropped_writes: 0,
+            last_dropped_write: None,
             lifecycle_events: 0,
             last_error: None,
             numbered_input_reports: specification.numbered_input_reports,
@@ -292,13 +297,18 @@ impl NativeProviderSession for Session {
         let raw = match event {
             linux_io::Event::Output { bytes } => {
                 let (report_id, bytes) = if self.numbered_output_reports {
-                    let Some((&report_id, bytes)) = bytes.split_first() else {
-                        self.failures += 1;
-                        self.last_error =
-                            Some("numbered UHID output report omitted its report ID".into());
-                        return Err(ProviderError::Read {
-                            reason: "numbered UHID output report omitted its report ID".into(),
+                    let Some((&report_id, bytes)) = bytes
+                        .split_first()
+                        .filter(|(report_id, _)| **report_id != 0)
+                    else {
+                        // UHID_OUTPUT has no reply. Retain metadata and keep polling.
+                        self.dropped_writes += 1;
+                        self.last_dropped_write = Some(gr_realization_api::DroppedWrite {
+                            event_type: 6,
+                            report_id: bytes.first().copied(),
+                            length: bytes.len(),
                         });
+                        return Ok(());
                     };
                     (Some(report_id), bytes.to_vec())
                 } else {
@@ -362,12 +372,16 @@ impl NativeProviderSession for Session {
     }
     fn diagnostics(&self) -> ProviderDiagnostics {
         ProviderDiagnostics {
-            state: self.state,
-            frames_sent: self.sent,
-            reverse_events_drained: self.reverse,
-            write_failures: self.failures,
             lifecycle_events: self.lifecycle_events,
-            last_error: self.last_error.clone(),
+            dropped_writes: self.dropped_writes,
+            last_dropped_write: self.last_dropped_write.clone(),
+            ..basic_diagnostics(
+                self.state,
+                self.sent,
+                self.reverse,
+                self.failures,
+                self.last_error.clone(),
+            )
         }
     }
     fn close(&mut self) -> Result<(), ProviderError> {
@@ -394,7 +408,16 @@ impl Drop for Session {
 #[cfg(target_os = "linux")]
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 mod linux_io {
-    use super::*;
+    use super::{
+        UHID_CREATE2, UHID_DATA_MAX, UHID_DESTROY, UHID_EVENT_SIZE, UHID_GET_REPORT,
+        UHID_GET_REPORT_REPLY, UHID_INPUT2, UHID_OUTPUT, UHID_SET_REPORT, UHID_SET_REPORT_REPLY,
+    };
+    use gr_realization_api::provider_support::map_device_node_error;
+    use gr_realization_api::{
+        NativeHidRealization, ProviderError, ProviderPreflightError, RealizationTarget,
+    };
+    use std::fs::{File, OpenOptions};
+    use std::io::{ErrorKind, Read, Write};
     use std::os::unix::fs::OpenOptionsExt;
     pub enum Event {
         Output {
@@ -419,16 +442,7 @@ mod linux_io {
             .write(true)
             .custom_flags(libc::O_NONBLOCK)
             .open("/dev/uhid")
-            .map_err(|error| match error.kind() {
-                ErrorKind::NotFound => ProviderPreflightError::MissingDeviceNode {
-                    target,
-                    path: "/dev/uhid".into(),
-                },
-                _ => ProviderPreflightError::AccessDenied {
-                    target,
-                    path: "/dev/uhid".into(),
-                },
-            })
+            .map_err(|error| map_device_node_error(target, "/dev/uhid", &error))
     }
     fn put_u16(out: &mut [u8], offset: usize, value: u16) {
         out[offset..offset + 2].copy_from_slice(&value.to_ne_bytes());
@@ -683,7 +697,10 @@ mod linux_io {
             }
         }
 
-        use super::*;
+        use super::{
+            Event, UHID_EVENT_SIZE, UHID_GET_REPORT, UHID_SET_REPORT, parse_event, put_u16, put_u32,
+        };
+        use gr_realization_api::ProviderError;
 
         #[test]
         fn uhid_event_size_matches_the_documented_maximum_layout() {
@@ -736,7 +753,12 @@ mod linux_io {
 
 #[cfg(all(test, target_os = "linux"))]
 mod integration_tests {
-    use super::*;
+    use super::LinuxUhidProvider;
+    use gr_realization_api::{
+        ControllerId, NativeControllerRealization, NativeDeviceIdentity, NativeHidRealization,
+        NativeProviderFactory, ProviderFrame, ProviderOpenRequest, ProviderRequirements,
+        RealizationSelection, RealizationSessionId, RealizationTarget,
+    };
 
     #[test]
     #[ignore = "requires pre-provisioned /dev/uhid access"]
@@ -780,7 +802,16 @@ mod integration_tests {
 
 #[cfg(test)]
 mod seam_tests {
-    use super::*;
+    #[cfg(target_os = "linux")]
+    use super::UHID_EVENT_SIZE;
+    use super::{HidTransport, LinuxIo, LinuxIoFactory, LinuxUhidProvider, Session, linux_io};
+    use gr_realization_api::{
+        ControllerId, NativeControllerRealization, NativeDeviceIdentity, NativeHidRealization,
+        NativeProviderFactory, NativeProviderSession, ProviderError, ProviderFrame,
+        ProviderOpenRequest, ProviderPreflightError, ProviderRequirements, ProviderState,
+        RawReverseEvent, RealizationId, RealizationSelection, RealizationSessionId,
+        RealizationTarget,
+    };
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
@@ -1137,16 +1168,100 @@ mod seam_tests {
         assert_eq!(record.lock().expect("record").destroys, 1);
     }
     #[test]
+    fn malformed_numbered_output_does_not_interrupt_input_or_request_replies() {
+        use gr_hid::{
+            Command, Delivery, HostEvent, Lifecycle, Reply, Report, ReportType, Transport,
+        };
+
+        let record = Arc::new(Mutex::new(Record::default()));
+        let start = Lifecycle::Start {
+            numbered_input: true,
+            numbered_output: true,
+            numbered_feature: false,
+        };
+        let rumble = Report::new(ReportType::Output, Some(3), vec![1; 8]).unwrap();
+        let io = FakeIo {
+            record: Arc::clone(&record),
+            input_results: VecDeque::new(),
+            events: VecDeque::from([
+                Ok(linux_io::Event::Lifecycle(start)),
+                Ok(linux_io::Event::Output { bytes: vec![0; 8] }),
+                Ok(linux_io::Event::Output { bytes: Vec::new() }),
+                Ok(linux_io::Event::Set {
+                    id: 42,
+                    report_id: 3,
+                    report_type: 1,
+                    bytes: rumble.wire(),
+                }),
+                Ok(linux_io::Event::Output {
+                    bytes: rumble.wire(),
+                }),
+            ]),
+        };
+        let id = RealizationSessionId(8);
+        let session = Session::new(Box::new(io), id, &specification());
+        let mut transport = HidTransport::from_session(Box::new(session), id, [true; 3]);
+        assert_eq!(transport.event(), Ok(Some(HostEvent::Lifecycle(start))));
+
+        let input = Command::Input(Report::new(ReportType::Input, Some(1), vec![5]).unwrap());
+        for (index, (report_id, length)) in [(Some(0), 8), (None, 0)].into_iter().enumerate() {
+            assert_eq!(transport.event(), Ok(None));
+            let diagnostics = transport.diagnostics();
+            assert_eq!(diagnostics.dropped_writes, index as u64 + 1);
+            assert_eq!(
+                diagnostics.last_dropped_write,
+                Some(gr_realization_api::DroppedWrite {
+                    event_type: 6,
+                    report_id,
+                    length
+                })
+            );
+            assert_eq!(diagnostics.state, ProviderState::Open);
+            assert_eq!(diagnostics.frames_sent, index as u64);
+            assert_eq!(diagnostics.reverse_events_drained, 1);
+            assert_eq!(diagnostics.lifecycle_events, 1);
+            assert_eq!(diagnostics.write_failures, 0);
+            assert_eq!(diagnostics.last_error, None);
+            assert_eq!(transport.submit(&input), Delivery::Submitted);
+        }
+        assert!(record.lock().unwrap().set_replies.is_empty());
+        let Some(HostEvent::Request(request)) = transport.event().unwrap() else {
+            panic!("expected the next numbered SET_REPORT");
+        };
+        assert_eq!(request.kind, gr_hid::RequestKind::Set(rumble.clone()));
+        assert_eq!(
+            transport.submit(&Command::Reply {
+                token: request.token,
+                reply: Reply::Set(Ok(())),
+            }),
+            Delivery::Submitted
+        );
+        assert_eq!(transport.event(), Ok(Some(HostEvent::Output(rumble))));
+        assert_eq!(transport.event(), Ok(None));
+        transport.close().unwrap();
+        transport.close().unwrap();
+        drop(transport);
+
+        let observed = record.lock().unwrap();
+        assert_eq!(observed.inputs, vec![(Some(1), vec![5]); 2]);
+        assert_eq!(observed.set_replies, [(42, 0)]);
+        assert!(observed.get_replies.is_empty());
+        assert_eq!(observed.destroys, 1);
+    }
+    #[test]
     fn start_flags_override_descriptor_hints_and_drop_closes_once() {
         let record = Arc::new(Mutex::new(Record::default()));
         let io = FakeIo {
             record: record.clone(),
             input_results: VecDeque::new(),
-            events: VecDeque::from([Ok(linux_io::Event::Lifecycle(gr_hid::Lifecycle::Start {
-                numbered_input: false,
-                numbered_output: false,
-                numbered_feature: false,
-            }))]),
+            events: VecDeque::from([
+                Ok(linux_io::Event::Lifecycle(gr_hid::Lifecycle::Start {
+                    numbered_input: false,
+                    numbered_output: false,
+                    numbered_feature: false,
+                })),
+                Ok(linux_io::Event::Output { bytes: vec![0, 1] }),
+            ]),
         };
         let mut session = Session::new(Box::new(io), RealizationSessionId(8), &specification());
         let mut events = Vec::new();
@@ -1172,6 +1287,11 @@ mod seam_tests {
                 })
                 .is_err()
         );
+        session.drain_reverse_events(&mut events).unwrap();
+        assert!(matches!(
+            events[1].event,
+            RawReverseEvent::HidOutput { report_id: None, ref bytes } if bytes == &[0, 1]
+        ));
         session.close().unwrap();
         assert_eq!(
             session.drain_reverse_events(&mut events),
@@ -1183,7 +1303,10 @@ mod seam_tests {
 }
 #[cfg(not(target_os = "linux"))]
 mod linux_io {
-    use super::*;
+    use gr_realization_api::{
+        NativeHidRealization, ProviderError, ProviderPreflightError, RealizationTarget,
+    };
+    use std::fs::File;
     // Keep the reverse-event shape available to the platform-neutral session
     // dispatcher. `open_node` still rejects this provider outside Linux, so no
     // non-Linux backend is implied by these declarations.

@@ -285,7 +285,7 @@ rollback. Local/systemd/kalux evidence includes two simultaneous clients,
 same UID foreign ID denial, separate UID quota, no creator access for
 Service client, wrong service UID, denied socket, actual unit capabilities,
 stop/restart/socket activation and failed USB/IP smoke resolution.
-Cloud tests cover handshake/schema/limits, malformed packets/ancillary,
+Deterministic CI tests cover handshake/schema/limits, malformed packets/ancillary,
 lost create reply/confirm, EOF/half-close, duplicate close, saturation,
 stalled caller, status/optional losses, inherited fd behavior model,
 slot fences, required reply priority and deterministic cleanup failures.
@@ -302,18 +302,21 @@ before qualification; do not invent them here.
 
 | Slice | Depends on | Scope / evidence |
 | --- | --- | --- |
-| 1 | Accepted ADR | Cloud: codec, family schema inventory, golden packets, malformed and negotiated version tests; no provider |
-| 2 | 1 | Cloud: service core with fake providers, connection ownership, create confirm, quotas, fairness/deadlines, typed lifecycle and shutdown |
-| 3 | 1–2, stable family input seams | Cloud: typed client backend, facade parity, cache/ack and readiness; snapshot and migration updates in implementation PR |
-| 4 | 2–3 | Cloud: narrow privileged helper split, deterministic journal recovery/cleanup, worker lifecycle/fd regression; separately approve any private wire change |
+| 1 | Accepted ADR | Thread (CI-validated): codec, family schema inventory, golden packets, malformed and negotiated version tests; no provider |
+| 2 | 1 | Thread (CI-validated): service core with fake providers, connection ownership, create confirm, quotas, fairness/deadlines, typed lifecycle and shutdown |
+| 3 | 1–2, stable family input seams | Thread (CI-validated): typed client backend, facade parity, cache/ack and readiness; snapshot and migration updates in implementation PR |
+| 4 | 2–3 | Thread (CI-validated): narrow privileged helper split, deterministic journal recovery/cleanup, worker lifecycle/fd regression; separately approve any private wire change |
 | 5 | 4 | Local (kalux): systemd/udev/installer, actual privilege reduction, stale port/record and smoke diagnosis; selected PCM/session bridge validation; deterministic fixes upstream |
-| 6 | 3–5 | Cloud: external pinned consumer fixture and CI parity; local: same fixture actual host, systemd, pressure, SIGKILL, benchmarks and remaining negative cases |
-| 7 | 6 and separate VG-2 gates | Cloud: final docs, public broker compatibility inventory, migration and evidence ledger; local/owner: review gate, host results and beta sign-off boundary |
+| 6 | 3–5 | Thread (CI-validated): external pinned consumer fixture and CI parity; local: same fixture actual host, systemd, pressure, SIGKILL, benchmarks and remaining negative cases |
+| 7 | 6 and separate VG-2 gates | Thread (CI-validated): final docs, public broker compatibility inventory, migration and evidence ledger; local/owner: review gate, host results and beta sign-off boundary |
 
-VG-2 journal V2a (codex/vg2-v2a), typed audio/haptics and h2 docs refresh
-(lane/alpha2/docs-refresh) are parallel owners; do not edit their files or
-change their APIs here. Synchronize semantics/compatibility inventory before
-tag; receiver work remains separately scoped.
+VG-2 journal (V2a #468, V2b #547), typed audio/haptics and the Alpha 2
+docs pass have since landed on main under their own owners; this ADR does not
+change their APIs. The reserved journal range must match the merged ADR-0024
+implementation's epoch/cursor/gap types when its minor is specified.
+Synchronize semantics/compatibility inventory before tag; receiver work
+remains separately scoped. "Thread" slices run in a project thread with CI as
+validation; "local" slices need kalux.
 
 ## Alternatives
 

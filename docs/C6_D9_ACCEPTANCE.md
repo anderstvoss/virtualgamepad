@@ -936,6 +936,13 @@ GETs, and twelve 0xae SETs rejected as Invalid. The first accepted SET/GET pair
 preceded Steam opening; the rejections occurred during ordinary Steam use.
 Thus the rejected requests observed during #309 are not unique to an update
 attempt. Request contents/selectors and serials were not logged, so their cause
-and the correct response remain unverified. The 0xae implementation is unchanged;
-any reply change requires a merged research record. The owned virtual instance
-was removed after the check.
+and the correct response were unverified at that time. The 0xae implementation
+was unchanged during that run; the owned virtual instance was removed.
+
+A subsequent metadata-only comparison (#159, research #156) isolated three
+rejected selector-1 requests with declared length 1; physical hardware accepted
+lengths 1, 21 and 22. The codec now accepts all three selector-1 forms, preserving
+the existing synthetic serial GET and other validation. This does not identify
+the twelve earlier unlogged rejections or establish a post-fix live pass.
+See [`steam-alpha2-ae-selector1-short-form`](https://github.com/anderstvoss/controller-protocol-research/blob/25169014095ec7360554c8d690f7c977ffc652a8/records/claim/steam-alpha2-ae-selector1-short-form.json) and
+[`steam-alpha2-ae-virtual-length-rejection`](https://github.com/anderstvoss/controller-protocol-research/blob/25169014095ec7360554c8d690f7c977ffc652a8/records/claim/steam-alpha2-ae-virtual-length-rejection.json).

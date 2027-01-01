@@ -1,17 +1,36 @@
 use super::{
     BLUETOOTH, RuntimeState, UINPUT, WiiRemoteButton, WiiRemoteIdentity, WiiRemoteOptions,
 };
-use crate::{CreationOptions, common};
+use crate::{
+    CreationOptions,
+    common::{self, uhid_drain},
+};
 use gr_controller_contract::{CommitError, ControlError, ControllerSurface, DigitalControlUpdate};
-use gr_realization_api::{ProviderError, RawReverseEvent, RealizationTarget};
+use gr_realization_api::{
+    NativeControllerRealization, ProviderError, RawReverseEvent, RealizationTarget,
+};
+
+// Serviced init and hotplug commands arrive in bursts. Leave room for
+// scheduling gaps within a burst, without waiting for periodic MotionPlus polling.
+const COMMAND_QUIET: std::time::Duration = std::time::Duration::from_millis(100);
 
 pub struct WiiRemoteController {
     identity: WiiRemoteIdentity,
     pub(super) live: common::topology::LiveTopology<super::codec::WiiProtocol>,
     pub(super) session: Box<Storage>,
     pub(super) native: Option<super::native::Nodes>,
+    drain_uhid_on_close: bool,
+    close_drain: Option<uhid_drain::Outcome>,
 }
 /// Create a Remote with optional caller-owned EEPROM and compatibility settings.
+///
+/// # Errors
+///
+/// Returns [`ProviderError::Unsupported`] when the revision lacks identity
+/// evidence, the target is not uinput or Bluetooth UHID, or uinput is asked to
+/// carry EEPROM or extension calibration; [`ProviderError::Preflight`] with
+/// `UnsupportedPlatform` off Linux; and [`ProviderError::Open`] from identity
+/// generation, session creation, protocol preparation or companion node setup.
 pub fn create_wii_remote(
     options: CreationOptions,
     family: WiiRemoteOptions,
@@ -30,6 +49,8 @@ pub(super) fn create(
         realizations::{self, Role},
     };
     let target = options.target;
+    let drain_uhid_on_close =
+        provider.is_none() && target == RealizationTarget::LINUX_UHID_BLUETOOTH;
     let WiiRemoteOptions {
         revision,
         eeprom_image: image,
@@ -65,12 +86,21 @@ pub(super) fn create(
         role: Role::Core,
         provider: provider.clone(),
     };
-    let specification = if target == RealizationTarget::LINUX_UINPUT {
-        realizations::specification(Role::Core, revision)
+    let session = if target == RealizationTarget::LINUX_UINPUT {
+        common::create(
+            driver,
+            realizations::specification(Role::Core, revision),
+            options,
+        )
     } else {
-        realizations::hid(revision)
-    };
-    let session = common::create(driver, specification, options)?.require_protocol(|| {
+        let mut realization = realizations::hid(revision);
+        let NativeControllerRealization::Uhid(spec) = &mut realization else {
+            unreachable!("Wii Bluetooth realization must use UHID");
+        };
+        spec.unique_id = common::address_label(identity.bytes());
+        common::create_with_hid_uniq(driver, realization, options)
+    }?;
+    let session = session.require_protocol(|| {
         let mut protocol = super::codec::WiiProtocol::default();
         protocol.state = state.clone();
         protocol
@@ -108,6 +138,8 @@ pub(super) fn create(
         session: Box::new(storage),
         live,
         native,
+        drain_uhid_on_close,
+        close_drain: None,
     })
 }
 impl WiiRemoteController {
@@ -126,6 +158,15 @@ impl WiiRemoteController {
         self.live.topology_generation()
     }
     /// Attachment edits are transactional; an accepted status edge retains its bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] for invalid extension values or a
+    /// failed companion preparation,
+    /// [`ControlError::UnavailableInRealization`] or
+    /// [`ControlError::UnsupportedControl`] from a rejected topology transition, and
+    /// [`ControlError::Closed`] after close. The previous topology is retained on
+    /// failure.
     pub fn attach(
         &mut self,
         extension: super::WiiExtension,
@@ -188,6 +229,11 @@ impl WiiRemoteController {
             Storage::Native(_) => false,
         }
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when the session has no HID memory
+    /// channel (uinput) or when the session is not closed yet; keep the snapshot only
+    /// after terminal close.
     pub fn resolve_resource(
         &mut self,
         choice: super::WiiResourceDisposition,
@@ -256,12 +302,22 @@ impl WiiRemoteController {
     /// To clear attached inputs, call `neutralize()` or clone `inputs()` and
     /// neutralize the clone. Default inputs have no extension and are rejected
     /// when an extension is attached.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or a validation error such as
+    /// [`ControlError::UnsupportedControl`] when the snapshot does not match the
+    /// attached extension.
     pub fn set_inputs(&mut self, state: super::WiiRemoteInputs) -> Result<(), ControlError> {
         self.edit_inputs(|current| {
             *current = state;
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or a validation error such as
+    /// [`ControlError::UnsupportedControl`].
     pub fn set_button(
         &mut self,
         button: WiiRemoteButton,
@@ -272,9 +328,17 @@ impl WiiRemoteController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when a value exceeds 1023, or
+    /// [`ControlError::Closed`] after close.
     pub fn set_accelerometer(&mut self, values: [u16; 3]) -> Result<(), ControlError> {
         self.edit_inputs(|s| s.set_accelerometer(values))
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. Point coordinates are validated
+    /// when each [`WiiIrPoint`](super::WiiIrPoint) is constructed.
     pub fn set_ir(&mut self, points: [Option<super::WiiIrPoint>; 4]) -> Result<(), ControlError> {
         self.edit_inputs(|s| {
             s.set_ir(points);
@@ -289,6 +353,11 @@ impl WiiRemoteController {
     /// Update native battery metadata. Call `commit()` to service pending work.
     /// Future status reports carry this value; accepted queued reports retain
     /// their original bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close; a rejected protocol update
+    /// surfaces as [`ControlError::UnsupportedControl`].
     pub fn set_battery(&mut self, battery: super::WiiRemoteBattery) -> Result<(), ControlError> {
         if self.session.is_closed() {
             return Err(ControlError::Closed);
@@ -307,6 +376,11 @@ impl WiiRemoteController {
         )?;
         Ok(())
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when the extension kind differs
+    /// from the attached kind (use [`attach`](Self::attach)) or its values fail
+    /// validation, and [`ControlError::Closed`] after close.
     pub fn set_extension(&mut self, value: super::WiiExtension) -> Result<(), ControlError> {
         self.edit_inputs(|state| {
             if std::mem::discriminant(&value) != std::mem::discriminant(state.extension()) {
@@ -319,6 +393,10 @@ impl WiiRemoteController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when `MotionPlus` is absent or a
+    /// gyroscope value exceeds 16383, and [`ControlError::Closed`] after close.
     pub fn set_motion_plus(
         &mut self,
         gyroscope: [u16; 3],
@@ -336,18 +414,38 @@ impl WiiRemoteController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnavailableInRealization`] when the selected backend
+    /// retains no output state for this target.
     pub fn host_outputs(&self) -> Result<super::WiiRemoteOutputs, ControlError> {
         self.session.retained_outputs()
     }
+
+    crate::host_output::journal_reads!(session, super::WiiRemoteHostCommand);
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] because this family uses native
+    /// Wii Remote buttons rather than digital updates, or [`ControlError::Closed`]
+    /// after close.
     pub fn set_digital(&mut self, update: DigitalControlUpdate) -> Result<(), ControlError> {
         self.session.apply_digital(update)
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close.
     pub fn neutralize(&mut self) -> Result<(), ControlError> {
         self.session.neutralize()
     }
+    /// # Errors
+    ///
+    /// Returns [`CommitError::Closed`] after close, [`CommitError::Backend`] when the
+    /// driver cannot encode the state or the target rejects the frame, and any
+    /// [`CommitError`] from companion node commits.
     pub fn commit(&mut self) -> Result<(), CommitError> {
         if let Err(error) = self.session.commit() {
             if self.session.is_closed() || self.session.fatal_native_write() {
+                self.session.fail_output_journal();
                 self.close();
             }
             return Err(error);
@@ -357,6 +455,10 @@ impl WiiRemoteController {
         }
         Ok(())
     }
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the session or companion drain, and closes
+    /// the session when the drain fails.
     pub fn service(
         &mut self,
         callback: &mut dyn FnMut(RawReverseEvent),
@@ -369,6 +471,7 @@ impl WiiRemoteController {
                 None => Ok(()),
             });
         if result.is_err() {
+            self.session.fail_output_journal();
             self.close();
         }
         result
@@ -382,7 +485,19 @@ impl WiiRemoteController {
                 .is_some_and(super::native::Nodes::dirty)
     }
     pub fn diagnostics(&mut self) -> gr_realization_api::ProviderDiagnostics {
-        self.session.diagnostics()
+        let mut diagnostics = self.session.diagnostics();
+        if let Some(message) = self
+            .close_drain
+            .as_ref()
+            .and_then(|outcome| outcome.failure("Wii UHID command drain timed out before destroy"))
+        {
+            let error = diagnostics.last_error.get_or_insert_with(String::new);
+            if !error.is_empty() {
+                error.push_str("; ");
+            }
+            error.push_str(message);
+        }
+        diagnostics
     }
     #[must_use]
     pub fn next_service_in(&self) -> Option<std::time::Duration> {
@@ -403,10 +518,72 @@ impl WiiRemoteController {
     pub fn dropped_output_events(&self) -> u64 {
         self.session.dropped_observations()
     }
+    /// Keep answering Wii Bluetooth UHID commands until the driver goes quiet,
+    /// for up to two seconds before requesting destruction.
     pub fn close(&mut self) {
+        if let Some(path) = self
+            .association()
+            .requested_physical_path
+            .as_ref()
+            .filter(|_| self.drain_uhid_on_close && !self.session.is_closed())
+            .cloned()
+        {
+            let mut device = uhid_drain::OwnedDevice::new(&path);
+            let start = std::time::Instant::now();
+            self.drain_commands(
+                || wii_state(device.inspect()),
+                || start.elapsed(),
+                std::thread::sleep,
+            );
+        }
         self.session.close();
         if let Some(nodes) = &mut self.native {
             nodes.close();
+        }
+    }
+
+    pub(super) fn drain_commands(
+        &mut self,
+        inspect: impl FnMut() -> uhid_drain::State,
+        elapsed: impl FnMut() -> std::time::Duration,
+        sleep: impl FnMut(std::time::Duration),
+    ) {
+        self.close_drain = Some(uhid_drain::run(
+            inspect,
+            || {
+                self.session
+                    .service_hid()
+                    .map(|output| output || self.session.wants_write())
+                    .map_err(|error| format!("Wii UHID command drain failed: {error}"))
+            },
+            elapsed,
+            sleep,
+            COMMAND_QUIET,
+        ));
+    }
+}
+
+pub(super) fn wii_state(device: uhid_drain::Device<'_>) -> uhid_drain::State {
+    use uhid_drain::{Device, State};
+    match device {
+        Device::Gone => State::Complete,
+        Device::Pending => State::Quiet,
+        Device::Visible(path) => {
+            let driver_link = path.join("driver");
+            match std::fs::read_link(&driver_link) {
+                // Wii initialization and hotplug commands can follow input registration.
+                Ok(driver) if driver.ends_with("wiimote") => State::Quiet,
+                // Check that input registered under the same driver we inspected.
+                Ok(driver)
+                    if uhid_drain::has_registered_input(path)
+                        && std::fs::read_link(driver_link)
+                            .is_ok_and(|current| current == driver) =>
+                {
+                    State::Complete
+                }
+                Ok(_) => State::Active,
+                Err(_) => State::Quiet,
+            }
         }
     }
 }
@@ -466,4 +643,34 @@ impl crate::common::session_tests::ControllerFixture for WiiRemoteController {
     fn test_state(&self) -> &Self::State {
         self.runtime_state()
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn wii_drain_tracks_the_owned_device_beyond_bind_and_input_registration() {
+    use std::{fs, os::unix::fs::symlink};
+    use uhid_drain::State;
+
+    let root = std::env::temp_dir().join(format!("vg-wii-drain-test-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let owned_path = root.join("owned");
+    let mut owned = uhid_drain::OwnedDevice::new("owned-wii");
+    let mut inspect = || wii_state(owned.inspect_in(&root));
+
+    assert_eq!(inspect(), State::Quiet);
+    fs::create_dir_all(owned_path.join("input/input0")).unwrap();
+    fs::write(owned_path.join("uevent"), "HID_PHYS=owned-wii\n").unwrap();
+    fs::write(owned_path.join("input/input0/name"), "test input").unwrap();
+    assert_eq!(inspect(), State::Quiet);
+    symlink("../wiimote", owned_path.join("driver")).unwrap();
+    assert_eq!(inspect(), State::Quiet);
+    fs::remove_file(owned_path.join("driver")).unwrap();
+    fs::remove_file(owned_path.join("input/input0/name")).unwrap();
+    symlink("../hid-generic", owned_path.join("driver")).unwrap();
+    assert_eq!(inspect(), State::Active);
+    fs::write(owned_path.join("input/input0/name"), "test input").unwrap();
+    assert_eq!(inspect(), State::Complete);
+    fs::remove_dir_all(root.join("owned")).unwrap();
+    assert_eq!(inspect(), State::Complete);
+    fs::remove_dir(root).unwrap();
 }

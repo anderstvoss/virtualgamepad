@@ -144,7 +144,7 @@ mod tests {
             unreachable!()
         };
         assert_eq!(
-            super::super::ds4_frame(state),
+            super::super::codec::ds4_frame(state),
             gr_realization_api::ProviderFrame::HidInput {
                 report_id: Some(1),
                 bytes: vec![

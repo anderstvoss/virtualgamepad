@@ -92,6 +92,10 @@ pub struct SteamController2026Identity {
 }
 
 impl SteamController2026Identity {
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Open`] unless the serial is 1–21 printable ASCII
+    /// bytes.
     pub fn from_serial(serial: impl Into<String>) -> Result<Self, ProviderError> {
         let serial = serial.into();
         // hid-steam v7.3-rc1 hid-steam.c:399,414,667–685 allows 21 bytes
@@ -107,6 +111,10 @@ impl SteamController2026Identity {
         Ok(Self { serial })
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Open`] when the synthetic serial counter space is
+    /// exhausted.
     pub fn generate() -> Result<Self, ProviderError> {
         Ok(Self {
             serial: default_serial()?,
@@ -120,6 +128,14 @@ impl SteamController2026Identity {
 }
 
 /// Create a controller with a fresh identity unless the caller supplies one.
+///
+/// # Errors
+///
+/// Returns [`ProviderError::Unsupported`] for a target other than uinput or wired
+/// UHID, [`ProviderError::Preflight`] with `UnsupportedPlatform` off Linux, and
+/// [`ProviderError::Open`] from identity generation, provider setup or the
+/// initial commit. Provider setup errors pass through from
+/// `common::create_with_hid_uniq`.
 pub fn create_steam_controller_2026(
     options: CreationOptions,
     family: SteamController2026Options,
@@ -241,6 +257,12 @@ impl SteamController2026Controller {
         self.session.is_closed()
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or any error from the driver's
+    /// `apply_digital` and `validate_state`, including
+    /// [`ControlError::UnsupportedControl`] and
+    /// [`ControlError::UnavailableInRealization`].
     pub fn set_digital(
         &mut self,
         update: gr_controller_contract::DigitalControlUpdate,
@@ -248,6 +270,10 @@ impl SteamController2026Controller {
         self.session.apply_digital(update)
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnavailableInRealization`] when the selected backend
+    /// retains no output state for this target.
     pub fn host_outputs(&self) -> Result<super::SteamController2026Outputs, ControlError> {
         self.session.retained_outputs()
     }
@@ -309,6 +335,12 @@ impl SteamController2026Controller {
     ) -> Result<(), ControlError> {
         self.session.edit_inputs(edit)
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or a validation error from the
+    /// driver: [`ControlError::ValueOutOfRange`] for a negative native trigger
+    /// word, or [`ControlError::UnavailableInRealization`] for uinput motion, touch
+    /// or pad pressure.
     pub fn set_inputs(&mut self, state: SteamController2026Inputs) -> Result<(), ControlError> {
         self.edit_inputs(|current| {
             *current = state;
@@ -316,6 +348,11 @@ impl SteamController2026Controller {
         })
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. A button edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_button(
         &mut self,
         button: super::SteamController2026Button,
@@ -327,10 +364,20 @@ impl SteamController2026Controller {
         })
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close; otherwise the neutral edit is
+    /// validated like any other input edit.
     pub fn neutralize(&mut self) -> Result<(), ControlError> {
         self.session.neutralize()
     }
 
+    /// # Errors
+    ///
+    /// Returns [`gr_controller_contract::CommitError::Closed`] after close,
+    /// [`gr_controller_contract::CommitError::Backend`] when the driver cannot
+    /// encode the current state or the target rejects the frame, and closes the
+    /// session after a fatal native write.
     pub fn commit(&mut self) -> Result<(), gr_controller_contract::CommitError> {
         if let Err(error) = self.session.commit() {
             if self.session.is_closed() || self.session.fatal_native_write() {
@@ -341,12 +388,19 @@ impl SteamController2026Controller {
         Ok(())
     }
 
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the session drain, including
+    /// [`ProviderError::Closed`] and [`ProviderError::Read`], and closes the session
+    /// when the drain fails.
     pub fn service(
         &mut self,
         callback: &mut dyn FnMut(gr_realization_api::RawReverseEvent),
     ) -> Result<(), ProviderError> {
         self.session.drain(callback).inspect_err(|_| self.close())
     }
+
+    crate::host_output::journal_reads!(session, super::SteamController2026HostCommand);
 
     pub fn diagnostics(&mut self) -> ProviderDiagnostics {
         self.session.diagnostics()
@@ -409,6 +463,120 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn stream_journal_survives_host_restart_and_controller_close() {
+        use crate::host_output::{HostOutputKind, HostOutputReadError, StreamCloseReason};
+        use gr_hid::Lifecycle;
+
+        let factory = Arc::new(Factory::default());
+        let options = SteamController2026Options::default().with_haptic_streaming(true);
+        let mut controller = create_wired(options.clone(), &factory);
+        let cursor = controller.host_output_cursor().unwrap();
+        let service = |controller: &mut SteamController2026Controller, event| {
+            factory.record.lock().unwrap().events.push_back(event);
+            controller.service(&mut |_| {}).unwrap();
+        };
+        let start = RawReverseEvent::HidLifecycle(Lifecycle::Start {
+            numbered_input: true,
+            numbered_output: true,
+            numbered_feature: true,
+        });
+        let write = |id, bytes| RawReverseEvent::HidOutput {
+            report_id: Some(id),
+            bytes,
+        };
+        service(&mut controller, start.clone());
+        service(&mut controller, write(0x86, vec![2, 2, 0]));
+        service(&mut controller, write(0x87, vec![0, 1, 2]));
+        assert_eq!(
+            controller.host_outputs().unwrap().streaming.received_bytes[0],
+            2
+        );
+
+        service(
+            &mut controller,
+            RawReverseEvent::HidLifecycle(Lifecycle::Stop),
+        );
+        service(&mut controller, start);
+        let outputs = controller.host_outputs().unwrap();
+        assert_eq!(outputs.streaming.configured, [false; 4]);
+        assert_eq!(outputs.streaming.buffered_bytes, [0; 4]);
+
+        service(&mut controller, write(0x86, vec![2, 2, 0]));
+        service(&mut controller, write(0x87, vec![0, 1, 2]));
+        let before = controller.read_host_output(cursor, 64).unwrap();
+        assert_eq!(before.counters.accepted_commands, 4);
+        assert!(before.terminal.is_none());
+        assert!(
+            before
+                .records
+                .iter()
+                .all(|entry| entry.position.epoch == cursor.epoch)
+        );
+        assert!(before.records.iter().any(|entry| matches!(
+            entry.kind,
+            HostOutputKind::Diagnostic(crate::host_output::HostOutputDiagnostic::HidLifecycle(
+                Lifecycle::Stop
+            ))
+        )));
+
+        controller.close();
+        controller.close();
+        let after = controller.read_host_output(cursor, 64).unwrap();
+        assert_eq!(after.records, before.records);
+        assert_eq!(
+            after.terminal.unwrap().reason,
+            StreamCloseReason::OrderlyClose
+        );
+        assert_eq!(factory.record.lock().unwrap().destroys, 1);
+        assert!(
+            controller
+                .service(&mut |_| panic!("closed callback"))
+                .is_err()
+        );
+
+        let mut recreated = create_wired(options, &Arc::new(Factory::default()));
+        assert!(matches!(
+            recreated.read_host_output(cursor, 1),
+            Err(HostOutputReadError::EpochMismatch { .. })
+        ));
+        assert_eq!(recreated.host_output_cursor().unwrap().next_sequence, 1);
+        recreated.close();
+    }
+
+    #[test]
+    fn stream_journal_requires_opt_in_and_wired_uhid() {
+        use crate::common::session_tests::input_validation_session;
+        use crate::host_output::HostOutputReadError;
+        let factory = Arc::new(Factory::default());
+        let mut controller = create_wired(SteamController2026Options::default(), &factory);
+        assert_eq!(
+            controller.host_output_cursor(),
+            Err(HostOutputReadError::Unsupported(
+                RealizationTarget::LINUX_UHID_USB
+            ))
+        );
+        controller.close();
+
+        for target in [
+            RealizationTarget::LINUX_UINPUT,
+            RealizationTarget::LINUX_USBIP_USB_AUDIO,
+        ] {
+            let session = input_validation_session(
+                SteamController2026Definition::new(
+                    "VGP-FAKE".into(),
+                    &SteamController2026Options::default().with_haptic_streaming(true),
+                ),
+                target,
+                [true; 3],
+            );
+            assert_eq!(
+                session.host_output_cursor(),
+                Err(HostOutputReadError::Unsupported(target))
+            );
+        }
     }
 
     #[test]

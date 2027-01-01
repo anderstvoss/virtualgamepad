@@ -5,6 +5,7 @@ use gr_realization_api::{RealizationTarget, RealizationTargetSet};
 
 /// A compiled controller operation derives its ID; callers cannot authorize an
 /// unrelated arbitrary closure by supplying a second, independent ID.
+#[allow(dead_code)] // Reserved typed-edit seam; called by the topology tests until a production caller lands.
 pub(crate) trait ControlEdit<S> {
     fn control_id(&self) -> InputControlId;
     fn apply(self, state: &mut S) -> Result<(), ControlError>;
@@ -14,6 +15,7 @@ pub(crate) struct LiveTopology<P: gr_hid::Protocol> {
     maximum: &'static InputTopology,
     current: &'static InputTopology,
     generation: u64,
+    #[allow(dead_code)] // Read only by the reserved topology edit path (tests today).
     native_protocol: Option<P>,
 }
 impl<P: gr_hid::Protocol> LiveTopology<P> {
@@ -39,6 +41,7 @@ impl<P: gr_hid::Protocol> LiveTopology<P> {
     }
     /// Validate the shape/counter before running a typed, transactional protocol edit.
     /// Callers retain controller-native attachment rules and bounded status edges.
+    #[allow(dead_code)] // Reserved live-topology transition; callers are topology tests today.
     pub(crate) fn change<D: HidDriver<Hid = P, State = P::State>>(
         &mut self,
         session: &mut ControllerSession<D>,
@@ -88,6 +91,7 @@ impl<P: gr_hid::Protocol> LiveTopology<P> {
         self.generation = generation;
         Ok(())
     }
+    #[allow(dead_code)] // Reserved typed control edit; callers are topology tests today.
     pub(crate) fn edit<D: HidDriver<Hid = P, State = P::State>>(
         &self,
         session: &mut ControllerSession<D>,

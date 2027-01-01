@@ -2,7 +2,6 @@
 //! This is transport SPI, not a remote USB server or an enabled realization.
 //! Buffers are caller-owned; decoding and encoding allocate no memory.
 #![forbid(unsafe_code)]
-#![allow(clippy::missing_errors_doc)]
 
 pub mod control;
 #[cfg(unix)]
@@ -86,6 +85,16 @@ impl Header {
     pub const fn transfer_flags(self) -> u32 {
         self.transfer_flags
     }
+    /// Decode and validate a submit or unlink header for `expected_device`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Incomplete`] when `bytes` is shorter than
+    /// [`HEADER_BYTES`], [`Error::Malformed`] for an unknown command, a direction
+    /// word outside `0..=1`, an endpoint outside `0..=15`, a non-zero field in an
+    /// unlink header, or a non-ISO endpoint carrying packets, [`Error::WrongDevice`]
+    /// when the device field differs from `expected_device`, and [`Error::Limit`]
+    /// when transfer bytes or ISO packet count exceed the bounded limits.
     pub fn decode(bytes: &[u8], expected_device: u32) -> Result<Self, Error> {
         if bytes.len() < HEADER_BYTES {
             return Err(Error::Incomplete);
@@ -199,6 +208,15 @@ impl Submit<'_> {
     /// Encode a completion after the device personality has accepted/rejected it.
     /// For IN, data is packed without ISO padding. For OUT, no payload is returned.
     /// ISO actual lengths correspond one-for-one to the submitted packet table.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ReplyLength`] when `actual` exceeds the submitted transfer
+    /// bytes, `iso_actual` length or per-packet lengths disagree with the packet
+    /// table, `data` length disagrees with the direction or `actual`, a failed
+    /// `status` carries actual data, or ISO actuals do not sum to `actual`.
+    /// Returns [`Error::Incomplete`] when `destination` is shorter than the
+    /// encoded completion.
     pub fn complete(
         &self,
         destination: &mut [u8],
@@ -270,6 +288,15 @@ impl Submit<'_> {
 }
 /// Decode one bounded frame, returning the consumed prefix length.
 /// The caller must enforce an absolute read deadline and pending-transfer quota.
+///
+/// # Errors
+///
+/// Returns [`Error::Incomplete`] when the header or the payload/ISO table it
+/// declares is truncated. Header validation can also return
+/// [`Error::Malformed`], [`Error::WrongDevice`] and [`Error::Limit`] from
+/// [`Header::decode`]; ISO tables add [`Error::Malformed`] for overlapping or
+/// out-of-bounds packet ranges and [`Error::Limit`] when `offset + length`
+/// overflows `u32`.
 pub fn decode(bytes: &[u8], expected_device: u32) -> Result<(Request<'_>, usize), Error> {
     let header = Header::decode(bytes, expected_device)?;
     let length = header.wire_bytes();
@@ -312,6 +339,11 @@ pub fn decode(bytes: &[u8], expected_device: u32) -> Result<(Request<'_>, usize)
     Ok((Request::Submit(submit), length))
 }
 /// A cancelled outstanding URB returns -ECONNRESET; a completed/unknown one returns 0.
+///
+/// # Errors
+///
+/// Returns [`Error::Incomplete`] when `destination` is shorter than
+/// [`HEADER_BYTES`]; encoding otherwise cannot fail.
 pub fn unlink_reply(
     destination: &mut [u8],
     sequence: u32,

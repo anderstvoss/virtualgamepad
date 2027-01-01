@@ -1,6 +1,196 @@
 # Pre-alpha API refinement migration
 
+## Alpha 2 — stable controller identity derivation (#511)
+
+Additive ordinary-root and curated API: `DualSenseIdentity::derive(key)`,
+`DualShock4Identity::derive(key)` and `SwitchProIdentity::derive(key)` each take
+`impl AsRef<[u8]>` and return the corresponding identity without opening a
+provider. The default and all-feature API snapshots add these three methods.
+Existing callers require no change; the random per-creation default and
+`generate()` / `from_bytes()` remain unchanged. Steam-facing apps should use
+one stable key per player slot with `with_identity()`; see
+[Identities and Steam](APPLICATION_API.md#identities-and-steam).
+
+## Provider dropped writes
+
+The ordinary-root `ControllerDiagnostics` adds
+`pub const fn dropped_writes(&self) -> u64`. It exposes the provider count of
+discarded malformed, unacknowledged host writes and retains it after close.
+`dropped_output_events()` continues to count lost optional application observations.
+
+## Alpha 2 VG-2 V2a — in-process host output replay
+
+The DualSense, DualShock 4, Switch Pro, Xbox 360, Xbox Series and Wii Remote
+handles at the ordinary root and in the curated crate add
+`host_output_cursor(&self) -> Result<HostOutputCursor, HostOutputReadError>`
+and
+`read_host_output(&self, cursor: HostOutputCursor, max_batch: usize) -> Result<HostOutputRead<C>, HostOutputReadError>`.
+The HID command type `C` is `DualSenseHostCommand`, `DualShock4HostCommand`,
+`SwitchProHostCommand`, `Infallible`, `XboxSeriesBluetoothRumble`, or
+`WiiRemoteHostCommand`, respectively. The shared
+`HostOutputCommand<C>` also has typed conventional force-feedback upload, play,
+stop and erase commands. Xbox 360's standard UHID personality exposes lifecycle
+and rejection diagnostics. Its conventional force-feedback commands come from uinput.
+
+The root exports the journal envelope, cursor, epoch, counters, terminal
+metadata, and the HID report and diagnostic types. Accepted HID records carry
+decoded native fields and the complete numbered/unnumbered wire bytes. A mixed
+report carries the same original bytes on both the accepted rumble record and
+its immediately following rejection diagnostic. Only the first is counted as
+an accepted command. Wii `0x18` only accepts its shared rumble bit. Its speaker
+data is diagnosed as unsupported, and existing speaker-enable, mute and register
+controls retain their protocol behavior. Rejected reports larger than the
+family's native limit expose report class, ID, wire length and error.
+
+Service the controller as before. Start at sequence 1 with
+`host_output_cursor()`, then save each returned `next_cursor` to continue
+replay. Dropping a read batch detaches the reader without changing the ring.
+When a read returns a `SequenceGap`, it contains no records. The returned cursor
+is already positioned after the missing interval. Independent readers can use
+their saved cursors on the same incarnation, including after controller close.
+A recreated controller has a new epoch. Post-close reads expose the final
+high-water mark, cumulative evicted and unstored positions, and terminal reason.
+Journaling does not change `service()` observations, their drop counter, or the
+purpose of `host_outputs()`. Xbox Series Bluetooth retained revisions now
+advance only when the decoded value changes, including when identical commands
+occupy distinct sequence positions.
+
+**Reading typed haptics from the journal.** Accepted DualSense commands expose
+`DualSenseHostCommand::trigger_effects()` in right/left order, using the same
+decoder as the HID observation; an unset validity bit is not an Off effect.
+The two optional motor fields already carry the validity-gated motor values.
+`SwitchProHostCommand::rumble()` returns the original words for rumble and
+subcommands, or None for a USB handshake; call `SwitchProRumble::decode()`
+for source-supported intent. Xbox Series Bluetooth records already contain
+the four-channel native `XboxSeriesBluetoothRumble`. For native HID records,
+`HostHidReport::decode_payload()` accepts an existing pure decoder such as
+`DualShock4Rumble::decode`, `XboxSeriesRumble::decode` or
+`WiiRemoteRumble::decode`; it passes the original ID and ID-excluded payload,
+including the DS4 second validity byte. The c4 record types are root-crate
+types, not dependencies of the curated crate.
+`HostForceFeedbackCommand::playback_event()` returns the existing FF
+playback value for Play and Stop only (zero repetitions for Stop), so callers
+can use their family's existing output-event rumble accessor. Upload and erase
+are not playback; uploaded magnitudes remain on the original effect.
+These are pure views and do not change journal admission or physical support.
+
+The fixed limits apply per controller. Payload bytes include the complete wire
+bytes (charged separately for each mixed record) and the fixed-size typed
+payload. The storage slot count independently bounds record-envelope overhead.
+Read batches are smaller than the ring and copy only the requested retained
+entries. None of the capacities can be configured by callers.
+
+| Family | Records | Payload bytes | Max record bytes | Max read batch | Basis |
+| --- | ---: | ---: | ---: | ---: | --- |
+| DualSense | 128 | 16,384 | 160 | 32 | Up to 78 wire bytes with CRC and padding plus typed common effect, audio, LED and trigger fields. The ring holds four optional-observation batches, with a separate budget for full Bluetooth reports. |
+| DualShock 4 | 128 | 12,288 | 144 | 32 | Up to 78 wire bytes plus typed motor and lightbar data. The smaller decoded payload needs less per-record space than DualSense. |
+| Switch Pro | 128 | 12,288 | 144 | 32 | USB reports reach 64 wire bytes and Bluetooth reports 49. The ring allows room for mixed-report pairs during native report bursts. |
+| Xbox 360 | 64 | 4,096 | 80 | 16 | Conventional evdev effects and UHID diagnostics fit within a smaller fixed-size payload. Standard UHID admits no native output command. |
+| Xbox Series | 64 | 4,096 | 80 | 16 | Bluetooth rumble takes nine wire bytes with four motor magnitudes. Both HID and conventional evdev fit the smaller budget. |
+| Wii Remote | 96 | 8,192 | `size_of::<HostOutputCommand<WiiRemoteHostCommand>>() + 22` | 24 | Up to 22 original wire bytes; the command stores 40 inline `i16` samples (80 bytes) plus configuration, disposition and HID metadata. The target-layout expression is the exact maximum command charge; the byte budget may evict before the record-count limit. |
+
+USB/IP returns `HostOutputReadError::Unsupported` because the worker supports
+retained snapshots without ordered replay. The legacy dummy-hcd gadget also
+returns `Unsupported` because its reverse events lack controller-owned
+acceptance. The journal adds no worker operation or IPC field.
+[ADR-0024](adr/ADR-0024-host-output-stream.md), [mixed-report decision](https://github.com/anderstvoss/virtualgamepad/issues/344#issuecomment-7180108481).
+
+## Alpha 2 VG-2 V2b — Steam Controller 2026 haptic journal
+
+The root and curated `SteamController2026Controller` handles add
+`host_output_cursor()` and `read_host_output(cursor, max_batch)` with the same
+signatures as V2a, using `HostOutputRead<SteamController2026HostCommand>`.
+Replay is available on wired UHID with `haptic_streaming` enabled.
+The read methods return `HostOutputReadError::Unsupported` when the option is
+off or the realization is uinput or USB/IP. Uinput still has no HID PCM channel,
+and Steam USB/IP creation remains unsupported.
+
+The root and Steam supporting module export `SteamController2026HostCommand`
+(`Configure`, `Mono`, `Stereo`, and `MidiLfo`) and `SteamController2026Pcm`
+(`samples() -> &[i16]`). The existing `HostHidReport::wire()` supplies the whole
+accepted write, including report ID and any padding. PCM exposes only meaningful
+8-kHz signed 16-bit samples. Identical and short writes occupy distinct ordered
+positions. Mode-0 pad-group configure reports
+`HostOutputDiagnostic::SteamPadStreamRejected { report }` for status `0x10`.
+Malformed and unconfigured writes use `HidRejected`. Scheduled `0x44` feedback
+continues on the HID path. Receipt of a journal record does not establish
+actuator output.
+
+| Family | Records | Payload bytes | Max record bytes | Max read batch | Basis |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Steam Controller 2026 | 256 | 65,536 | 256 | 64 | A 64-byte wire packet plus inline decoded stereo samples and HID metadata fits in 256 bytes. The payload budget can hold all 256 slots even at that charge. The ring spans many 4-ms feedback polls of writes, and each read copies at most a quarter of the ring. |
+
+Remove `SteamController2026StreamOutputs::last_packet` and
+`SteamController2026Haptic::Stream`. Move PCM consumers to the journal:
+`service()` no longer emits raw `0x87` or `0x88` observations. Existing
+configuration and other native observations, retained non-PCM haptics, and
+stream buffer/received/overrun counters remain available. The pure
+`SteamController2026StreamPacket::from_output()` decoder still accepts
+caller-supplied bytes. The bounded feedback model tracks buffer occupancy and
+pending status reports without storing PCM. Overrun counts bytes beyond that
+model's buffer capacity. A journal gap describes missing replay positions.
+
+## Alpha 2: descriptive realization levels (#408)
+
+`gr_curated_controllers::registry::RealizationTier` variants are renamed
+as follows (old names are removed, not aliased):
+
+| Before | After | Display label |
+| --- | --- | --- |
+| `PlayableReduced` | `Generic` | Generic |
+| `PlayableFull` | `NativeHid` | Native HID |
+| `FaithfulUsb` | `RealUsb` | Real USB |
+| `FaithfulRadio` | `RealRadio` | Real radio (reserved) |
+
+Curated registry metadata also adds `RealizationMechanism`,
+`RealizationTier::label()/description()`,
+`PermissionClass::requirement()`,
+`FamilyRealization::mechanism()/display_label()`, and
+`FamilyEntry::realization_for(target)`. Consumers matching the old tier
+variants must use the new names. Acceptance JSON `tier` now contains the
+human-readable level label; `permission` contains a human-readable access
+requirement and `mechanism` is added. Its unchanged `realization` key
+continues to contain the original ID. **No `RealizationId` constant or
+string, broker message, or IPC wire field is changed.**
+
+The root and separately snapshotted Wii/Steam APIs do not export the curated
+`registry` module; their checked-in public API snapshots are unchanged.
+See [application API](APPLICATION_API.md#realization-levels-and-device-access).
+
+## Brief 16 A0 — per-direction loss accounting (ar1-audio-telemetry)
+
+**Additive ordinary-root API** (both default and all-feature snapshot views; no renamed or removed symbols):
+- `AudioDiagnostics::playback_accounting() -> Option<&AudioDirectionAccounting>` and `AudioDiagnostics::microphone_accounting() -> Option<&AudioDirectionAccounting>`.
+- `AudioDirectionAccounting` (`#[non_exhaustive]`, `Clone + Copy + Debug + PartialEq + Eq`) exposes `direction: SampleDirection`, `generation: u64`, `produced_frames`, `accepted_frames`, `consumed_frames`, `dropped_at_ingress_frames`, `dropped_on_flush_frames`, `dropped_on_close_frames`, `queued_frames`, `discontinuities` (all frame counters `u64`), and optional `dropped_in_callback_frames`, `dropped_in_worker_frames`, `silence_inserted_frames` (`Option<u64>`).
+- Internal/supporting queue SPI adds `PcmQueueAccounting` and `PcmProducer::accounting()`, `PcmConsumer::accounting()`, `PcmConsumer::observer()`, `PcmObserver::accounting()`, with generation and cumulative queue counter fields. PipeWire `Session` and USB client-pump `SampleStreams` expose local queue snapshots; no broker or worker IPC wire change.
+
+Source padding is now attributed to the specific PipeWire direction while the original legacy aggregate `underrun_frames()` is preserved. Real USB Samples mode reports `None` for its unobserved retained silence stage; callers must consult separately queried USB microphone progress.
+
+**Migration:** Existing `diagnostics()` consumers require no change; the five existing getters keep their meanings. New getters return `None` for an uninstrumented direction; optional stage fields are not numerical zeros. A record is a nontransactional **queue-local** snapshot: graph/worker/USB stage counts may overlap, so never sum unrelated counters to claim end-to-end frames. `generation` distinguishes explicit flush/reset from numerical counter wrap; the queue refuses generation overflow. See [A0 loss inventory](AUDIO_LOSS_ACCOUNTING.md) and [synthetic receipt](../crates/gr-audio-contract/tests/fake_clock_receipt.rs). The alpha API snapshot is regenerated/reviewed separately in this PR; live host and physical qualification were **not run**.
+
+## P10a · Xbox Series synthetic identity (Alpha 2)
+
+`XboxSeriesIdentity` is added to the ordinary root and supporting Xbox Series
+API. Applications can call `generate()`, `from_bytes([u8; 6])`, and `bytes()`
+to persist a locally administered synthetic identity; `XboxSeriesOptions`
+now carries an optional identity via `with_identity()` / `identity()`.
+`XboxSeriesController::identity()` returns the selected identity after close.
+
+**Migration:** Existing `XboxSeriesOptions::default()` callers require no
+source change. Default sessions now allocate an independent identity using OS
+entropy. Bluetooth UHID exposes that identity in `uniq` instead of a fixed
+prefix plus creation suffix; explicitly restored sessions keep it stable across
+reopen, while `phys` remains unique for each opening. Uinput still has no
+controller-reported identity; the handle retains the value only. No physical
+radio or host acceptance is claimed. Root snapshot declarations and the
+generated inventory's Xbox Series pages are updated for this delta.
+
+
+
 This is a deliberate breaking candidate update before the final alpha freeze.
+
+**P9c Switch Pro (Bluetooth-bus UHID):** the family now declares an additional explicitly selectable `linux.uhid.bluetooth` realization with source-only restrictions for MCU, radio and audio. Existing `SwitchProOptions`, handle input/status/output types, and root public signatures are unchanged. No API snapshot delta is expected; the checked-in snapshot remains authoritative. Consumer code must request this target explicitly; never fall back to USB.
+
 Start with the [final alpha.1 → alpha.2 consumer table](#alpha1--alpha2-final-consumer-table).
 The PR sections below are chronological history: intermediate combined state
 closures and standalone identity/image/options constructors are superseded by
@@ -42,6 +232,32 @@ Post-GUI audit: the empty root `audio-alsa` feature is removed. ALSA host-device
 routing belongs to the demo's `audio-alsa` feature, whose defaults are unchanged.
 Library users enable `audio-pipewire` for local UHID audio or `audio-usbip` for the
 WIP composite; ALSA routing does not add a library realization.
+
+## Alpha 2 G2 · DualSense adaptive trigger effects (c3b)
+
+Root default/all-feature API snapshots add `DualSenseTriggerEffect`,
+`DualSenseTriggerZoneForces`, `DualSenseTriggerEffectUpdate` and
+`decode_dualsense_trigger_effect([u8; 11]) -> DualSenseTriggerEffect`;
+`DualSenseHidOutput::trigger_effects()` returns
+`Option<(DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate)>` in
+right, left order. Matching types/function are re-exported from curated and
+experimental surfaces. The existing `UsbOutput` fields and raw 11-byte blocks
+are unchanged. For each side, `valid = false` means the host did **not**
+update that effect; `effect = None` is not equivalent to `Off`.
+
+Source-supported modes are Off 0x05, Feedback 0x21, Weapon 0x25 and
+Vibration 0x26. Zones are indices 0..9; 3-bit encoder strength codes expose
+levels 1..8; vibration frequency is the native code, not proven Hz.
+Noncanonical parameters, unknown mode bytes and SDL demonstration 0x01/0x06
+are `Unknown` with full original bytes. This is pure interpretation of
+accepted USB host-output bytes, not a new output path, journal or physical
+actuation. Bluetooth output framing remains unparsed in the current HID
+output decoder. The uinput adaptive-trigger refusal remains unchanged.
+Research: ds-l0-device-adaptive-trigger-mode-block,
+ds-l0-device-adaptive-trigger-mode-parameters,
+ds-l0-sdl-trigger-demo-modes,
+ds-l0-physical-adaptive-trigger-unknown,
+ds-vg-exp0016-steam-trigger-disagreement. Source evidence only.
 
 ## Historical capability and supporting-API ledger
 
@@ -121,8 +337,7 @@ target, mode }` (u8 fields), `Mono { target: u8, data: Vec<u8> }` and
 Retained stream fields are `enabled: bool`, `configured: [bool; 4]`,
 `buffered_bytes: [u16; 4]`, `received_bytes: [u64; 4]`,
 `overrun_bytes: [u64; 4]` and `last_packet: Option<SteamController2026StreamPacket>`.
-These compatibility payload paths remain until the separately scoped typed
-stream migration under ADR-0024; step e does not implement that migration.
+VG-2 V2b removes these compatibility payload paths as described above.
 
 ### #308 · Steam retained LED intent (`f7fec82`)
 
@@ -707,7 +922,7 @@ In each root snapshot feature view, remove the old type and add `XboxSeriesInput
 and `XboxSeriesStatus`. Remove the handle's `state()`, add
 `inputs() -> &XboxSeriesInputs` and `status() -> XboxSeriesStatus`, and change both
 mutation signatures above. The public `sticks` field and six native input methods
-move to the input type unchanged. Status adds `target() -> RealizationTarget`.
+move to the input type unchanged. Status adds `target() -> RealizationId` (the supporting SPI may spell the same type `RealizationTarget`).
 Inputs retain default, clone and equality support; status is copyable with clone
 and equality support. Both new types are exported by root and experimental
 modules. Wii and Steam supporting snapshots have zero delta.
@@ -826,7 +1041,7 @@ snapshots stay byte-identical to the end of step d (root 172, Wii 23, Steam 14).
 | Edit one native field | Family setters use the same final-state transaction as replacement, edits and neutralization. Rejection preserves accepted inputs, metadata, dirty work and pending bytes. |
 | Release held controls | `neutralize()`, then `commit()`; preserve live metadata and host outputs. Wii attached inputs can also be cloned, neutralized and passed to `set_inputs`. Default Wii inputs have extension None and are rejected when an extension is attached. |
 | Produce an explicit motion sample | Sony `refresh_motion()` advances the accepted clocks even for equal motion, then commits. Switch Pro retains its realization/stream-specific refresh behavior and HID cadence. Retry an accepted sample with `commit()` after backpressure; do not refresh again merely to retry. |
-| Manage Wii battery | `battery()` / `set_battery(WiiRemoteBattery::new(raw))`; read raw byte with `.raw()` or `status().battery()`. Metadata survives input edits, attach, neutralize and close. Old `set_battery_raw` is removed. |
+| Manage Wii battery | `battery()` / `set_battery(WiiRemoteBattery::new(raw))`; read the raw byte with `controller.battery().raw()` or `controller.status().battery().raw()`. Metadata survives input edits, attach, neutralize and close. Old `set_battery_raw` is removed. |
 | Read Wii live / projected topology | Live `current_topology()` uses accepted attachment metadata. Detached editors use `projected_input_topology(bool)` with explicit pending presence. Only live `attach()` changes companions and topology generation. |
 | Deliver or service | Call `commit()` explicitly and service readiness/deadlines independently. Input levels coalesce: press/release before commit may disappear. There is no input event queue or guarantee of atomic host observation. |
 
@@ -860,3 +1075,153 @@ VG-1b final merge ledger: a #353 `2890223`; b #363 `5bea7a0`; c1 #364
 `8cd1000`, #375 `26168b3`, #387 `685479b`, #389 `edeea68`, #390 `a0398b7`.
 Step e records this consumer/documentation completion; its merge SHA belongs in
 the closing #322 status after owner merge, not as a predicted SHA here.
+
+## Switch Pro HD rumble typed decode (Alpha 2 G2)
+
+- Existing `SwitchProRumble` fields and `SwitchProOutputEvent::rumble()` remain
+  unchanged. New `decode()` and `decode_with_previous(left, right)` return
+  `SwitchProRumbleDecoded` with independent `SwitchProRumbleWord` sides;
+  each carries the original four bytes and bounded `SwitchProRumbleSamples`.
+- The new root functions `decode_switch_pro_rumble_word(raw)` and
+  `decode_switch_pro_rumble_word_with_previous(raw, previous)` are pure. Each
+  `SwitchProRumbleSample` exposes high/low `SwitchProRumbleBand` values;
+  `frequency_hz()` and `amplitude_ratio()` return optional quantities.
+  Amplitude is the dimensionless compatibility-model ratio, not physical
+  output or the community table's amplitude scale.
+- Recognized relative encodings can leave individual values unknown unless
+  prior contiguous motor state is provided. Preserve previous state across
+  no-sample words, but discard it on unpinned encodings, gaps, or resets.
+  Raw words remain available in all cases; no uinput or journal change.
+- Source-only research: [pinned draft corpus commit](https://github.com/anderstvoss/controller-protocol-research/commit/79f919f22d9c587eb4b3b15383b41c296de1e797);
+  `swpro-l0-rumble-absolute-layout`, `swpro-l0-rumble-sample-layouts`,
+  `swpro-l0-rumble-logarithmic-units`, `swpro-l0-rumble-relative-commands`.
+  Formal acceptance evidence awaits corpus merge and adopted pin. No host or
+  physical run was performed.
+
+### Wii speaker S1 decode-only (Alpha 2)
+
+The Wii supporting API adds `WiiSpeakerDecoder::decode` and the six typed
+`WiiSpeaker*` control, configuration, format, data, disposition and output
+records. No ordinary-root API removal or addition, no changed retained outputs,
+and no journal, playback or transport API. Decode is a pure value transition;
+callers must advance it at the later journal acceptance boundary. Do not treat
+optional raw observations as an authoritative stream. Wii supporting snapshot:
+23 → 30 items; root and Steam unchanged at this decode-only step.
+
+### Wii speaker S1 journal (Alpha 2, #158 / #344 / #365)
+
+`WiiRemoteHostOperation` adds `SpeakerConfiguration { configuration }` and
+`SpeakerData { configuration, disposition, enabled, muted, length, samples,
+sample_count }`. Samples are inline `[i16; 40]`; only the first `sample_count`
+are valid. Both command types retain `Copy`, and the HID envelope retains the
+original bytes and shared rumble bit. The root additionally re-exports
+`WiiSpeakerConfiguration`, `WiiSpeakerDataDisposition`, and `WiiSpeakerFormat`.
+`HostHidPartialRejection::WiiSpeakerDataUnsupported` is replaced by
+`WiiSpeakerDataInvalid` for decoder refusal after native admission. Wrong native
+wire sizes remain full rejections; bounded `Empty`, `Oversized`, `Muted`,
+`Unconfigured`, and `UnknownFormat` dispositions remain typed accepted records.
+The decoder advances only on the accepted protocol candidate; configuration
+writes preserve its predictor per the existing source model. Recreation starts
+from default. The record budget charges the inline 80 sample bytes exactly once
+and adds the 22 original wire bytes to the static command envelope. Source
+evidence only; no physical run; the Dolphin host run follows.
+
+### #365 · Typed rumble observations (c4-rumble-records)
+
+- Xbox Series: add `XboxSeriesRumble`, `XboxSeriesOutputEvent::rumble()`, and pure `XboxSeriesRumble::decode()` / `XboxSeriesBluetoothRumble::decode()`; four-channel native report versus two-channel FF. No trigger emulation.
+- DualShock 4: add `DualShock4Rumble`, `DualShock4OutputEvent::rumble()`, and `DualShock4Rumble::decode()`; preserve both validity flags and distinguish no update from stop. Bluetooth parsing is source-only.
+- Xbox 360: add `Xbox360Rumble`, `Xbox360OutputEvent::rumble()`, and source-only `Xbox360Rumble::decode_xusb()`; existing standard HID does not admit XUSB outputs.
+- Wii Remote: add `WiiRemoteRumble`, `WiiRemoteOutputEvent::rumble()`, and `WiiRemoteRumble::decode()`; binary intent from shared bit or conventional FF.
+
+Existing events, raw payloads, FF effect types and retained snapshots are unchanged.
+These additive ordinary-root declarations do not change protocol admission or qualify physical output.
+
+### #365 · P10c Switch Pro caller-owned SPI image (source-only; no physical validation)
+
+- Add `SwitchProSpiImage` to the ordinary root and curated supporting crate. The image is an independent sparse value with `import_raw(base, bytes)`, `with_region(base, bytes)`, `export_raw(base, len)`, `read(address)` and `colors_available()`. Supported base windows are factory `0x6000..0x6fff` and user `0x8000..0x8fff`; all other offsets retain synthetic erased defaults. No real calibration or device dump is tracked.
+- `SwitchProOptions` adds `with_spi_image(image)` and `spi_image()`. `identity(self)` becomes `identity(&self)` to avoid consuming an image-owning option. It loses `Copy` due to independently owned image storage; use `clone()` for reuse. `SwitchProController::spi_image()` borrows the image retained for caller-managed recreation/export.
+- USB UHID and dummy-HCD SPI read replies consume that image; untouched defaults match the previous synthetic byte function. Device-info advertises SPI colors only when the complete RGB region is explicitly supplied. Host subcommands `0x11`/`0x12` continue to have no write side effects; there is no dirty resource to snapshot or discard.
+- The demo exposes raw factory/user file Load/Save beside creation identity preview. Files have **no header**; the selected button supplies the base address. Save uses the existing atomic file writer and rejects Git checkout destinations. No live Bluetooth realization or physical test is claimed. Source claims: `swpro-l0-device-factory-spi-map`, `swpro-l0-device-user-spi-magic`, `swpro-l0-consumer-kernel-calibration-fallback`, `swpro-l0-consumer-sdl-calibration-fallback`.
+
+## P9b — DualShock 4 Bluetooth-bus UHID (Alpha 2, #155 / #365)
+
+The explicit `RealizationTarget::LINUX_UHID_BLUETOOTH` selection is available in `create_dualshock4` and the family manifest; no implicit USB fallback or transport auto-selection is introduced. `DualShock4Inputs`, `set_inputs`, `edit_inputs`, `status()` and `DualShock4Identity` remain the shared semantic API. Restored identity now also applies to the Bluetooth-bus UHID `uniq`; a newly created Bluetooth session generates its own instance identity.
+
+**Public API delta:** the existing non-exhaustive `DualShock4HidOutput` enum gains `BluetoothOutput { raw: Vec<u8>, right_motor: u8, left_motor: u8, lightbar_rgb: Option<[u8;3]>, blink: Option<[u8;2]> }`. Existing USB `UsbOutput` remains unchanged. Matchers should continue to include the `Unknown` fallback. `host_outputs()` uses the same retained `motors`, `lightbar_rgb` and `blink` fields on both UHID transports. Bluetooth audio has no endpoint and is explicitly restricted.
+
+**Supporting-crate definition delta:** `gr-curated-controllers::dualshock4::DualShock4Definition` is now a transport-tagged struct rather than a zero-sized unit struct. A same-named public constant preserves existing value-expression construction for USB callers; a private constructor selects Bluetooth only inside the explicit factory. This supporting definition is not exported through the ordinary `virtualgamepad` root API snapshot. External users should use `create_dualshock4` rather than rely on the representation of this supporting definition.
+
+Source evidence only: research [draft PR #159](https://github.com/anderstvoss/controller-protocol-research/pull/159) and claims `ds4-bt-consumer-input-envelope`, `ds4-bt-consumer-output-effects`, `ds4-bt-consumer-calibration-open`, `ds4-bt-consumer-identity-uniq`. The pin follows after research merges. No host run or physical-device validation was performed here; P5b local kalux run remains outstanding.
+
+## P9a DualSense Bluetooth-bus UHID (#154, #365)
+
+**Public API delta:** `create_dualsense(CreationOptions::new(RealizationId::LINUX_UHID_BLUETOOTH), DualSenseOptions::default())` now accepts this exact target, with no USB fallback. The existing `RealizationId`, `DualSenseInputs`, `DualSenseStatus`, `DualSenseIdentity`, `set_inputs`, `edit_inputs`, and `host_outputs` signatures do not change. The report codec is internal. The checked-in alpha API snapshot and generated inventory have **no signature additions**, so the snapshot must remain byte-identical after `scripts/check-alpha-api.py`.
+
+The explicit Bluetooth creation path generates one creation-owned identity if none was supplied; that same identity supplies UHID `uniq`, the pairing feature response and restoration. The local UHID node reports bus 5 and 054c:0ce6 but does not pair, connect over radio or expose Bluetooth audio. The descriptor is a synthetic source-compatible report declaration; all per-function acceptance entries remain WIP. Linux host / SDL / Steam tests are not run in this cloud PR and follow in P5b. Source-only research: [p9a gap brief](https://github.com/anderstvoss/controller-protocol-research/blob/40e43c5c1580f0791aa7fae9aa83661c128fc36c/docs/p9a-dualsense-bt-uhid.md).
+
+## Audio Round 2 — cooperative Native HID PipeWire sidecar association
+
+- Added `AudioSidecarAssociation` and
+  `ControllerAudio::sidecar_association() -> Option<&AudioSidecarAssociation>`.
+  The borrowed value exposes a stable
+  creation-scoped `key() -> &str` and `node_names() -> &[String]`; it is
+  `None` for Real USB audio, disabled audio and non-sidecar backends.
+- New PipeWire sidecar nodes publish `device.vendor.id`, `device.product.id`,
+  `device.product.name`, `device.serial` (exact pre-existing UHID uniq),
+  `virtualgamepad.realization.id` and `virtualgamepad.association.key`.
+  These are cooperative lookup metadata, not a stock SDL/Steam/WirePlumber
+  association, kernel USB ancestry, or host-validated routing.
+- UHID creation now precedes its companion PipeWire stream opening so the
+  sidecar receives the **actual** curated UHID uniq, including restored IDs.
+  Any audio-open error closes the already-created HID controller; no fallback
+  or persistent orphan audio is allowed. Real USB broker/IPC formats unchanged.
+- Unit tests construct properties/accessors without PipeWire; host verification
+  is planned in `docs/CONTROLLER_AUDIO.md` and **not run**.
+
+## P2 DualSense LED output decoding (#154, #365; 2026-11-20)
+
+- `DualSenseFeature` adds `PlayerIndicators` and `MicrophoneLed`. `Lightbar` now denotes only the RGB lightbar. The feature query still does not offer an application-side native LED command; output is reverse/host-observed. Linux uinput cannot receive native DualSense LED reports.
+- New `DualSenseMuteLed` has `Off`, `On`, `Pulse`, and `Unknown(u8)`. Change exhaustive consumers of `DualSenseHidOutput::UsbOutput.mute_button_led` from `Option<bool>` to `Option<DualSenseMuteLed>`; pulse and unknown bytes no longer collapse to `true`.
+- `DualSenseHidOutput::UsbOutput` adds `led_brightness: u8` (raw; conflicting encoding in research claim `ds-cgap-led-brightness-encoding-disagreement`), `lightbar_setup: Option<u8>` (valid_flag2 bit 1), `release_leds: Option<bool>` (Some(true) for valid_flag1 bit 3, otherwise None), and `player_led_instant: Option<bool>` (valid_flag1 bit 4). `player_leds` now contains only five indicator bits (0–4), with bit 5 exposed separately.
+- Consumers needing the complete original packet should continue to use `raw`. The legacy retained `DualSenseOutputState.player_leds` remains the original player-LED byte; it does not adopt the new event field's mask. No other retained-state ABI or wire serialization changes.
+- Updated GUI presents five indicators, instant/fade, mute pulse/unknown, and uninterpreted brightness. The changes and tests are source-only; L1–L8 physical checks are not run.
+
+### #365 · Sony caller-supplied device data (P10b)
+
+- Add ordinary-root `DualSenseDeviceData` and `DualShock4DeviceData`.
+  Both default to the existing byte-stable synthetic calibration and firmware
+  USB feature replies; neither includes a device identity.
+- Import with `from_feature_reports(calibration, firmware)`,
+  `with_feature_report(report_id, bytes)`, or `load_file(path)`.
+  Read with `feature_report(report_id)` and export with
+  `save_file(path)`. Imports reject unknown reports, wrong sizes,
+  zero calibration denominators and Bluetooth framing.
+- New `DualSenseOptions::with_device_data(data)` /
+  `DualShock4Options::with_device_data(data)` builders and
+  `device_data()` accessors supply and inspect per-instance settings.
+  Controller handles also expose `device_data()` after close.
+- No existing caller migration is required for defaults; the previous
+  synthetic values remain unchanged. To restore a custom profile, capture
+  `controller.device_data()` before disposal and pass a copy in the next
+  creation's family options. Restore pairing identity separately.
+- Explicit Sony device data on `linux.usbip.usb-audio` returns typed
+  `ControllerError::Unsupported` before opening a worker. USB/IP continues
+  using its existing synthetic feature replies and unchanged worker protocol.
+  No physical capture, host observation or Bluetooth qualification is claimed.
+  See [Device data](DEVICE_DATA.md).
+
+## Alpha 2 p2b — Switch Pro native battery, HOME light and optional IMU gating (#156 / #365)
+
+Source-only implementation (no physical Switch Pro, voltage/timing qualification, or support-matrix promotion). Research claims: `swpro-l0-device-battery-connection-bits`, `swpro-cgap-home-led-consumer`, `swpro-l0-consumer-imu-rumble-ack-gates`.
+
+- New ordinary-root public types: `SwitchProBatteryLevel` (five encoded bands), `SwitchProBattery` (`level`, `charging`, `usb_powered`) and `SwitchProHomeLight` (`brightness` and unmodified five-byte `mini_cycle`). The battery state is native band/power metadata, **not** a percentage estimate. The default encodes input-report battery/connection byte `0x80`, unchanged.
+- `SwitchProOptions::with_battery` / `battery` set/read creation-time state; `with_imu_gating` / `imu_gating` opt into zero IMU samples until subcommand `0x40` enables sensors (default `false` preserves old streaming behavior). Callers selecting new behavior must opt in.
+- `SwitchProController::battery` and `set_battery` expose current and live typed battery metadata. `SwitchProStatus::battery`, `imu_gating`, and `imu_enabled` expose accepted values without mixing session metadata into caller-owned inputs.
+- `SwitchProOutputEvent::HomeLight(SwitchProHomeLight)` reports accepted 0x38 requests independently of `OutputKind::PlayerIndicator { count: 4 }`. The previous generic ACK remains; malformed/truncated 0x38 request bodies retain their original output form. Matchers on the non-exhaustive output enum should account for the new variant. The raw mini-cycle data are intentionally not assigned unsourced semantics.
+- Existing `SwitchProInputs` mutators and default constructor remain unchanged. No new dependencies.
+
+Regression IDs: `battery_status_encodes_native_level_charging_and_pro_power`, `home_light_keeps_generic_ack_and_typed_minicycle_separate_from_players`, `native_service_retains_imu_enable_status_for_opted_in_frames`, `imu_samples_are_gated_only_with_opt_in_and_host_enable`, `switch_home_request_remains_typed_at_application_boundary`. These are deterministic source-only tests; no device or host acceptance claim.
+
+## DualShock 4 USB lightbar blink (#287)
+
+`DualShock4HidOutput::UsbOutput` adds `blink: Option<[u8; 2]>` (on/off in centiseconds, `None` for absent updates, `Some([0, 0])` for an explicit zero-duration request), matching the existing Bluetooth variant; exhaustive field patterns must add `blink` or `..`, and retained `host_outputs()` is unchanged.

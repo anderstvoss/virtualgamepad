@@ -517,7 +517,7 @@ no silent translation or fallback to legacy private v1/v2. Security fail
 closed openly with advisory and migration. Direct-only unrelated APIs,
 experimental SPI, implementation details remain alpha-mutable until beta.
 
-Cloud acceptance: encode/decode goldens including HELLO, max length, unknown
+Deterministic CI acceptance: encode/decode goldens including HELLO, max length, unknown
 feature rules, malformed/truncated packet, bad credentials simulation,
 caps bounds, schema mismatch, unknown required/optional messages, correlation
 ID reuse/wrap, ordered mutations, independent queues, slot incarnation,

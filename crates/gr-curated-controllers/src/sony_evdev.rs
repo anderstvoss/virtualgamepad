@@ -250,6 +250,8 @@ impl NativeProviderSession for Session {
             reverse_events_drained: 0,
             write_failures: 0,
             lifecycle_events: 0,
+            dropped_writes: 0,
+            last_dropped_write: None,
             last_error: None,
         };
         for component in diagnostics.components {
@@ -257,6 +259,9 @@ impl NativeProviderSession for Session {
             result.reverse_events_drained += component.provider.reverse_events_drained;
             result.write_failures += component.provider.write_failures;
             result.lifecycle_events += component.provider.lifecycle_events;
+            result.dropped_writes = result
+                .dropped_writes
+                .saturating_add(component.provider.dropped_writes);
             if component.provider.last_error.is_some() {
                 result.last_error = component.provider.last_error;
             }

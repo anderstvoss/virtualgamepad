@@ -380,7 +380,36 @@ impl TargetAwareControllerDriver for XboxSeriesDefinition {
 }
 
 impl common::HidDriver for XboxSeriesDefinition {
-    type Hid = common::SnapshotProtocol<XboxSeriesInputs, XboxSeriesOutputState>;
+    type HostCommand = super::XboxSeriesBluetoothRumble;
+    const JOURNAL_LIMITS: Option<crate::host_output::FamilyJournalLimits> =
+        Some(crate::host_output::FamilyJournalLimits {
+            records: 64,
+            bytes: 4096,
+            record_bytes: 80,
+            batch: 16,
+            hid_wire_bytes: 9,
+        });
+
+    fn attach_journal(
+        protocol: &mut Self::Hid,
+        journal: crate::host_output::Journal<Self::HostCommand>,
+    ) {
+        protocol.attach_journal(
+            journal,
+            Some(|retained, report| {
+                (
+                    super::bluetooth::rumble(report).expect("accepted rumble"),
+                    Some(retained.revision),
+                )
+            }),
+        );
+    }
+
+    type Hid = common::SnapshotProtocol<
+        XboxSeriesInputs,
+        XboxSeriesOutputState,
+        super::XboxSeriesBluetoothRumble,
+    >;
     const RETRY_NATIVE_REPLIES: bool = false;
 
     fn neutralize_state(state: &mut XboxSeriesInputs) {
@@ -413,6 +442,7 @@ impl common::HidDriver for XboxSeriesDefinition {
             [true, true, false],
             None,
         )
+        .with_open_refresh()
     }
 }
 
@@ -438,12 +468,12 @@ impl ControllerFamily for XboxSeriesDefinition {
         static REALIZATIONS: &[FamilyRealization] = &[
             FamilyRealization::new(
                 &SURFACE,
-                registry::RealizationTier::PlayableReduced,
+                registry::RealizationTier::Generic,
                 registry::PermissionClass::Uinput,
             ),
             FamilyRealization::new(
                 &BLUETOOTH,
-                registry::RealizationTier::PlayableFull,
+                registry::RealizationTier::NativeHid,
                 registry::PermissionClass::Uhid,
             ),
         ];

@@ -1,8 +1,14 @@
 mod audio_lab;
+mod audio_panel;
 mod audio_topology;
+mod diagnostics;
 mod editor;
 mod families;
 mod native_editor;
+mod service;
+mod sidebar;
+mod sony_device_data;
+mod switch_pro_spi;
 mod wii_eeprom;
 mod wii_host;
 mod wii_import;
@@ -11,35 +17,66 @@ mod wii_tests;
 use families::{Controller, Kind};
 mod host_audio;
 mod input_clusters;
+#[cfg(test)]
+use diagnostics::{
+    battery_controls_are_visible, draw_battery_percentage_controls, draw_feedback_indicator,
+    draw_gap_period, format_gap,
+};
+use diagnostics::{
+    draw_battery_emulation, draw_controller_metrics, draw_controller_output_cards,
+    draw_diagnostic_entry, draw_reverse_output_log, wide_card, wide_card_with_heading,
+};
 use editor::{
     Command, ControllerView, DualSenseEditor, DualShock4Editor, SwitchProEditor, Xbox360Editor,
 };
-use eframe::egui::{self, Button, Color32, Pos2, Sense, Stroke, Vec2};
-use input_clusters::{InputEvent, InputUiState, InputValue, card};
+use eframe::egui::{self, Button, Color32, Pos2, Sense, Vec2};
+#[cfg(test)]
+use input_clusters::card;
+use input_clusters::{InputEvent, InputUiState, InputValue};
+#[cfg(test)]
+use service::{
+    SERVICE_GAP_HISTORY_LIMIT, SERVICE_GAP_PERCENTILE_REFRESH, WorkerDisplay, label_output_logs,
+    publish_display, service_cycle, service_gap_percentiles, spawn_service_worker,
+};
+use service::{
+    ServiceGapPercentileCache, ServiceMetrics, ServiceWorker, ServicedController, release_inputs,
+    retain_terminal, spawn_service_worker_with_label, worker_failure,
+};
+
+use sidebar::{
+    apply_controller_name, clear_name_button, controller_id, controller_identifier,
+    controller_removal_after_delete_click, controller_remove_button, controller_tab_indices,
+    create_count_spinbox, destructive_button_fill, draw_name_field, next_available_name,
+    requested_create_count, selection_after_controller_click, selection_after_removal,
+    show_information, sidebar_choice_chip, sidebar_list_fill, stop_all_after_click,
+    successful_controller_close_message,
+};
 
 use gr_curated_controllers::steam_controller_2026::SteamController2026Options;
 use gr_curated_controllers::wii_remote::{WiiRemoteOptions, WiiRemoteRevision};
 use std::{
-    cmp::Ordering,
-    collections::VecDeque,
     env,
     fmt::Write as _,
     fs,
     path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
-    thread::{self, JoinHandle},
+    sync::mpsc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+#[cfg(test)]
+use std::{
+    sync::{Arc, Mutex},
+    thread,
 };
 use virtualgamepad::ControllerSurfaceInfo;
 use virtualgamepad::{
     BatteryLevel, BatteryState, ControllerStatus, DigitalControlUpdate, DualSenseAxis,
-    DualSenseControl, DualSenseController, DualSenseHidOutput, DualSenseOutputEvent,
-    DualSenseTouchContact, DualSenseTrigger, DualShock4Axis, DualShock4Control,
-    DualShock4Controller, DualShock4HidOutput, DualShock4MotionSample, DualShock4TouchContact,
-    DualShock4TouchSlot, DualShock4Trigger, MotionSample, RealizationId, SwitchProAxis,
-    SwitchProControl, SwitchProController, SwitchProMotionSample, TouchSlot, Xbox360Axis,
-    Xbox360Control, Xbox360Controller, Xbox360OutputEvent, Xbox360Trigger, create_dualsense,
-    create_dualshock4, create_switch_pro, create_xbox360,
+    DualSenseControl, DualSenseController, DualSenseHidOutput, DualSenseMuteLed,
+    DualSenseOutputEvent, DualSenseTouchContact, DualSenseTrigger, DualShock4Axis,
+    DualShock4Control, DualShock4Controller, DualShock4HidOutput, DualShock4MotionSample,
+    DualShock4TouchContact, DualShock4TouchSlot, DualShock4Trigger, MotionSample, RealizationId,
+    SwitchProAxis, SwitchProControl, SwitchProController, SwitchProMotionSample, TouchSlot,
+    Xbox360Axis, Xbox360Control, Xbox360Controller, Xbox360OutputEvent, Xbox360Trigger,
+    create_dualsense, create_dualshock4, create_switch_pro, create_xbox360,
 };
 
 // Controller IDs are demo-local labels. The Wii supporting constructor also
@@ -53,11 +90,11 @@ struct ControllerOptions {
     wii_imports: wii_import::Imports,
     wii_compat: WiiRemoteOptions,
     steam_options: SteamController2026Options,
+    switch_spi: switch_pro_spi::Settings,
+    sony_data: sony_device_data::Selections,
 }
 
 const OUTPUT_LOG_LIMIT: usize = 200;
-const SERVICE_GAP_HISTORY_LIMIT: usize = 4_096;
-const SERVICE_GAP_PERCENTILE_REFRESH: Duration = Duration::from_millis(250);
 const CONTROLLER_ID_WIDTH: usize = 3;
 const CONTROLLER_NAME_MAX_CHARS: usize = 64;
 const DUALSENSE_MOTION_INTERVAL: Duration = Duration::from_millis(4);
@@ -271,7 +308,11 @@ fn draw_advanced_options(
     target: RealizationId,
     kind: Kind,
     audio_creation: &mut audio_lab::CreationAudio,
-    steam_options: &mut SteamController2026Options,
+    (steam_options, sony_data, switch_spi): (
+        &mut SteamController2026Options,
+        &mut sony_device_data::Selections,
+        &mut switch_pro_spi::Settings,
+    ),
     (wii_revision, wii_imports, wii_compat): (
         &mut WiiRemoteRevision,
         &mut wii_import::Imports,
@@ -310,6 +351,9 @@ fn draw_advanced_options(
                                 bottom: 2,
                             }),
                     );
+                    if kind == Kind::SwitchPro {
+                        switch_spi.draw(ui);
+                    }
                     draw_wii_revision_selector(ui, kind, wii_revision);
                     if kind == Kind::WiiRemote {
                         wii_imports.draw(ui, target);
@@ -318,6 +362,7 @@ fn draw_advanced_options(
                     if kind == Kind::Steam {
                         families::draw_steam_toggles(ui, target, steam_options);
                     }
+                    sony_data.draw(ui, kind);
                     ui.strong("Audio configuration");
                     audio_lab::draw_creation(ui, audio_creation, target, kind.supports_audio());
                 })
@@ -340,147 +385,7 @@ const fn motion_worker_interval() -> Duration {
     DUALSENSE_MOTION_INTERVAL
 }
 
-fn controller_tab_indices(controller_count: usize) -> std::ops::Range<usize> {
-    0..controller_count
-}
-
-fn selection_after_removal(
-    remaining_count: usize,
-    removed_index: usize,
-    selected_index: Option<usize>,
-) -> Option<usize> {
-    if remaining_count == 0 {
-        None
-    } else {
-        selected_index.map(|selected_index| match selected_index.cmp(&removed_index) {
-            Ordering::Equal => removed_index.min(remaining_count - 1),
-            Ordering::Greater => selected_index - 1,
-            Ordering::Less => selected_index,
-        })
-    }
-}
-
-fn selection_after_controller_click(
-    selected_index: Option<usize>,
-    clicked_index: usize,
-    clicked: bool,
-) -> Option<usize> {
-    clicked.then_some(clicked_index).or(selected_index)
-}
-
-fn controller_removal_after_delete_click(index: usize, clicked: bool) -> Option<usize> {
-    clicked.then_some(index)
-}
-
-fn successful_controller_close_message(name: &str) -> String {
-    format!("Closed {name}.")
-}
-
-const fn stop_all_after_click(clicked: bool) -> bool {
-    clicked
-}
-
-fn sidebar_list_fill(ui: &egui::Ui) -> Color32 {
-    ui.visuals().extreme_bg_color
-}
-
-fn destructive_button_fill(ui: &egui::Ui) -> Color32 {
-    ui.visuals().error_fg_color.gamma_multiply(0.55)
-}
-
 const SUCCESS_LOG_COLOR: Color32 = Color32::from_rgb(105, 170, 105);
-
-fn sidebar_choice_chip(
-    ui: &mut egui::Ui,
-    label: &'static str,
-    selected: bool,
-    width: f32,
-) -> egui::Response {
-    let highlighted = ui.visuals().strong_text_color();
-    ui.scope(|ui| {
-        ui.visuals_mut().widgets.hovered.fg_stroke.color = highlighted;
-        if selected {
-            ui.visuals_mut().widgets.inactive.fg_stroke.color = highlighted;
-        }
-        ui.add_sized([width, 22.0], egui::Button::new(label).selected(selected))
-    })
-    .inner
-}
-
-fn next_available_name(kind: Kind, existing_names: impl Iterator<Item = String>) -> String {
-    let existing_names: std::collections::HashSet<String> = existing_names.collect();
-    (0..=existing_names.len())
-        .map(|number| format!("{} {number}", kind.label()))
-        .find(|name| !existing_names.contains(name))
-        .expect("unbounded controller name search must find an available name")
-}
-
-fn sanitized_controller_name(draft: &str) -> Result<String, &'static str> {
-    let name = draft.trim();
-    if name.is_empty() {
-        return Err("Name cannot be empty");
-    }
-    if name.chars().count() > CONTROLLER_NAME_MAX_CHARS {
-        return Err("Name must be 64 characters or fewer");
-    }
-    if name.chars().any(char::is_control) {
-        return Err("Name cannot contain control characters");
-    }
-    Ok(name.to_owned())
-}
-
-fn apply_controller_name(controller: &mut NamedController) {
-    match sanitized_controller_name(&controller.name_draft) {
-        Ok(name) => {
-            controller.name_draft.clone_from(&name);
-            controller.name = name;
-            controller.name_error = None;
-        }
-        Err(error) => controller.name_error = Some(error.into()),
-    }
-}
-
-fn truncate_identifier(identifier: &str, max_chars: usize) -> String {
-    let mut chars = identifier.chars();
-    let visible: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{visible}…")
-    } else {
-        visible
-    }
-}
-
-fn controller_identifier(controller: &NamedController) -> String {
-    truncate_identifier(
-        &controller_id(
-            controller.options.id,
-            controller.options.target,
-            controller.kind,
-        ),
-        28,
-    )
-}
-
-fn controller_id(number: u64, target: RealizationId, kind: Kind) -> String {
-    format!(
-        "{:0width$}-{}-{}",
-        number % 1_000,
-        target_identifier_abbreviation(target),
-        kind.identifier_abbreviation(),
-        width = CONTROLLER_ID_WIDTH,
-    )
-}
-
-fn target_identifier_abbreviation(target: RealizationId) -> &'static str {
-    match target {
-        RealizationId::LINUX_UINPUT => "UIN",
-        RealizationId::LINUX_UHID_USB => "HID",
-        RealizationId::LINUX_UHID_BLUETOOTH => "HBT",
-        RealizationId::LINUX_DUMMY_HCD_USB_HID => "USB",
-        RealizationId::LINUX_USBIP_USB_AUDIO => "UIP",
-        _ => "UNK",
-    }
-}
 
 struct TargetHelp {
     title: &'static str,
@@ -499,159 +404,6 @@ fn target_help(target: RealizationId) -> Option<TargetHelp> {
         }),
         _ => None,
     }
-}
-
-fn controller_remove_button(ui: &mut egui::Ui, name: &str) -> egui::Response {
-    let response = ui
-        .add_sized(
-            [CONTROLLER_DELETE_WIDTH, CONTROLLER_ROW_HEIGHT],
-            Button::new("×").fill(destructive_button_fill(ui)),
-        )
-        .on_hover_text("Remove controller");
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
-            response.enabled(),
-            format!("Remove controller {name}"),
-        )
-    });
-    response
-}
-
-fn clear_name_button(ui: &mut egui::Ui, rect: egui::Rect) -> egui::Response {
-    let response = ui
-        .put(rect, Button::new("×").frame(false).min_size(Vec2::ZERO))
-        .on_hover_text("Clear name");
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
-            response.enabled(),
-            "Clear optional controller name",
-        )
-    });
-    response
-}
-
-fn show_information<R>(
-    response: &egui::Response,
-    label: &str,
-    contents: impl FnOnce(&mut egui::Ui) -> R,
-) -> Option<egui::InnerResponse<R>> {
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
-    });
-    if response.has_focus() {
-        // Keyboard users have no pointer anchor. Keep information next to its
-        // control and let Tab move on without creating another focus target.
-        egui::Tooltip::always_open(
-            response.ctx.clone(),
-            response.layer_id,
-            response.id,
-            response.rect,
-        )
-        .show(contents)
-    } else if response.hovered() {
-        egui::Tooltip::for_widget(response)
-            .at_pointer()
-            .show(contents)
-    } else {
-        None
-    }
-}
-
-fn draw_name_field(
-    ui: &mut egui::Ui,
-    draft: &mut String,
-    size: [f32; 2],
-    hint: Option<&str>,
-) -> egui::Response {
-    let previous = draft.clone();
-    let mut edit = egui::TextEdit::singleline(draft).vertical_align(egui::Align::Center);
-    if let Some(hint) = hint {
-        edit = edit
-            .hint_text(hint)
-            .desired_width(size[0])
-            .margin(egui::Margin {
-                left: 4,
-                right: 22,
-                top: 2,
-                bottom: 2,
-            });
-    }
-    let response = ui.add_sized(size, edit);
-    response.widget_info(|| {
-        let mut info = egui::WidgetInfo::text_edit(
-            response.enabled(),
-            &previous,
-            draft.as_str(),
-            hint.unwrap_or_default(),
-        );
-        info.label = Some(
-            if hint.is_some() {
-                "Optional controller name"
-            } else {
-                "Controller name"
-            }
-            .into(),
-        );
-        info
-    });
-    response
-}
-
-fn draw_gap_period(ui: &mut egui::Ui, seconds: &mut u32) -> egui::Response {
-    let response = ui
-        .add_sized(
-            [38.0, NAME_INPUT_HEIGHT],
-            egui::DragValue::new(seconds).speed(1.0).suffix("s"),
-        )
-        .on_hover_text(format!(
-            "0 includes all retained samples (up to {SERVICE_GAP_HISTORY_LIMIT})"
-        ));
-    response.widget_info(|| {
-        let mut info = egui::WidgetInfo::new(egui::WidgetType::DragValue);
-        info.enabled = response.enabled();
-        info.value = Some(f64::from(*seconds));
-        info.label = Some("Gap measurement period (seconds)".into());
-        info
-    });
-    response
-}
-
-fn show_readonly_details(ui: &egui::Ui, response: &egui::Response, label: &str, message: &str) {
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Label, response.enabled(), label)
-    });
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            response.rect,
-            0.0,
-            response.ctx.style().visuals.selection.stroke,
-            egui::StrokeKind::Inside,
-        );
-        egui::Tooltip::always_open(
-            response.ctx.clone(),
-            response.layer_id,
-            response.id,
-            response.rect,
-        )
-        .show(|ui| {
-            ui.label(message);
-        });
-    } else if response.hovered() {
-        egui::Tooltip::for_widget(response).at_pointer().show(|ui| {
-            ui.label(message);
-        });
-    }
-}
-
-fn draw_diagnostic_entry(ui: &mut egui::Ui, message: &str, color: Color32) -> egui::Response {
-    let response = ui.add(
-        egui::Label::new(egui::RichText::new(message).color(color))
-            .sense(Sense::focusable_noninteractive()),
-    );
-    show_readonly_details(ui, &response, "Diagnostic details", message);
-    response
 }
 
 fn draw_kind_selector(ui: &mut egui::Ui, kind: &mut Kind) -> egui::Response {
@@ -686,6 +438,14 @@ fn creation_targets(kind: Kind) -> Vec<RealizationId> {
         .collect()
 }
 
+/// Include the application-visible fidelity level and device access requirement.
+fn target_display(kind: Kind, target: RealizationId) -> String {
+    kind.entry().realization_for(target).map_or_else(
+        || target.as_str().to_owned(),
+        gr_curated_controllers::registry::FamilyRealization::display_label,
+    )
+}
+
 fn valid_creation_target(kind: Kind, current: RealizationId) -> RealizationId {
     let targets = creation_targets(kind);
     if targets.contains(&current) {
@@ -705,13 +465,16 @@ fn valid_creation_target(kind: Kind, current: RealizationId) -> RealizationId {
     }
 }
 
-// Wii resources and Steam creation options belong to their saved sessions.
+// Wii, Switch Pro and Steam resources belong to their saved sessions.
 fn recreation_options(
     kind: Kind,
     saved: &ControllerOptions,
     choices: ControllerOptions,
 ) -> ControllerOptions {
-    if matches!(kind, Kind::WiiRemote | Kind::Steam) {
+    if matches!(
+        kind,
+        Kind::WiiRemote | Kind::Steam | Kind::DualSense | Kind::DualShock4 | Kind::SwitchPro
+    ) {
         ControllerOptions {
             id: choices.id,
             ..saved.clone()
@@ -745,12 +508,12 @@ fn draw_target_selector(
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     let response = egui::ComboBox::from_id_salt("controller_target")
-                        .selected_text(target.as_str())
+                        .selected_text(target_display(kind, *target))
                         .truncate()
                         .width(combo_width)
                         .show_ui(ui, |ui| {
                             for option in creation_targets(kind) {
-                                ui.selectable_value(target, option, option.as_str());
+                                ui.selectable_value(target, option, target_display(kind, option));
                             }
                         })
                         .response;
@@ -758,7 +521,7 @@ fn draw_target_selector(
                         egui::WidgetInfo::labeled(
                             egui::WidgetType::ComboBox,
                             response.enabled(),
-                            format!("Controller target: {}", target.as_str()),
+                            format!("Controller target: {}", target_display(kind, *target)),
                         )
                     });
                 },
@@ -792,135 +555,6 @@ fn state_dump_path(now: SystemTime) -> Result<PathBuf, String> {
         .map_err(|error| format!("system clock is before the Unix epoch: {error}"))?
         .as_millis();
     Ok(state_dump_directory().join(format!("demo-state-{timestamp}-{}.log", std::process::id())))
-}
-
-fn requested_create_count(name: &str, count: u32) -> u32 {
-    if name.trim().is_empty() {
-        count.max(1)
-    } else {
-        1
-    }
-}
-
-fn step_create_count(count: u32, increment: bool) -> u32 {
-    if increment {
-        count.saturating_add(1)
-    } else {
-        count.saturating_sub(1).max(1)
-    }
-}
-
-fn spinbox_arrow_rects(rect: egui::Rect, arrow_width: f32) -> (egui::Rect, egui::Rect) {
-    let arrow_left = rect.right() - arrow_width;
-    (
-        egui::Rect::from_min_max(
-            Pos2::new(arrow_left, rect.top()),
-            Pos2::new(rect.right(), rect.center().y),
-        ),
-        egui::Rect::from_min_max(Pos2::new(arrow_left, rect.center().y), rect.right_bottom()),
-    )
-}
-
-fn paint_spinbox_arrow(ui: &egui::Ui, rect: egui::Rect, points_up: bool, hovered: bool) {
-    let center = rect.center();
-    let inset = 3.0;
-    let half_width = 3.0;
-    let points = if points_up {
-        vec![
-            Pos2::new(center.x, rect.top() + inset),
-            Pos2::new(center.x - half_width, rect.bottom() - inset),
-            Pos2::new(center.x + half_width, rect.bottom() - inset),
-        ]
-    } else {
-        vec![
-            Pos2::new(center.x - half_width, rect.top() + inset),
-            Pos2::new(center.x + half_width, rect.top() + inset),
-            Pos2::new(center.x, rect.bottom() - inset),
-        ]
-    };
-    let color = if hovered {
-        ui.visuals().strong_text_color()
-    } else {
-        ui.visuals().weak_text_color()
-    };
-    ui.painter()
-        .add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
-}
-
-fn create_count_spinbox(ui: &mut egui::Ui, value: &mut u32) -> egui::Response {
-    const ARROW_WIDTH: f32 = 16.0;
-    const SPINBOX_HEIGHT: f32 = 22.0;
-    let id = ui.make_persistent_id("create_count_spinbox");
-    let mut text = ui.data_mut(|data| {
-        data.get_temp::<String>(id)
-            .unwrap_or_else(|| value.to_string())
-    });
-    let previous_text = text.clone();
-    let text_response = ui.add_sized(
-        [CREATE_COUNT_SPINBOX_WIDTH, SPINBOX_HEIGHT],
-        egui::TextEdit::singleline(&mut text)
-            .desired_width(CREATE_COUNT_SPINBOX_WIDTH)
-            .horizontal_align(egui::Align::RIGHT)
-            .vertical_align(egui::Align::Center)
-            .margin(egui::Margin {
-                left: 4,
-                right: 20,
-                top: 2,
-                bottom: 2,
-            })
-            .id(id),
-    );
-    text_response.widget_info(|| {
-        let mut info =
-            egui::WidgetInfo::text_edit(text_response.enabled(), &previous_text, &text, "");
-        info.label = Some("Controller count".into());
-        info
-    });
-    if text_response.changed() {
-        if let Ok(parsed) = text.trim().parse::<u32>() {
-            *value = parsed.max(1);
-            if parsed == 0 {
-                text = value.to_string();
-            }
-        }
-    }
-    if text_response.lost_focus() {
-        text = value.to_string();
-    }
-    let (increment_rect, decrement_rect) = spinbox_arrow_rects(text_response.rect, ARROW_WIDTH);
-    let increment_response = ui.interact(increment_rect, id.with("increment"), Sense::click());
-    let decrement_response = ui.interact(decrement_rect, id.with("decrement"), Sense::click());
-    for (response, label) in [
-        (&increment_response, "Increase controller count"),
-        (&decrement_response, "Decrease controller count"),
-    ] {
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label)
-        });
-        if response.has_focus() {
-            ui.painter().rect_stroke(
-                response.rect.shrink(0.5),
-                0.0,
-                ui.visuals().selection.stroke,
-                egui::StrokeKind::Inside,
-            );
-        }
-    }
-    paint_spinbox_arrow(ui, increment_rect, true, increment_response.hovered());
-    paint_spinbox_arrow(ui, decrement_rect, false, decrement_response.hovered());
-    if increment_response.clicked() {
-        *value = step_create_count(*value, true);
-        text = value.to_string();
-    }
-    if decrement_response.clicked() {
-        *value = step_create_count(*value, false);
-        text = value.to_string();
-    }
-    let response = text_response
-        .union(increment_response)
-        .union(decrement_response);
-    ui.data_mut(|data| data.insert_temp(id, text));
-    response
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1042,343 +676,16 @@ fn update_cached_snapshot<T: Clone>(cached: &mut Option<T>, observed: Option<&Op
     }
 }
 
-#[derive(Clone)]
-struct ServiceMetrics {
-    cycles: u64,
-    max_gap: Duration,
-    omitted_logs: u64,
-    last_service: Option<Instant>,
-    gap_history: Arc<Mutex<VecDeque<(Instant, Duration)>>>,
-}
-
-impl Default for ServiceMetrics {
-    fn default() -> Self {
-        Self {
-            cycles: 0,
-            max_gap: Duration::ZERO,
-            omitted_logs: 0,
-            last_service: None,
-            gap_history: Arc::new(Mutex::new(VecDeque::new())),
-        }
-    }
-}
-impl ServiceMetrics {
-    fn record(&mut self, now: Instant) {
-        if let Some(previous) = self.last_service {
-            let gap = now.saturating_duration_since(previous);
-            self.max_gap = self.max_gap.max(gap);
-            if let Ok(mut history) = self.gap_history.lock() {
-                history.push_back((now, gap));
-                if history.len() > SERVICE_GAP_HISTORY_LIMIT {
-                    history.pop_front();
-                }
-            }
-        }
-        self.last_service = Some(now);
-        self.cycles = self.cycles.saturating_add(1);
-    }
-    fn omit(&mut self, count: usize) {
-        self.omitted_logs = self
-            .omitted_logs
-            .saturating_add(u64::try_from(count).unwrap_or(u64::MAX));
-    }
-}
-
-fn service_gap_percentiles(metrics: &ServiceMetrics, period_seconds: u32) -> Option<[Duration; 3]> {
-    let cutoff = Instant::now().checked_sub(Duration::from_secs(u64::from(period_seconds)));
-    let mut gaps: Vec<Duration> = metrics
-        .gap_history
-        .lock()
-        .ok()?
-        .iter()
-        .filter(|(at, _)| period_seconds == 0 || cutoff.is_none_or(|cutoff| *at >= cutoff))
-        .map(|(_, gap)| *gap)
-        .collect();
-    if gaps.is_empty() {
-        return None;
-    }
-    gaps.sort_unstable();
-    let percentile = |numerator: usize, denominator: usize| {
-        let index = (gaps.len() * numerator)
-            .div_ceil(denominator)
-            .saturating_sub(1);
-        gaps[index]
-    };
-    Some([
-        percentile(90, 100),
-        percentile(99, 100),
-        percentile(999, 1_000),
-    ])
-}
-
-#[derive(Default)]
-struct ServiceGapPercentileCache {
-    controller_id: Option<u64>,
-    period_seconds: u32,
-    updated_at: Option<Instant>,
-    values: Option<[Duration; 3]>,
-}
-
-impl ServiceGapPercentileCache {
-    fn get(
-        &mut self,
-        controller_id: u64,
-        metrics: &ServiceMetrics,
-        period_seconds: u32,
-        now: Instant,
-    ) -> Option<[Duration; 3]> {
-        let cache_is_fresh = self.controller_id == Some(controller_id)
-            && self.period_seconds == period_seconds
-            && self.updated_at.is_some_and(|updated_at| {
-                now.duration_since(updated_at) < SERVICE_GAP_PERCENTILE_REFRESH
-            });
-        if !cache_is_fresh {
-            self.controller_id = Some(controller_id);
-            self.period_seconds = period_seconds;
-            self.updated_at = Some(now);
-            self.values = service_gap_percentiles(metrics, period_seconds);
-        }
-        self.values
-    }
-}
-
-#[derive(Default)]
-struct WorkerDisplay {
-    snapshot: Option<ControllerView>,
-    applied: u64,
-    logs: Vec<String>,
-    metrics: ServiceMetrics,
-    indicators: ReverseIndicators,
-    backend_healthy: Option<bool>,
-    audio: Option<audio_lab::View>,
-}
-
-struct ServiceWorker<C> {
-    edits: mpsc::SyncSender<(u64, Vec<Command<C>>)>,
-    audio_actions: mpsc::SyncSender<audio_lab::Action>,
-    stop: mpsc::Sender<()>,
-    failure: mpsc::Receiver<String>,
-    display: Arc<Mutex<WorkerDisplay>>,
-    handle: JoinHandle<C>,
-}
-
-fn worker_failure(receiver: &mpsc::Receiver<String>) -> Option<String> {
-    match receiver.try_recv() {
-        Ok(error) => Some(error),
-        Err(mpsc::TryRecvError::Empty) => None,
-        Err(mpsc::TryRecvError::Disconnected) => {
-            Some("controller worker exited unexpectedly".into())
-        }
-    }
-}
-
-impl<C> ServiceWorker<C> {
-    fn stop(self) -> Option<C> {
-        let _ = self.stop.send(());
-        self.handle.join().ok()
-    }
-}
-
-fn retain_terminal<C>(worker: &mut Option<ServiceWorker<C>>, terminal: &mut Option<C>) {
-    if let Some(worker) = worker.take() {
-        *terminal = worker.stop();
-    }
-}
-
-trait ServicedController: Send + Sized {
-    fn audio(&mut self) -> Option<&mut virtualgamepad::ControllerAudio> {
-        None
-    }
-    fn audio_cycle(
-        &mut self,
-        activity: &mut audio_lab::Activity,
-        router: &mut audio_lab::AudioRouter,
-        action: Option<audio_lab::Action>,
-    ) -> Result<(), String> {
-        if let Some(audio) = self.audio() {
-            audio_lab::cycle(audio, activity, router, action)
-                .map_err(|error| audio_lab::error_message(&error))?;
-        }
-        Ok(())
-    }
-    fn backend_healthy(&mut self) -> bool {
-        true
-    }
-
-    fn snapshot(&mut self) -> Option<ControllerView> {
-        None
-    }
-    fn commit_edits(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-    fn apply(&mut self, edits: Vec<Command<Self>>) -> Result<(), String> {
-        if edits.len() > editor::EDIT_LIMIT {
-            return Err("native edit batch exceeded its bound".into());
-        }
-        for edit in edits {
-            edit(self)?;
-        }
-        self.commit_edits()
-    }
-    fn neutralize(&mut self) -> Result<(), String>;
-    fn refresh(&mut self) -> Result<(), String>;
-    fn service(
-        &mut self,
-        log: &mut Vec<String>,
-        indicators: &mut ReverseIndicators,
-    ) -> Result<(), String>;
-    fn deadline(&self) -> Option<Duration>;
-    fn close(&mut self);
-}
-fn release_inputs<C: ServicedController + 'static>() -> Command<C> {
-    Box::new(ServicedController::neutralize)
-}
-
-fn service_cycle<C: ServicedController>(
-    controller: &mut C,
-    now: Duration,
-    next_motion: &mut Duration,
-    logs: &mut Vec<String>,
-    indicators: &mut ReverseIndicators,
-) -> Result<Duration, String> {
-    if now >= *next_motion {
-        controller.refresh()?;
-        *next_motion = now.saturating_add(motion_worker_interval());
-    }
-    controller.service(logs, indicators)?;
-    Ok(controller
-        .deadline()
-        .unwrap_or(motion_worker_interval())
-        .min(next_motion.saturating_sub(now)))
-}
-
-fn publish_display(display: &mut WorkerDisplay, logs: Vec<String>, indicators: &ReverseIndicators) {
-    display.logs.extend(logs);
-    let excess = display.logs.len().saturating_sub(OUTPUT_LOG_LIMIT);
-    display.logs.drain(..excess);
-    display.indicators = indicators.clone();
-}
-
-fn label_output_logs(label: &str, logs: &mut [String]) {
-    for log in logs {
-        *log = format!("{label}: {log}");
-    }
-}
-
-#[cfg(test)]
-fn spawn_service_worker<C: ServicedController + 'static>(controller: C) -> ServiceWorker<C> {
-    spawn_service_worker_with_label(
-        controller,
-        "Controller".into(),
-        audio_topology::ControllerFamily::DualSense,
-        audio_lab::HostBackend::default(),
-    )
-}
-
-fn spawn_service_worker_with_label<C: ServicedController + 'static>(
-    mut controller: C,
-    log_label: String,
-    audio_family: audio_topology::ControllerFamily,
-    audio_backend: audio_lab::HostBackend,
-) -> ServiceWorker<C> {
-    let (stop_sender, stop_receiver) = mpsc::channel();
-    let (edit_sender, edit_receiver) = mpsc::sync_channel::<(u64, Vec<Command<C>>)>(1);
-    let (failure_sender, failure_receiver) = mpsc::sync_channel(1);
-    let (audio_sender, audio_receiver) = mpsc::sync_channel(1);
-    let display = Arc::new(Mutex::new(WorkerDisplay::default()));
-    let worker_display = Arc::clone(&display);
-
-    let handle = thread::spawn(move || {
-        let start = Instant::now();
-        let mut next_motion = Duration::ZERO;
-        let mut delay = Duration::ZERO;
-        let mut indicators = ReverseIndicators::default();
-        let mut metrics = ServiceMetrics::default();
-        let mut applied = 0;
-        let mut audio_activity = audio_lab::Activity::default();
-        let mut audio_router = audio_lab::AudioRouter::default();
-        loop {
-            match stop_receiver.recv_timeout(delay) {
-                Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-            }
-            let mut logs = Vec::new();
-            let result = (|| {
-                // At most one bounded edit batch per service cycle. Stop has a
-                // separate channel and is checked before queued input.
-                if let Ok((sequence, edits)) = edit_receiver.try_recv() {
-                    controller.apply(edits)?;
-                    applied = sequence;
-                }
-                let delay = service_cycle(
-                    &mut controller,
-                    start.elapsed(),
-                    &mut next_motion,
-                    &mut logs,
-                    &mut indicators,
-                )?;
-                let action = audio_receiver.try_recv().ok();
-                if controller.audio().is_some() {
-                    audio_activity.initialize_for_family(audio_family, audio_backend);
-                }
-                controller.audio_cycle(&mut audio_activity, &mut audio_router, action)?;
-                Ok(delay.min(controller.deadline().unwrap_or(delay)))
-            })();
-            label_output_logs(&log_label, &mut logs);
-            let backend_healthy = controller.backend_healthy();
-            // Optional UI output never owns or delays protocol replies.
-            metrics.record(Instant::now());
-            if let Ok(mut display) = worker_display.try_lock() {
-                metrics.omit(
-                    display
-                        .logs
-                        .len()
-                        .saturating_add(logs.len())
-                        .saturating_sub(OUTPUT_LOG_LIMIT),
-                );
-                publish_display(&mut display, logs, &indicators);
-                display.metrics = metrics.clone();
-                display.snapshot = controller.snapshot();
-                display.applied = applied;
-                display.backend_healthy = Some(backend_healthy);
-                display.audio = controller
-                    .audio()
-                    .map(|audio| audio_lab::snapshot(audio, &audio_activity));
-            } else {
-                metrics.omit(logs.len());
-            }
-            match result {
-                Ok(next) => delay = next.min(next_motion.saturating_sub(start.elapsed())),
-                Err(error) => {
-                    let _ = failure_sender.try_send(error);
-                    break;
-                }
-            }
-        }
-        // Stop or failure closes immediately, even when the UI never repaints.
-        controller.close();
-        if let Ok(mut display) = worker_display.try_lock() {
-            display.audio = controller
-                .audio()
-                .map(|audio| audio_lab::snapshot(audio, &audio_activity));
-        }
-        controller
-    });
-    ServiceWorker {
-        edits: edit_sender,
-        audio_actions: audio_sender,
-        stop: stop_sender,
-        failure: failure_receiver,
-        display,
-        handle,
-    }
-}
-
 #[derive(Clone, Default)]
 struct ReverseIndicators {
     wii_player_leds: Option<[bool; 4]>,
+    switch_home_light: Option<virtualgamepad::SwitchProHomeLight>,
     led: Option<[u8; 3]>,
-    mute_led: Option<bool>,
+    ds4_blink: Option<[u8; 2]>,
+    mute_led: Option<DualSenseMuteLed>,
+    player_leds: Option<u8>,
+    player_led_instant: Option<bool>,
+    led_brightness: Option<u8>,
     rumble_until: Option<Instant>,
     rumble_active: bool,
     rumble_seen: bool,
@@ -1439,8 +746,35 @@ impl ReverseIndicators {
             self.led = Some(lightbar_rgb);
         }
         if let Some(mute_button_led) = mute_button_led {
-            self.mute_led = Some(mute_button_led);
+            self.mute_led = Some(if mute_button_led {
+                DualSenseMuteLed::On
+            } else {
+                DualSenseMuteLed::Off
+            });
         }
+    }
+    fn apply_ds4_blink(&mut self, blink: Option<[u8; 2]>) {
+        if let Some(blink) = blink {
+            self.ds4_blink = Some(blink);
+        }
+    }
+    fn apply_dualsense_led_output(
+        &mut self,
+        mute: Option<DualSenseMuteLed>,
+        player_leds: Option<u8>,
+        player_led_instant: Option<bool>,
+        led_brightness: u8,
+    ) {
+        if let Some(mode) = mute {
+            self.mute_led = Some(mode);
+        }
+        if let Some(indicators) = player_leds {
+            self.player_leds = Some(indicators);
+        }
+        if let Some(instant) = player_led_instant {
+            self.player_led_instant = Some(instant);
+        }
+        self.led_brightness = Some(led_brightness);
     }
 }
 
@@ -1452,6 +786,8 @@ pub struct App {
     wii_imports: wii_import::Imports,
     wii_compat: WiiRemoteOptions,
     steam_options: SteamController2026Options,
+    switch_spi: switch_pro_spi::Settings,
+    sony_data: sony_device_data::Selections,
     name_draft: String,
     create_count: u32,
     advanced_options_open: bool,
@@ -1477,6 +813,8 @@ impl Default for App {
             wii_imports: wii_import::Imports::default(),
             wii_compat: WiiRemoteOptions::default(),
             steam_options: SteamController2026Options::default(),
+            switch_spi: switch_pro_spi::Settings::default(),
+            sony_data: sony_device_data::Selections::default(),
             name_draft: String::new(),
             create_count: 1,
             advanced_options_open: false,
@@ -1562,7 +900,7 @@ impl App {
                 index + 1,
                 controller.name,
                 controller_identifier(controller),
-                controller.options.target.as_str(),
+                target_display(controller.kind, controller.options.target),
                 controller.kind.label(),
                 controller.edits.applied,
                 controller.edits.submitted,
@@ -1659,6 +997,8 @@ impl App {
             wii_imports: self.wii_imports.clone(),
             wii_compat: self.wii_compat.clone(),
             steam_options: self.steam_options.clone(),
+            switch_spi: self.switch_spi.clone(),
+            sony_data: self.sony_data.clone(),
         }
     }
 
@@ -2031,7 +1371,7 @@ impl eframe::App for App {
                                     self.target,
                                     self.kind,
                                     &mut self.audio_creation,
-                                    &mut self.steam_options,
+                                    (&mut self.steam_options, &mut self.sony_data, &mut self.switch_spi),
                                     (&mut self.wii_revision, &mut self.wii_imports, &mut self.wii_compat),
                                 )
                                 .panel_rect;
@@ -2559,7 +1899,7 @@ fn draw_controller_state(
     recreation_clicked: &mut bool,
 ) -> Option<audio_lab::Action> {
     let identifier = controller_identifier(controller);
-    let target = controller.options.target.as_str();
+    let target = target_display(controller.kind, controller.options.target);
     ui.group(|ui| {
         if controller.service_worker.is_some()
             && controller.wii_binding.as_mut().is_some_and(wii_host::BindingCheck::missing_driver)
@@ -2636,13 +1976,15 @@ fn draw_controller_state(
                 );
             },
             |ui| {
-                audio_action = audio_lab::draw_diagnostics(ui, audio_view);
+                audio_action = audio_lab::draw_diagnostics(ui, controller.options.target, audio_view);
             },
             |ui| {
                 let (label, help) = if controller.kind == Kind::WiiRemote {
                     ("Recreate with original creation choices", "Closes this Wii first, then recreates its saved target, revision, calibration imports and compatibility options. Siblings stay open.")
                 } else if controller.kind == Kind::Steam {
                     ("Recreate with original creation choices", "Closes this Steam controller first, then recreates its saved target and Steam options. Siblings stay open.")
+                } else if controller.kind == Kind::SwitchPro {
+                    ("Recreate with original creation choices", "Closes this Switch Pro controller first, then recreates its saved target and SPI image. Siblings stay open.")
                 } else {
                     ("Recreate with current creation choices", "Closes this creation first, then creates the same family with supported sidebar realization/audio choices. Siblings stay open.")
                 };
@@ -2689,398 +2031,6 @@ fn draw_controller_subsections(
     ordered
 }
 
-fn draw_controller_metrics(
-    ui: &mut egui::Ui,
-    controller_id: u64,
-    metrics: &ServiceMetrics,
-    polling_period_seconds: &mut u32,
-    gap_percentiles: &mut ServiceGapPercentileCache,
-) -> egui::Rect {
-    egui::Grid::new("controller_metrics")
-        .num_columns(2)
-        .spacing([8.0, 4.0])
-        .show(ui, |ui| {
-            ui.label("Service cycles");
-            boxed_metric_output(ui, metrics.cycles.to_string());
-            ui.end_row();
-            ui.label("Omitted logs");
-            boxed_metric_output(ui, metrics.omitted_logs.to_string());
-            ui.end_row();
-            ui.label("Max gap");
-            let gaps = gap_percentiles.get(
-                controller_id,
-                metrics,
-                *polling_period_seconds,
-                Instant::now(),
-            );
-            ui.horizontal(|ui| {
-                ui.label("Polling period:");
-                draw_gap_period(ui, polling_period_seconds);
-                for (label, gap) in [
-                    ("10%:", gaps.map(|gaps| gaps[0])),
-                    ("1%:", gaps.map(|gaps| gaps[1])),
-                    ("0.1%:", gaps.map(|gaps| gaps[2])),
-                ] {
-                    ui.label(label);
-                    if let Some(gap) = gap {
-                        boxed_metric_output(ui, format_gap(gap));
-                    } else {
-                        boxed_metric_output(ui, "—");
-                    }
-                }
-            });
-            ui.end_row();
-        })
-        .response
-        .rect
-}
-
-fn boxed_metric_output(ui: &mut egui::Ui, value: impl std::fmt::Display) {
-    egui::Frame::group(ui.style())
-        .inner_margin(egui::Margin::symmetric(4, 2))
-        .show(ui, |ui| {
-            ui.monospace(value.to_string());
-        });
-}
-
-fn format_gap(gap: Duration) -> String {
-    format!("{:.2} ms", gap.as_secs_f64() * 1000.0)
-}
-
-fn draw_controller_output_cards(
-    ui: &mut egui::Ui,
-    kind: Kind,
-    target: RealizationId,
-    indicators: &ReverseIndicators,
-) {
-    wide_card(ui, "Controller output", |ui| {
-        if kind == Kind::WiiRemote {
-            draw_wii_feedback_rows(ui, target, indicators);
-        } else {
-            draw_feedback_rows(ui, indicators);
-        }
-    });
-    if kind == Kind::WiiRemote {
-        wide_card(ui, "Speaker (planned)", |ui| {
-            ui.add_enabled_ui(false, |ui| {
-                egui::Grid::new("wii-planned-speaker")
-                    .num_columns(2)
-                    .show(ui, |ui| {
-                        for label in ["State", "Format", "Volume", "Muted"] {
-                            ui.label(label);
-                            ui.label("—");
-                            ui.end_row();
-                        }
-                    });
-                ui.label("Audio plan phase A3");
-            });
-        });
-    }
-}
-fn draw_wii_feedback_rows(
-    ui: &mut egui::Ui,
-    target: RealizationId,
-    indicators: &ReverseIndicators,
-) {
-    ui.label("Player LEDs");
-    if target == RealizationId::LINUX_UHID_BLUETOOTH {
-        ui.horizontal_wrapped(|ui| {
-            for (index, mut active) in indicators
-                .wii_player_leds
-                .unwrap_or([false; 4])
-                .into_iter()
-                .enumerate()
-            {
-                ui.vertical(|ui| {
-                    ui.label(format!("Player {}", index + 1));
-                    let label = if active { "On" } else { "Off" };
-                    ui.add_enabled(false, egui::Checkbox::new(&mut active, label));
-                });
-            }
-        });
-    } else {
-        ui.label("Not exposed on linux.uinput");
-    }
-    ui.horizontal(|ui| {
-        ui.label("Rumble");
-        draw_rumble_contents(ui, indicators);
-    });
-}
-
-fn draw_feedback_rows(ui: &mut egui::Ui, indicators: &ReverseIndicators) {
-    egui::Grid::new("controller_feedback")
-        .num_columns(2)
-        .spacing([8.0, 4.0])
-        .show(ui, |ui| {
-            ui.label("LED");
-            ui.horizontal(|ui| {
-                let lightbar = indicators.led.unwrap_or([30, 30, 30]);
-                draw_feedback_indicator(
-                    ui,
-                    "Lightbar",
-                    Color32::from_rgb(lightbar[0], lightbar[1], lightbar[2]),
-                    if indicators.led.is_some() {
-                        "Lightbar output received"
-                    } else {
-                        "Lightbar output unknown"
-                    },
-                );
-                draw_feedback_indicator(
-                    ui,
-                    "Mute",
-                    if indicators.mute_led == Some(true) {
-                        Color32::from_rgb(255, 130, 40)
-                    } else {
-                        Color32::DARK_GRAY
-                    },
-                    match indicators.mute_led {
-                        Some(true) => "Mute LED on",
-                        Some(false) => "Mute LED off",
-                        None => "Mute LED unknown",
-                    },
-                );
-            });
-            ui.end_row();
-            ui.label("Rumble");
-            draw_rumble_contents(ui, indicators);
-            ui.end_row();
-        });
-}
-
-fn wide_card<R>(
-    ui: &mut egui::Ui,
-    title: &str,
-    add: impl FnOnce(&mut egui::Ui) -> R,
-) -> egui::InnerResponse<R> {
-    wide_card_with_heading(
-        ui,
-        |ui| {
-            ui.strong(title);
-        },
-        add,
-    )
-}
-
-fn wide_card_with_heading<R>(
-    ui: &mut egui::Ui,
-    heading: impl FnOnce(&mut egui::Ui),
-    add: impl FnOnce(&mut egui::Ui) -> R,
-) -> egui::InnerResponse<R> {
-    let frame = egui::Frame::group(ui.style()).inner_margin(8.0);
-    let margin = frame.total_margin();
-    let content_width = (ui.available_width() - margin.left - margin.right).max(0.0);
-    frame.show(ui, |ui| {
-        ui.set_min_width(content_width);
-        heading(ui);
-        ui.separator();
-        add(ui)
-    })
-}
-
-fn draw_rumble_contents(ui: &mut egui::Ui, indicators: &ReverseIndicators) {
-    let remaining = indicators
-        .rumble_until
-        .map(|until| until.saturating_duration_since(Instant::now()))
-        .unwrap_or_default();
-    let active = indicators.rumble_active || !remaining.is_zero();
-    let phase = if indicators.rumble_active {
-        indicators
-            .rumble_started
-            .map(|started| started.elapsed().as_secs_f32() * 8.0)
-            .unwrap_or_default()
-            .sin()
-            .abs()
-    } else {
-        (remaining.as_secs_f32() * 8.0).sin().abs()
-    };
-    let radius = if active { 5.0 + phase * 4.0 } else { 5.0 };
-    ui.horizontal(|ui| {
-        draw_feedback_indicator(
-            ui,
-            "Motors",
-            if active {
-                Color32::from_rgb(220, 80, 80)
-            } else {
-                Color32::DARK_GRAY
-            },
-            if !indicators.rumble_seen {
-                "Rumble unknown"
-            } else if active {
-                "Rumble active"
-            } else {
-                "Rumble inactive"
-            },
-        );
-        if active {
-            let (pulse_rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-            ui.painter().circle_stroke(
-                pulse_rect.center(),
-                radius,
-                Stroke::new(1.0, Color32::from_rgb(220, 80, 80)),
-            );
-        }
-    });
-}
-
-fn draw_feedback_indicator(ui: &mut egui::Ui, label: &str, color: Color32, tooltip: &str) {
-    ui.label(format!("{label}:"));
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::splat(14.0), Sense::focusable_noninteractive());
-    ui.painter().circle_filled(rect.center(), 5.0, color);
-    show_readonly_details(ui, &response, &format!("{label} status"), tooltip);
-}
-
-fn draw_battery_emulation(ui: &mut egui::Ui, view: &mut ControllerView, editable: bool) {
-    let supported = view.supports_battery_emulation();
-    let battery = view.battery();
-    let mut exposed = battery.is_exposed();
-    card(ui, "Battery", |ui| {
-        // Exposure changes the widget implementation, not this card's footprint. Keeping the
-        // allocation fixed prevents parent scroll areas from clamping their position mid-click.
-        ui.set_min_width(BATTERY_CARD_CONTENT_WIDTH);
-        ui.set_min_height(NAME_INPUT_HEIGHT);
-        ui.horizontal(|ui| {
-            let expose_response = ui.add_enabled(
-                supported && editable,
-                egui::Checkbox::new(&mut exposed, "Expose"),
-            );
-            if expose_response.changed() {
-                let _ = view.set_battery_exposed(exposed);
-            }
-            if battery_controls_are_visible(supported, exposed) {
-                let mut percentage = battery.level().percent();
-                let changed = draw_battery_percentage_controls(ui, &mut percentage, editable);
-                if let Some(level) = BatteryLevel::new(percentage).ok().filter(|_| changed) {
-                    let _ = view.set_battery_level(level);
-                }
-            } else {
-                draw_inactive_battery_slider(ui, 120.0);
-                draw_inactive_battery_field(ui, 56.0);
-                if !supported {
-                    ui.weak("unsupported");
-                }
-            }
-        });
-    });
-}
-
-fn draw_battery_percentage_controls(
-    ui: &mut egui::Ui,
-    percentage: &mut u8,
-    editable: bool,
-) -> bool {
-    let slider = ui
-        .add_enabled_ui(editable, |ui| {
-            let response = ui.add_sized(
-                [120.0, NAME_INPUT_HEIGHT],
-                egui::Slider::new(percentage, 0..=100).show_value(false),
-            );
-            if response.gained_focus() {
-                ui.ctx()
-                    .request_discard("establish numeric keyboard focus filter");
-            }
-            response.widget_info(|| {
-                egui::WidgetInfo::slider(
-                    response.enabled(),
-                    f64::from(*percentage),
-                    "Battery level",
-                )
-            });
-            response
-        })
-        .inner;
-    let entry = ui
-        .add_enabled_ui(editable, |ui| {
-            let response = ui.add_sized(
-                [56.0, NAME_INPUT_HEIGHT],
-                // The integral default is 0.25; each arrow step rounds to zero.
-                egui::DragValue::new(percentage)
-                    .speed(1.0)
-                    .range(0..=100)
-                    .suffix("%"),
-            );
-            if response.gained_focus() {
-                ui.ctx()
-                    .request_discard("establish numeric keyboard focus filter");
-            }
-            response.widget_info(|| {
-                let mut info =
-                    egui::WidgetInfo::drag_value(response.enabled(), f64::from(*percentage));
-                info.label = Some("Battery percentage".into());
-                info
-            });
-            response
-        })
-        .inner;
-    slider.changed() || entry.changed()
-}
-
-const fn battery_controls_are_visible(supported: bool, exposed: bool) -> bool {
-    supported && exposed
-}
-
-fn draw_inactive_battery_slider(ui: &mut egui::Ui, width: f32) {
-    // `add_sized` only advances by the native slider width. Reserve that same
-    // width without painting a disabled widget (and its handle).
-    let native_width = ui.spacing().slider_width.min(width);
-    let (rect, _) =
-        ui.allocate_exact_size(Vec2::new(native_width, NAME_INPUT_HEIGHT), Sense::hover());
-    let rail_height = ui.style().spacing.slider_rail_height;
-    let rail = egui::Rect::from_min_max(
-        Pos2::new(rect.left(), rect.center().y - rail_height / 2.0),
-        Pos2::new(rect.right(), rect.center().y + rail_height / 2.0),
-    );
-    ui.painter().rect_filled(
-        rail,
-        ui.visuals().widgets.inactive.corner_radius,
-        ui.visuals().widgets.inactive.bg_fill,
-    );
-}
-
-fn draw_inactive_battery_field(ui: &mut egui::Ui, width: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, NAME_INPUT_HEIGHT), Sense::hover());
-    ui.painter().rect_filled(
-        rect,
-        ui.visuals().widgets.inactive.corner_radius,
-        ui.visuals().widgets.inactive.bg_fill,
-    );
-    ui.painter().rect_stroke(
-        rect,
-        ui.visuals().widgets.inactive.corner_radius,
-        ui.visuals().widgets.inactive.bg_stroke,
-        egui::StrokeKind::Inside,
-    );
-}
-
-fn draw_reverse_output_log(ui: &mut egui::Ui, output_log: &mut Vec<String>) {
-    ui.horizontal(|ui| {
-        if ui
-            .button("Clear")
-            .on_hover_text("Clear reverse output")
-            .clicked()
-        {
-            output_log.clear();
-        }
-    });
-    egui::Frame::NONE
-        .fill(ui.visuals().extreme_bg_color)
-        .show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("selected_controller_reverse_output")
-                .max_height(NAME_INPUT_HEIGHT * 5.0)
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    if output_log.is_empty() {
-                        ui.weak("No reverse output received.");
-                    } else {
-                        for entry in output_log.iter() {
-                            ui.monospace(entry);
-                        }
-                    }
-                });
-        });
-}
-
 fn draw_target_surface_tooltip(ui: &mut egui::Ui, surface: &dyn ControllerSurfaceInfo) {
     let surface_response = ui.add_sized(
         [INPUT_HEADER_BUTTON_WIDTH, NAME_INPUT_HEIGHT],
@@ -3114,6 +2064,8 @@ fn draw_target_surface_tooltip(ui: &mut egui::Ui, surface: &dyn ControllerSurfac
 
 #[cfg(test)]
 mod tests {
+    mod sidebar_selection;
+
     use super::*;
 
     #[test]
@@ -3385,6 +2337,20 @@ mod tests {
     }
 
     #[test]
+    fn every_visible_target_includes_level_and_permission() {
+        for kind in Kind::registered() {
+            for target in creation_targets(kind) {
+                let metadata = kind.entry().realization_for(target).unwrap();
+                let displayed = target_display(kind, target);
+                assert!(displayed.starts_with(target.as_str()));
+                assert!(displayed.contains(metadata.tier.label()));
+                assert!(displayed.contains(metadata.permission.requirement()));
+                assert!(!metadata.mechanism().label().is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn creation_selectors_name_family_and_target_on_keyboard_focus() {
         for (original_kind, original_target) in Kind::registered().into_iter().flat_map(|kind| {
             creation_targets(kind)
@@ -3436,7 +2402,10 @@ mod tests {
                 "{labels:?}"
             );
             assert!(
-                labels.contains(&format!("Controller target: {}", original_target.as_str())),
+                labels.contains(&format!(
+                    "Controller target: {}",
+                    target_display(original_kind, original_target)
+                )),
                 "{labels:?}"
             );
             assert!(labels.contains("Adjacent control"), "{labels:?}");
@@ -4500,6 +3469,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)] // One egui frame mirrors the full sidebar layout being measured.
     fn advanced_options_use_their_own_scroll_area_and_expand_with_space() {
         for (screen_height, should_scroll_inside_advanced) in [(600.0, true), (900.0, false)] {
             let context = egui::Context::default();
@@ -4507,6 +3477,16 @@ mod tests {
             let mut sidebar_content_height = 0.0;
             let mut advanced_layout = None;
             let mut audio_creation = audio_lab::CreationAudio::default();
+            let mut family = (
+                SteamController2026Options::default(),
+                sony_device_data::Selections::default(),
+                switch_pro_spi::Settings::default(),
+            );
+            let mut wii = (
+                WiiRemoteRevision::Original,
+                wii_import::Imports::default(),
+                WiiRemoteOptions::default(),
+            );
             let _ = context.run(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -4546,12 +3526,8 @@ mod tests {
                                                 audio_lab::default_creation_target(),
                                                 Kind::DualSense,
                                                 &mut audio_creation,
-                                                &mut SteamController2026Options::default(),
-                                                (
-                                                    &mut WiiRemoteRevision::Original,
-                                                    &mut wii_import::Imports::default(),
-                                                    &mut WiiRemoteOptions::default(),
-                                                ),
+                                                (&mut family.0, &mut family.1, &mut family.2),
+                                                (&mut wii.0, &mut wii.1, &mut wii.2),
                                             ));
                                             ui.add_sized(
                                                 [SIDEBAR_WIDTH, 1.0],
@@ -4963,297 +3939,6 @@ mod tests {
     }
 
     #[test]
-    fn removing_any_tab_selects_the_nearest_remaining_controller() {
-        assert_eq!(selection_after_removal(0, 0, Some(0)), None);
-        assert_eq!(selection_after_removal(2, 0, Some(0)), Some(0));
-        assert_eq!(selection_after_removal(2, 1, Some(1)), Some(1));
-        assert_eq!(selection_after_removal(2, 2, Some(2)), Some(1));
-    }
-
-    #[test]
-    fn removing_another_tab_preserves_the_selected_controller() {
-        assert_eq!(selection_after_removal(2, 0, Some(2)), Some(1));
-        assert_eq!(selection_after_removal(2, 2, Some(0)), Some(0));
-        assert_eq!(selection_after_removal(2, 1, None), None);
-    }
-
-    #[test]
-    fn automatic_controller_names_reuse_only_unused_suffixes() {
-        assert_eq!(
-            next_available_name(
-                Kind::DualSense,
-                ["DualSense 0".to_owned(), "DualSense 2".to_owned()].into_iter(),
-            ),
-            "DualSense 1"
-        );
-        assert_eq!(
-            next_available_name(Kind::Xbox360, ["DualSense 0".to_owned()].into_iter(),),
-            "Xbox 360 0"
-        );
-    }
-
-    #[test]
-    fn controller_name_sanitization_trims_and_rejects_invalid_drafts() {
-        assert_eq!(
-            sanitized_controller_name("  Player one  "),
-            Ok("Player one".into())
-        );
-        assert_eq!(
-            sanitized_controller_name("\t\n"),
-            Err("Name cannot be empty")
-        );
-        assert_eq!(
-            sanitized_controller_name("name\nnext"),
-            Err("Name cannot contain control characters")
-        );
-        assert_eq!(
-            sanitized_controller_name(&"x".repeat(CONTROLLER_NAME_MAX_CHARS + 1)),
-            Err("Name must be 64 characters or fewer")
-        );
-    }
-
-    #[test]
-    fn default_creation_count_is_bounded_to_automatic_names() {
-        assert_eq!(requested_create_count("", 0), 1);
-        assert_eq!(requested_create_count("  ", 4), 4);
-        assert_eq!(requested_create_count("Named pad", 9), 1);
-    }
-
-    #[test]
-    fn symbol_buttons_describe_and_activate_keyboard_actions_beyond_the_viewport() {
-        let context = egui::Context::default();
-        let mut names: Vec<String> = (0..28).map(|index| format!("Controller {index}")).collect();
-        let mut draft = String::from("Optional name");
-        let mut labels = std::collections::BTreeSet::new();
-        let mut activate = false;
-        let mut removed = Vec::new();
-        let key = |key, pressed| egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
-        for frame in 0..68 {
-            let mut keys = if frame == 0 {
-                vec![]
-            } else {
-                vec![key(egui::Key::Tab, frame % 2 == 1)]
-            };
-            keys.push(key(egui::Key::Space, activate));
-            activate = false;
-            let output = context.run(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        Pos2::ZERO,
-                        Vec2::new(320.0, 160.0),
-                    )),
-                    events: keys,
-                    ..Default::default()
-                },
-                |context| {
-                    egui::CentralPanel::default().show(context, |ui| {
-                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-                        if clear_name_button(ui, rect).clicked() {
-                            draft.clear();
-                        }
-                        let mut remove = None;
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            for (index, name) in names.iter().enumerate() {
-                                ui.push_id(name, |ui| {
-                                    if controller_remove_button(ui, name).clicked() {
-                                        remove = Some(index);
-                                    }
-                                });
-                            }
-                        });
-                        if let Some(index) = remove {
-                            removed.push(names.remove(index));
-                        }
-                    });
-                },
-            );
-            for event in output.platform_output.events {
-                if let Some(label) = &event.widget_info().label {
-                    labels.insert(label.clone());
-                    if matches!(event, egui::output::OutputEvent::FocusGained(_))
-                        && (label == "Clear optional controller name"
-                            || label == "Remove controller Controller 23")
-                    {
-                        activate = true;
-                    }
-                }
-            }
-        }
-        assert!(draft.is_empty(), "clear must activate without a pointer");
-        assert_eq!(removed, ["Controller 23"]);
-        assert_eq!(names.len(), 27);
-        assert!(names.contains(&String::from("Controller 22")));
-        assert!(names.contains(&String::from("Controller 24")));
-        assert!(labels.contains("Clear optional controller name"));
-        assert!(labels.contains("Remove controller Controller 23"));
-    }
-
-    #[test]
-    fn create_count_spinbox_steps_without_crossing_its_minimum() {
-        assert_eq!(step_create_count(1, false), 1);
-        assert_eq!(step_create_count(4, false), 3);
-        assert_eq!(step_create_count(9_999, true), 10_000);
-    }
-
-    #[test]
-    fn create_count_arrows_handle_keyboard_traversal_and_describe_focus() {
-        let context = egui::Context::default();
-        let mut count = 2;
-        let mut labels = Vec::new();
-        let mut adjacent_focused = false;
-        let mut increment_rect = egui::Rect::NOTHING;
-        let mut focus_outline = false;
-        let key = |key, pressed| egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let frames = [
-            vec![],
-            vec![key(egui::Key::Space, true)],
-            vec![key(egui::Key::Space, false), key(egui::Key::Tab, true)],
-            vec![key(egui::Key::Tab, false), key(egui::Key::Space, true)],
-            vec![key(egui::Key::Space, false), key(egui::Key::Tab, true)],
-        ];
-        for (frame, events) in frames.into_iter().enumerate() {
-            let output = context.run(
-                egui::RawInput {
-                    events,
-                    ..Default::default()
-                },
-                |context| {
-                    egui::CentralPanel::default().show(context, |ui| {
-                        ui.horizontal(|ui| {
-                            let id = ui.make_persistent_id("create_count_spinbox");
-                            let response = create_count_spinbox(ui, &mut count);
-                            increment_rect = spinbox_arrow_rects(response.rect, 16.0).0;
-                            if frame == 0 {
-                                ui.memory_mut(|memory| memory.request_focus(id.with("increment")));
-                            }
-                            adjacent_focused |= ui.button("Adjacent control").has_focus();
-                        });
-                    });
-                },
-            );
-            if frame == 1 {
-                focus_outline = output.shapes.iter().any(|shape| {
-                    matches!(&shape.shape, egui::Shape::Rect(rect)
-                        if rect.rect == increment_rect.shrink(0.5) && rect.stroke.width > 0.0)
-                });
-            }
-            labels.extend(
-                output
-                    .platform_output
-                    .events
-                    .into_iter()
-                    .filter_map(|event| event.widget_info().label.clone()),
-            );
-            assert_eq!(count, [2, 3, 3, 2, 2][frame]);
-        }
-        assert!(adjacent_focused, "Tab must leave the complete spinbox");
-        assert!(focus_outline, "keyboard focus must have a visible outline");
-        assert!(
-            labels
-                .iter()
-                .any(|label| label == "Increase controller count")
-        );
-        assert!(
-            labels
-                .iter()
-                .any(|label| label == "Decrease controller count")
-        );
-    }
-
-    #[test]
-    fn controller_rows_match_the_name_input_height() {
-        assert!((CONTROLLER_ROW_HEIGHT - NAME_INPUT_HEIGHT).abs() < f32::EPSILON);
-        assert!((CONTROLLER_DELETE_WIDTH - NAME_INPUT_HEIGHT).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn spinbox_arrows_stay_inside_the_number_field() {
-        let field = egui::Rect::from_min_size(Pos2::new(20.0, 30.0), Vec2::new(58.0, 22.0));
-        let (increment, decrement) = spinbox_arrow_rects(field, 16.0);
-
-        assert!(field.contains_rect(increment));
-        assert!(field.contains_rect(decrement));
-        assert!((increment.bottom() - decrement.top()).abs() < f32::EPSILON);
-        assert!((increment.right() - field.right()).abs() < f32::EPSILON);
-        assert!((decrement.right() - field.right()).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn controller_identifier_is_truncated_for_sidebar_rows() {
-        assert_eq!(truncate_identifier("abc", 4), "abc");
-        assert_eq!(truncate_identifier("abcdef", 4), "abcd…");
-    }
-
-    #[test]
-    fn tab_list_keeps_controllers_beyond_the_third_position() {
-        assert_eq!(
-            controller_tab_indices(4).collect::<Vec<_>>(),
-            vec![0, 1, 2, 3]
-        );
-        assert_eq!(controller_tab_indices(12).count(), 12);
-    }
-
-    #[test]
-    fn controller_row_click_selects_the_clicked_controller() {
-        assert_eq!(selection_after_controller_click(Some(0), 3, true), Some(3));
-        assert_eq!(selection_after_controller_click(Some(3), 1, false), Some(3));
-    }
-
-    #[test]
-    fn selection_and_removal_preserve_positions_beyond_the_viewport() {
-        for count in [12, 257, 1024] {
-            assert_eq!(controller_tab_indices(count).count(), count);
-            for position in 0..count {
-                let selected = selection_after_controller_click(Some(0), position, true);
-                assert_eq!(selected, Some(position));
-                let remaining = count - 1;
-                assert_eq!(
-                    selection_after_removal(remaining, position, selected),
-                    Some(position.min(remaining - 1))
-                );
-                if position > 0 {
-                    assert_eq!(
-                        selection_after_removal(remaining, 0, selected),
-                        Some(position - 1)
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn controller_delete_click_requests_immediate_removal() {
-        assert_eq!(controller_removal_after_delete_click(3, false), None);
-        assert_eq!(controller_removal_after_delete_click(3, true), Some(3));
-    }
-
-    #[test]
-    fn successful_controller_close_is_logged() {
-        assert_eq!(
-            successful_controller_close_message("Xbox 360 0"),
-            "Closed Xbox 360 0."
-        );
-    }
-
-    #[test]
-    fn stop_all_click_requests_immediate_cleanup() {
-        assert!(!stop_all_after_click(false));
-        assert!(stop_all_after_click(true));
-    }
-
-    #[test]
     fn only_an_open_backend_reports_healthy() {
         assert!(backend_status_is_healthy(ControllerStatus::Open));
         assert!(!backend_status_is_healthy(ControllerStatus::NotOpen));
@@ -5302,12 +3987,32 @@ mod tests {
         assert!(!indicators.rumble_seen);
 
         indicators.apply_hid_output(None, None, None, Some(false));
-        assert_eq!(indicators.mute_led, Some(false));
+        assert_eq!(indicators.mute_led, Some(DualSenseMuteLed::Off));
         assert!(!indicators.rumble_seen);
 
         indicators.apply_hid_output(Some(0), Some(0), None, None);
         assert!(indicators.rumble_seen);
         assert!(!indicators.rumble_active);
+    }
+
+    #[test]
+    fn dualsense_led_state_preserves_partial_updates_and_pulse() {
+        let mut indicators = ReverseIndicators::default();
+        indicators.apply_dualsense_led_output(
+            Some(DualSenseMuteLed::Pulse),
+            Some(0x15),
+            Some(true),
+            0xa5,
+        );
+        assert_eq!(indicators.mute_led, Some(DualSenseMuteLed::Pulse));
+        assert_eq!(indicators.player_leds, Some(0x15));
+        assert_eq!(indicators.player_led_instant, Some(true));
+        assert_eq!(indicators.led_brightness, Some(0xa5));
+        indicators.apply_dualsense_led_output(None, None, None, 0x03);
+        assert_eq!(indicators.mute_led, Some(DualSenseMuteLed::Pulse));
+        assert_eq!(indicators.player_leds, Some(0x15));
+        assert_eq!(indicators.player_led_instant, Some(true));
+        assert_eq!(indicators.led_brightness, Some(3));
     }
 
     #[test]
@@ -5336,19 +4041,30 @@ mod tests {
         indicators.apply_hid_output(None, Some(0), None, None);
         assert!(!indicators.rumble_active);
         assert_eq!(indicators.led, Some([1, 2, 3]));
-        assert_eq!(indicators.mute_led, Some(true));
+        assert_eq!(indicators.mute_led, Some(DualSenseMuteLed::On));
+    }
+
+    #[test]
+    fn ds4_blink_indicator_preserves_absent_updates_and_accepts_zero() {
+        let mut indicators = ReverseIndicators::default();
+        assert_eq!(indicators.ds4_blink, None);
+        indicators.apply_ds4_blink(Some([6, 7]));
+        indicators.apply_ds4_blink(None);
+        assert_eq!(indicators.ds4_blink, Some([6, 7]));
+        indicators.apply_ds4_blink(Some([0, 0]));
+        assert_eq!(indicators.ds4_blink, Some([0, 0]));
     }
 
     #[test]
     fn rumble_only_dualsense_output_preserves_prior_led_indicators() {
         let mut indicators = ReverseIndicators {
             led: Some([0x11, 0x22, 0x33]),
-            mute_led: Some(true),
+            mute_led: Some(DualSenseMuteLed::On),
             ..ReverseIndicators::default()
         };
         indicators.apply_hid_output(Some(0x40), Some(0x20), None, None);
         assert_eq!(indicators.led, Some([0x11, 0x22, 0x33]));
-        assert_eq!(indicators.mute_led, Some(true));
+        assert_eq!(indicators.mute_led, Some(DualSenseMuteLed::On));
         assert!(indicators.rumble_active);
     }
 }

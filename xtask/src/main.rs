@@ -1,3 +1,7 @@
+#[cfg(target_os = "linux")]
+#[path = "../../scripts/steam-e2e/probe.rs"]
+mod steam_e2e_probe;
+
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -67,6 +71,10 @@ fn execute() -> Result<(), String> {
         .unwrap()
         .to_path_buf();
     let args: Vec<_> = std::env::args().skip(1).collect();
+    #[cfg(target_os = "linux")]
+    if args.as_slice() == ["steam-e2e-probe"] {
+        return steam_e2e_probe::run();
+    }
     if args.first().map(String::as_str) == Some("acceptance-diff") {
         return diff(&args, &root);
     }

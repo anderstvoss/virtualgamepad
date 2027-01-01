@@ -8,17 +8,31 @@ use pw::{properties::properties, spa};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     thread,
     time::{Duration, Instant},
 };
 
+mod loss;
+use loss::{InputLoss, ingest, record_source_silence};
+pub use loss::{InputLossEvent, InputLossReason, InputLossTrace};
+
 const QUEUE_FRAMES: usize = 2_048;
 const SCRATCH_SAMPLES: usize = 32 * 4_096;
-// libspa 0.10 exposes CORRUPTED but omits SPA_CHUNK_FLAG_EMPTY (1 << 1).
-const SPA_CHUNK_FLAG_EMPTY: i32 = 1 << 1;
+
+/// Creation-scoped correlation supplied by the owning, already-open UHID controller.
+/// The unique ID is copied from the exact UHID `uniq` (not synthesized from a family).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SidecarIdentity {
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub product_name: String,
+    pub hid_unique_id: String,
+    pub realization_id: String,
+    pub key: String,
+}
 
 /// Names are exact per-creation `PipeWire` selectors, not persistent identity.
 #[derive(Debug, Clone)]
@@ -36,10 +50,13 @@ pub struct Session {
     input_losses: Vec<(String, Arc<InputLoss>)>,
     playback: Option<PcmConsumer>,
     playback_observer: Option<PcmObserver>,
+    microphone_observer: Option<PcmObserver>,
     microphone: Option<PcmProducer>,
     stop: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
     underruns: Arc<AtomicU64>,
+    playback_source_underruns: Option<Arc<AtomicU64>>,
+    microphone_source_underruns: Option<Arc<AtomicU64>>,
     activate_input: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<Result<(), AudioError>>>,
     error: Option<AudioError>,
@@ -52,7 +69,7 @@ impl Session {
         options: AudioOptions,
         creation: u64,
     ) -> Result<Self, AudioError> {
-        Self::open_inner(profile, options, creation, 0, true)
+        Self::open_inner(profile, options, creation, 0, true, None)
     }
     /// Use a bounded operating lead for a USB-to-PipeWire bridge. The source
     /// waits for one requested graph block plus this many frames before first
@@ -65,7 +82,7 @@ impl Session {
         creation: u64,
         source_preroll: usize,
     ) -> Result<Self, AudioError> {
-        Self::open_inner(profile, options, creation, source_preroll, true)
+        Self::open_inner(profile, options, creation, source_preroll, true, None)
     }
     /// A USB bridge registers its native microphone input before the host
     /// begins capture, but activates graph processing only after host media
@@ -78,7 +95,18 @@ impl Session {
         creation: u64,
         source_preroll: usize,
     ) -> Result<Self, AudioError> {
-        Self::open_inner(profile, options, creation, source_preroll, false)
+        Self::open_inner(profile, options, creation, source_preroll, false, None)
+    }
+    /// Register Native HID sidecar nodes with the exact owning controller identity.
+    /// # Errors
+    /// Returns an error if endpoint registration fails.
+    pub fn open_associated(
+        profile: &AudioProfile,
+        options: AudioOptions,
+        creation: u64,
+        identity: &SidecarIdentity,
+    ) -> Result<Self, AudioError> {
+        Self::open_inner(profile, options, creation, 0, true, Some(identity))
     }
     fn open_inner(
         profile: &AudioProfile,
@@ -86,6 +114,7 @@ impl Session {
         creation: u64,
         source_preroll: usize,
         input_initially_active: bool,
+        association: Option<&SidecarIdentity>,
     ) -> Result<Self, AudioError> {
         if source_preroll > 512 {
             return Err(AudioError::InvalidRequirement);
@@ -102,8 +131,11 @@ impl Session {
             endpoints,
             playback,
             playback_observer,
+            microphone_observer,
             microphone,
-        } = prepare(profile, options, creation, source_preroll)?;
+            playback_source_underruns,
+            microphone_source_underruns,
+        } = prepare(profile, options, creation, source_preroll, association)?;
         let clocks = specs
             .iter()
             .map(|s| (s.name.clone(), s.clock.clone()))
@@ -141,10 +173,13 @@ impl Session {
             input_losses,
             playback,
             playback_observer,
+            microphone_observer,
             microphone,
             stop,
             failed,
             underruns,
+            playback_source_underruns,
+            microphone_source_underruns,
             activate_input,
             worker: Some(worker),
             error: None,
@@ -233,11 +268,50 @@ impl Session {
     pub fn underrun_frames(&self) -> u64 {
         self.underruns.load(Ordering::Relaxed)
     }
+    /// Frames padded by the H→C native-client source, if present.
+    #[must_use]
+    pub fn playback_silence_frames(&self) -> Option<u64> {
+        self.playback_source_underruns
+            .as_ref()
+            .map(|count| count.load(Ordering::Acquire))
+    }
+    /// Frames padded by the C→H host source, independent of H→C preroll.
+    #[must_use]
+    pub fn microphone_silence_frames(&self) -> Option<u64> {
+        self.microphone_source_underruns
+            .as_ref()
+            .map(|count| count.load(Ordering::Acquire))
+    }
     #[must_use]
     pub fn dropped_playback_frames(&self) -> u64 {
         self.playback_observer
             .as_ref()
             .map_or(0, PcmObserver::discarded_frames)
+    }
+    /// Backend-local queue accounting; not a host-receipt observation.
+    #[must_use]
+    pub fn playback_accounting(&self) -> Option<gr_audio_contract::queue::PcmQueueAccounting> {
+        self.playback_observer.as_ref().map(PcmObserver::accounting)
+    }
+    /// Retained for Samples and `NativeClient` ownership alike.
+    #[must_use]
+    pub fn microphone_accounting(&self) -> Option<gr_audio_contract::queue::PcmQueueAccounting> {
+        self.microphone_observer
+            .as_ref()
+            .map(PcmObserver::accounting)
+    }
+    #[must_use]
+    pub fn microphone_callback_rejected_frames(&self) -> Option<u64> {
+        self.endpoints
+            .iter()
+            .any(|ep| {
+                ep.direction == SampleDirection::ControllerToHost
+                    && ep.access == AudioAccess::NativeClient
+            })
+            .then(|| {
+                self.microphone_accounting()
+                    .map_or(0, |a| a.discarded_frames)
+            })
     }
     #[must_use]
     pub fn queued_playback_frames(&self) -> Option<usize> {
@@ -328,126 +402,11 @@ enum Io {
     Sink(PcmProducer),
     Source(PcmConsumer),
 }
-/// Reason for rejecting graph input frames before queue admission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InputLossReason {
-    Empty,
-    Corrupted,
-    QueueOverflow,
-}
-/// One immutable entry in a preallocated, append-only callback loss ledger.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InputLossEvent {
-    pub reason: InputLossReason,
-    /// Input media position, including earlier rejected buffers; not producer identity.
-    pub first_frame: u64,
-    pub frames: u64,
-    /// Raw graph clock observation, unavailable when the stream clock could not be read.
-    pub graph_ticks: Option<u64>,
-}
-/// The first 64 rejected ranges for an input, with explicit subsequent event omission.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InputLossTrace {
-    pub endpoint: String,
-    pub received_frames: u64,
-    pub events: Vec<InputLossEvent>,
-    pub omitted_events: u64,
-}
-const LOSS_EVENTS: usize = 64;
-#[derive(Default)]
-struct LossSlot {
-    reason: AtomicU64,
-    first_frame: AtomicU64,
-    frames: AtomicU64,
-    graph_ticks: AtomicU64,
-    clock_available: AtomicBool,
-}
-struct InputLoss {
-    empty: AtomicU64,
-    corrupted: AtomicU64,
-    overflow: AtomicU64,
-    received: AtomicU64,
-    published: AtomicUsize,
-    omitted: AtomicU64,
-    events: [LossSlot; LOSS_EVENTS],
-}
-impl Default for InputLoss {
-    fn default() -> Self {
-        Self {
-            empty: AtomicU64::new(0),
-            corrupted: AtomicU64::new(0),
-            overflow: AtomicU64::new(0),
-            received: AtomicU64::new(0),
-            published: AtomicUsize::new(0),
-            omitted: AtomicU64::new(0),
-            events: std::array::from_fn(|_| LossSlot::default()),
-        }
-    }
-}
-impl InputLoss {
-    // One process callback owns each endpoint. Slots are never rewritten, and
-    // release publication makes their immutable fields visible to observers.
-    fn record(&self, reason: InputLossReason, first_frame: u64, frames: u64, ticks: Option<u64>) {
-        if frames == 0 {
-            return;
-        }
-        let index = self.published.load(Ordering::Relaxed);
-        let Some(slot) = self.events.get(index) else {
-            self.omitted.fetch_add(1, Ordering::Relaxed);
-            return;
-        };
-        let code = match reason {
-            InputLossReason::Empty => 1,
-            InputLossReason::Corrupted => 2,
-            InputLossReason::QueueOverflow => 3,
-        };
-        slot.reason.store(code, Ordering::Relaxed);
-        slot.first_frame.store(first_frame, Ordering::Relaxed);
-        slot.frames.store(frames, Ordering::Relaxed);
-        slot.graph_ticks
-            .store(ticks.unwrap_or(0), Ordering::Relaxed);
-        slot.clock_available
-            .store(ticks.is_some(), Ordering::Relaxed);
-        self.published.store(index + 1, Ordering::Release);
-    }
-    fn trace(&self, endpoint: String) -> InputLossTrace {
-        let count = self.published.load(Ordering::Acquire);
-        let events = self.events[..count]
-            .iter()
-            .map(|slot| InputLossEvent {
-                reason: match slot.reason.load(Ordering::Relaxed) {
-                    1 => InputLossReason::Empty,
-                    2 => InputLossReason::Corrupted,
-                    3 => InputLossReason::QueueOverflow,
-                    _ => unreachable!("published loss reason"),
-                },
-                first_frame: slot.first_frame.load(Ordering::Relaxed),
-                frames: slot.frames.load(Ordering::Relaxed),
-                graph_ticks: slot
-                    .clock_available
-                    .load(Ordering::Relaxed)
-                    .then(|| slot.graph_ticks.load(Ordering::Relaxed)),
-            })
-            .collect();
-        InputLossTrace {
-            endpoint,
-            received_frames: self.received.load(Ordering::Relaxed),
-            events,
-            omitted_events: self.omitted.load(Ordering::Relaxed),
-        }
-    }
-
-    fn frames(&self) -> (u64, u64, u64) {
-        (
-            self.empty.load(Ordering::Relaxed),
-            self.corrupted.load(Ordering::Relaxed),
-            self.overflow.load(Ordering::Relaxed),
-        )
-    }
-}
 
 struct Spec {
+    association: Option<SidecarIdentity>,
     input_loss: Arc<InputLoss>,
+    source_underruns: Arc<AtomicU64>,
     clock: Arc<timing::Shared>,
     name: String,
     format: PcmFormat,
@@ -471,6 +430,7 @@ struct Callback {
     scratch: Box<[i16]>,
     failed: Arc<AtomicBool>,
     underruns: Arc<AtomicU64>,
+    source_underruns: Arc<AtomicU64>,
     source_preroll: usize,
     source_started: bool,
 }
@@ -507,7 +467,12 @@ impl ManagedStream {
         let stream = pw::stream::StreamRc::new(
             core.clone(),
             &spec.name,
-            endpoint_properties(&spec.name, input, spec.format.sample_rate_hz()),
+            endpoint_properties(
+                &spec.name,
+                input,
+                spec.format.sample_rate_hz(),
+                spec.association.as_ref(),
+            ),
         )
         .map_err(backend)?;
         let generation = Arc::new(AtomicU64::new(0));
@@ -523,6 +488,7 @@ impl ManagedStream {
             scratch: vec![0; SCRATCH_SAMPLES].into_boxed_slice(),
             failed: failed.clone(),
             underruns: underruns.clone(),
+            source_underruns: spec.source_underruns,
             source_preroll: spec.source_preroll,
             source_started: false,
         };
@@ -695,8 +661,13 @@ fn finish_cleanup(
 
 // Request a ~2.67 ms quantum, without forcing global graph settings. Host
 // policy can clamp this request; acceptance must measure the resulting path.
-fn endpoint_properties(name: &str, input: bool, rate: u32) -> pw::properties::PropertiesBox {
-    properties! {
+fn endpoint_properties(
+    name: &str,
+    input: bool,
+    rate: u32,
+    association: Option<&SidecarIdentity>,
+) -> pw::properties::PropertiesBox {
+    let mut result = properties! {
         "node.name" => name,
         "node.description" => name,
         "media.type" => "Audio",
@@ -707,7 +678,22 @@ fn endpoint_properties(name: &str, input: bool, rate: u32) -> pw::properties::Pr
         "stream.dont-remix" => "true",
         "priority.session" => "0",
         "node.latency" => format!("{}/{}", rate.div_ceil(375), rate),
+    };
+    if let Some(identity) = association {
+        result.insert("device.vendor.id", format!("0x{:04x}", identity.vendor_id));
+        result.insert(
+            "device.product.id",
+            format!("0x{:04x}", identity.product_id),
+        );
+        result.insert("device.product.name", identity.product_name.as_str());
+        result.insert("device.serial", identity.hid_unique_id.as_str());
+        result.insert(
+            "virtualgamepad.realization.id",
+            identity.realization_id.as_str(),
+        );
+        result.insert("virtualgamepad.association.key", identity.key.as_str());
     }
+    result
 }
 
 fn process(stream: &pw::stream::Stream, data: &mut Callback) {
@@ -776,15 +762,18 @@ fn process(stream: &pw::stream::Stream, data: &mut Callback) {
                         if read.frames < frames && data.source_preroll != 0 {
                             data.source_started = false;
                         }
-                        data.underruns
-                            .fetch_add((frames - read.frames) as u64, Ordering::Relaxed);
+                        record_source_silence(
+                            &data.underruns,
+                            &data.source_underruns,
+                            frames - read.frames,
+                        );
                     }
                     Err(_) => {
                         data.failed.store(true, Ordering::Release);
                     }
                 }
             } else {
-                data.underruns.fetch_add(frames as u64, Ordering::Relaxed);
+                record_source_silence(&data.underruns, &data.source_underruns, frames);
             }
             for (pair, sample) in bytes[..count * 2]
                 .chunks_exact_mut(2)
@@ -798,7 +787,15 @@ fn process(stream: &pw::stream::Stream, data: &mut Callback) {
             *chunk.stride_mut() = i32::try_from(channels * 2).unwrap_or(0);
         }
     }
-    if let Some(time) = clock_time {
+    record_callback_timing(data, clock_time.as_ref(), transferred);
+}
+
+fn record_callback_timing(
+    data: &mut Callback,
+    time: Option<&pw::stream::Time>,
+    transferred: usize,
+) {
+    if let Some(time) = time {
         let rate = time.rate();
         data.tracker.record(
             &data.clock,
@@ -831,81 +828,50 @@ fn playback_payload(
     bytes.get(offset..offset.checked_add(size)?)
 }
 
-fn ingest(
-    tx: &mut PcmProducer,
-    scratch: &mut [i16],
-    channels: usize,
-    bytes: &[u8],
-    flags: i32,
-    loss: &InputLoss,
-    graph_ticks: Option<u64>,
-) -> Result<(), AudioError> {
-    if bytes.len() % (channels * 2) != 0 {
-        return Err(AudioError::InvalidRequirement);
-    }
-    let frames = u64::try_from(bytes.len() / (channels * 2)).map_err(backend)?;
-    let first_frame = loss.received.load(Ordering::Relaxed);
-    let end = first_frame
-        .checked_add(frames)
-        .ok_or(AudioError::InvalidRequirement)?;
-    loss.received.store(end, Ordering::Relaxed);
-    if flags & spa::buffer::ChunkFlags::CORRUPTED.bits() != 0 {
-        let frames = u64::try_from(bytes.len() / (channels * 2)).map_err(backend)?;
-        tx.discard(frames)?;
-        loss.corrupted.fetch_add(frames, Ordering::Relaxed);
-        loss.record(InputLossReason::Corrupted, first_frame, frames, graph_ticks);
-        return Ok(());
-    }
-    // EMPTY means the host supplied no sample content. Account for its media
-    // time as loss, so callers observe a gap instead of fabricated silence that
-    // looks like accepted controller audio.
-    let empty = flags & SPA_CHUNK_FLAG_EMPTY != 0;
-    if empty {
-        let frames = u64::try_from(bytes.len() / (channels * 2)).map_err(backend)?;
-        tx.discard(frames)?;
-        loss.empty.fetch_add(frames, Ordering::Relaxed);
-        loss.record(InputLossReason::Empty, first_frame, frames, graph_ticks);
-        return Ok(());
-    }
-    let mut position = first_frame;
-    for packet in bytes.chunks(scratch.len() / channels * channels * 2) {
-        let count = packet.len() / 2;
-        for (sample, pair) in scratch[..count].iter_mut().zip(packet.chunks_exact(2)) {
-            *sample = i16::from_le_bytes([pair[0], pair[1]]);
-        }
-        let n = tx.push(&scratch[..count])?;
-        let discarded = u64::try_from(count / channels - n).map_err(backend)?;
-        tx.discard(discarded)?;
-        loss.overflow.fetch_add(discarded, Ordering::Relaxed);
-        loss.record(
-            InputLossReason::QueueOverflow,
-            position + n as u64,
-            discarded,
-            graph_ticks,
-        );
-        position += (count / channels) as u64;
-    }
-    Ok(())
-}
-
 struct Prepared {
     specs: Vec<Spec>,
+    playback_source_underruns: Option<Arc<AtomicU64>>,
+    microphone_source_underruns: Option<Arc<AtomicU64>>,
     endpoints: Vec<Endpoint>,
     playback: Option<PcmConsumer>,
     playback_observer: Option<PcmObserver>,
+    microphone_observer: Option<PcmObserver>,
     microphone: Option<PcmProducer>,
+}
+fn node_spec(
+    association: Option<&SidecarIdentity>,
+    name: String,
+    format: &PcmFormat,
+    io: Io,
+    source_preroll: usize,
+    source_underruns: Arc<AtomicU64>,
+) -> Spec {
+    Spec {
+        association: association.cloned(),
+        clock: Arc::default(),
+        input_loss: Arc::default(),
+        source_underruns,
+        name,
+        format: format.clone(),
+        io,
+        source_preroll,
+    }
 }
 fn prepare(
     profile: &AudioProfile,
     options: AudioOptions,
     creation: u64,
     source_preroll: usize,
+    association: Option<&SidecarIdentity>,
 ) -> Result<Prepared, AudioError> {
     let mut specs = Vec::new();
     let mut endpoints = Vec::new();
     let mut playback = None;
     let mut playback_observer = None;
+    let mut microphone_observer = None;
     let mut microphone = None;
+    let mut playback_source_underruns = None;
+    let mut microphone_source_underruns = None;
     for description in profile.streams() {
         let format = description.format().clone();
         let direction = description.direction();
@@ -926,45 +892,50 @@ fn prepare(
         match direction {
             SampleDirection::HostToController => {
                 playback_observer = Some(tx.observer());
-                specs.push(Spec {
-                    clock: Arc::default(),
-                    input_loss: Arc::default(),
-                    name: host_node.clone(),
-                    format: format.clone(),
-                    io: Io::Sink(tx),
-                    source_preroll: 0,
-                });
+                specs.push(node_spec(
+                    association,
+                    host_node.clone(),
+                    &format,
+                    Io::Sink(tx),
+                    0,
+                    Arc::default(),
+                ));
                 if let Some(name) = &caller_node {
-                    specs.push(Spec {
-                        clock: Arc::default(),
-                        input_loss: Arc::default(),
-                        name: name.clone(),
-                        format: format.clone(),
-                        io: Io::Source(rx),
+                    let silence = Arc::new(AtomicU64::new(0));
+                    playback_source_underruns = Some(silence.clone());
+                    specs.push(node_spec(
+                        association,
+                        name.clone(),
+                        &format,
+                        Io::Source(rx),
                         source_preroll,
-                    });
+                        silence,
+                    ));
                 } else {
                     playback = Some(rx);
                 }
             }
             SampleDirection::ControllerToHost => {
-                specs.push(Spec {
-                    clock: Arc::default(),
-                    input_loss: Arc::default(),
-                    name: host_node.clone(),
-                    format: format.clone(),
-                    io: Io::Source(rx),
+                microphone_observer = Some(tx.observer());
+                let silence = Arc::new(AtomicU64::new(0));
+                microphone_source_underruns = Some(silence.clone());
+                specs.push(node_spec(
+                    association,
+                    host_node.clone(),
+                    &format,
+                    Io::Source(rx),
                     source_preroll,
-                });
+                    silence,
+                ));
                 if let Some(name) = &caller_node {
-                    specs.push(Spec {
-                        clock: Arc::default(),
-                        input_loss: Arc::default(),
-                        name: name.clone(),
-                        format: format.clone(),
-                        io: Io::Sink(tx),
-                        source_preroll: 0,
-                    });
+                    specs.push(node_spec(
+                        association,
+                        name.clone(),
+                        &format,
+                        Io::Sink(tx),
+                        0,
+                        Arc::default(),
+                    ));
                 } else {
                     microphone = Some(tx);
                 }
@@ -981,9 +952,12 @@ fn prepare(
     }
     Ok(Prepared {
         specs,
+        playback_source_underruns,
+        microphone_source_underruns,
         endpoints,
         playback,
         playback_observer,
+        microphone_observer,
         microphone,
     })
 }
@@ -1057,6 +1031,50 @@ mod tests {
     use super::*;
     use gr_audio_contract::{AudioChannel as C, AudioStreamDescription};
     #[test]
+    fn source_silence_is_directional_without_changing_legacy_total() {
+        let total = AtomicU64::new(0);
+        let playback = AtomicU64::new(0);
+        let microphone = AtomicU64::new(0);
+        record_source_silence(&total, &playback, 3);
+        record_source_silence(&total, &microphone, 5);
+        record_source_silence(&total, &microphone, 0);
+        assert_eq!(playback.load(Ordering::Relaxed), 3);
+        assert_eq!(microphone.load(Ordering::Relaxed), 5);
+        assert_eq!(total.load(Ordering::Relaxed), 8);
+    }
+
+    #[test]
+    fn native_client_direction_tracks_only_its_own_source() {
+        let format = PcmFormat::new(48_000, &[C::AudibleLeft, C::AudibleRight]).unwrap();
+        let options = AudioOptions::new(gr_audio_contract::AudioExposure::Emulated)
+            .with_playback_access(AudioAccess::NativeClient)
+            .with_microphone_access(AudioAccess::NativeClient);
+        for direction in [
+            SampleDirection::HostToController,
+            SampleDirection::ControllerToHost,
+        ] {
+            let profile = AudioProfile::new(
+                "direction-only",
+                &[AudioStreamDescription::new(
+                    "only",
+                    direction,
+                    format.clone(),
+                )],
+                "test",
+            );
+            let prepared = prepare(&profile, options, 9, 0, None).unwrap();
+            assert_eq!(
+                prepared.playback_source_underruns.is_some(),
+                direction == SampleDirection::HostToController
+            );
+            assert_eq!(
+                prepared.microphone_source_underruns.is_some(),
+                direction == SampleDirection::ControllerToHost
+            );
+        }
+    }
+
+    #[test]
     fn usb_source_preroll_uses_requested_graph_block_and_rearms_after_gap() {
         assert!(!source_ready(false, 383, 256, 128));
         assert!(source_ready(false, 384, 256, 128));
@@ -1086,6 +1104,7 @@ mod tests {
                 AudioOptions::new(gr_audio_contract::AudioExposure::Emulated),
                 7,
                 0,
+                None,
             )
             .unwrap();
             assert_eq!(prepared.endpoints.len(), 1);
@@ -1174,7 +1193,7 @@ mod tests {
     #[test]
     fn endpoints_request_small_quanta_without_forcing_graph_or_routing() {
         for input in [true, false] {
-            let props = endpoint_properties("synthetic.endpoint", input, 48_000);
+            let props = endpoint_properties("synthetic.endpoint", input, 48_000, None);
             assert_eq!(props.get("node.latency"), Some("128/48000"));
             assert_eq!(props.get("node.force-quantum"), None);
             assert_eq!(props.get("node.force-rate"), None);
@@ -1182,9 +1201,79 @@ mod tests {
             assert_eq!(props.get("stream.dont-remix"), Some("true"));
         }
         assert_eq!(
-            endpoint_properties("synthetic", true, 3000).get("node.latency"),
+            endpoint_properties("synthetic", true, 3000, None).get("node.latency"),
             Some("8/3000")
         );
+    }
+    #[test]
+    fn associated_sink_and_source_publish_matching_hid_lookup_metadata() {
+        let identity = SidecarIdentity {
+            vendor_id: 0x1234,
+            product_id: 0x5678,
+            product_name: "Synthetic Gamepad".into(),
+            hid_unique_id: "test-unique-a".into(),
+            realization_id: "linux.uhid.usb".into(),
+            key: "virtualgamepad.test.creation-a".into(),
+        };
+        for input in [true, false] {
+            let props = endpoint_properties("test.audio.node", input, 48_000, Some(&identity));
+            assert_eq!(props.get("device.vendor.id"), Some("0x1234"));
+            assert_eq!(props.get("device.product.id"), Some("0x5678"));
+            assert_eq!(props.get("device.product.name"), Some("Synthetic Gamepad"));
+            assert_eq!(props.get("device.serial"), Some("test-unique-a"));
+            assert_eq!(
+                props.get("virtualgamepad.realization.id"),
+                Some("linux.uhid.usb")
+            );
+            assert_eq!(
+                props.get("virtualgamepad.association.key"),
+                Some("virtualgamepad.test.creation-a")
+            );
+            assert_eq!(
+                props.get("media.class"),
+                Some(if input { "Audio/Sink" } else { "Audio/Source" })
+            );
+        }
+        let unrelated = endpoint_properties("test.usb.bridge", false, 48_000, None);
+        assert_eq!(unrelated.get("virtualgamepad.association.key"), None);
+        assert_eq!(unrelated.get("device.serial"), None);
+    }
+    #[test]
+    fn prepared_native_client_nodes_inherit_one_association() {
+        let identity = SidecarIdentity {
+            vendor_id: 0x1234,
+            product_id: 0x5678,
+            product_name: "Synthetic Gamepad".into(),
+            hid_unique_id: "test-unique-b".into(),
+            realization_id: "linux.uhid.usb".into(),
+            key: "virtualgamepad.test.creation-b".into(),
+        };
+        let profile =
+            gr_curated_controllers::audio::dualsense(gr_audio_contract::AudioExposure::Emulated)
+                .unwrap();
+        let options = AudioOptions::new(gr_audio_contract::AudioExposure::Emulated)
+            .with_playback_access(AudioAccess::NativeClient)
+            .with_microphone_access(AudioAccess::NativeClient);
+        let prepared = prepare(&profile, options, 23, 0, Some(&identity)).unwrap();
+        assert_eq!(prepared.endpoints.len(), 2);
+        assert_eq!(prepared.specs.len(), 4);
+        for spec in &prepared.specs {
+            assert_eq!(spec.association.as_ref(), Some(&identity));
+            let props = endpoint_properties(
+                &spec.name,
+                matches!(&spec.io, Io::Sink(_)),
+                spec.format.sample_rate_hz(),
+                spec.association.as_ref(),
+            );
+            assert_eq!(
+                props.get("virtualgamepad.association.key"),
+                Some(identity.key.as_str())
+            );
+            assert_eq!(
+                props.get("device.serial"),
+                Some(identity.hid_unique_id.as_str())
+            );
+        }
     }
     #[test]
     fn negotiated_format_keeps_audible_and_haptic_positions_explicit() {
@@ -1230,200 +1319,6 @@ mod tests {
             &expected
         ));
     }
-    #[test]
-    fn corrupted_and_empty_chunks_report_loss_without_fabricating_samples() {
-        let format = PcmFormat::new(48_000, &[C::AudibleLeft, C::AudibleRight]).unwrap();
-        let (mut tx, mut rx) = pcm_queue(&format, 4).unwrap();
-        let mut scratch = [0; 16];
-        let loss = InputLoss::default();
-        ingest(
-            &mut tx,
-            &mut scratch,
-            2,
-            &[1, 0, 2, 0],
-            spa::buffer::ChunkFlags::CORRUPTED.bits(),
-            &loss,
-            None,
-        )
-        .unwrap();
-        ingest(
-            &mut tx,
-            &mut scratch,
-            2,
-            &[99, 99, 99, 99],
-            SPA_CHUNK_FLAG_EMPTY,
-            &loss,
-            None,
-        )
-        .unwrap();
-        ingest(&mut tx, &mut scratch, 2, &[3, 0, 4, 0], 0, &loss, None).unwrap();
-        let mut samples = [42; 2];
-        let read = rx.read(&mut samples).unwrap();
-        assert_eq!(samples, [3, 4]);
-        assert_eq!(read.first_frame, 2);
-        assert!(read.discontinuity);
-        assert_eq!(rx.discarded_frames(), 2);
-        assert_eq!(loss.frames(), (1, 1, 0));
-        assert!(ingest(&mut tx, &mut scratch, 2, &[0; 3], 0, &loss, None).is_err());
-    }
-    #[test]
-    fn input_loss_reasons_reconcile_without_double_counting_flags_or_overflow() {
-        let format = PcmFormat::new(48_000, &[C::Microphone]).unwrap();
-        let (mut tx, rx) = pcm_queue(&format, 4).unwrap();
-        let loss = InputLoss::default();
-        let mut scratch = [0; 16];
-        ingest(&mut tx, &mut scratch, 1, &[1; 12], 0, &loss, None).unwrap();
-        ingest(
-            &mut tx,
-            &mut scratch,
-            1,
-            &[0; 4],
-            SPA_CHUNK_FLAG_EMPTY | spa::buffer::ChunkFlags::CORRUPTED.bits(),
-            &loss,
-            None,
-        )
-        .unwrap();
-        ingest(
-            &mut tx,
-            &mut scratch,
-            1,
-            &[0; 6],
-            SPA_CHUNK_FLAG_EMPTY,
-            &loss,
-            None,
-        )
-        .unwrap();
-        assert_eq!(loss.frames(), (3, 2, 2));
-        assert_eq!(rx.discarded_frames(), 7);
-        assert!(ingest(&mut tx, &mut scratch, 1, &[0; 3], 0, &loss, None).is_err());
-        assert_eq!(loss.frames(), (3, 2, 2));
-    }
-
-    #[test]
-    fn input_loss_ledger_tracks_media_positions_and_unknown_clocks() {
-        let format = PcmFormat::new(48_000, &[C::Microphone]).unwrap();
-        let (mut tx, rx) = pcm_queue(&format, 4).unwrap();
-        let loss = InputLoss::default();
-        let mut scratch = [0; 32];
-        ingest(&mut tx, &mut scratch, 1, &[1; 4], 0, &loss, Some(10)).unwrap();
-        ingest(
-            &mut tx,
-            &mut scratch,
-            1,
-            &[0; 6],
-            SPA_CHUNK_FLAG_EMPTY,
-            &loss,
-            None,
-        )
-        .unwrap();
-        ingest(
-            &mut tx,
-            &mut scratch,
-            1,
-            &[0; 2],
-            spa::buffer::ChunkFlags::CORRUPTED.bits(),
-            &loss,
-            Some(15),
-        )
-        .unwrap();
-        ingest(&mut tx, &mut scratch, 1, &[1; 20], 0, &loss, Some(16)).unwrap();
-        let trace = loss.trace("synthetic.input".into());
-        assert_eq!(trace.received_frames, 16);
-        assert_eq!(trace.omitted_events, 0);
-        assert_eq!(
-            trace.events,
-            vec![
-                InputLossEvent {
-                    reason: InputLossReason::Empty,
-                    first_frame: 2,
-                    frames: 3,
-                    graph_ticks: None
-                },
-                InputLossEvent {
-                    reason: InputLossReason::Corrupted,
-                    first_frame: 5,
-                    frames: 1,
-                    graph_ticks: Some(15)
-                },
-                InputLossEvent {
-                    reason: InputLossReason::QueueOverflow,
-                    first_frame: 8,
-                    frames: 8,
-                    graph_ticks: Some(16)
-                },
-            ]
-        );
-        assert_eq!(loss.frames(), (3, 1, 8));
-        assert_eq!(rx.discarded_frames(), 12);
-        assert!(ingest(&mut tx, &mut scratch, 1, &[0; 3], 0, &loss, None).is_err());
-        assert_eq!(loss.trace("synthetic.input".into()), trace);
-    }
-
-    #[test]
-    fn input_loss_ledger_is_bounded_and_preserves_omitted_counts() {
-        let format = PcmFormat::new(48_000, &[C::Microphone]).unwrap();
-        let (mut tx, rx) = pcm_queue(&format, 4).unwrap();
-        let loss = InputLoss::default();
-        let mut scratch = [0; 16];
-        for frame in 0..70 {
-            ingest(
-                &mut tx,
-                &mut scratch,
-                1,
-                &[0; 2],
-                SPA_CHUNK_FLAG_EMPTY,
-                &loss,
-                Some(frame),
-            )
-            .unwrap();
-        }
-        let trace = loss.trace("synthetic.input".into());
-        assert_eq!(trace.events.len(), LOSS_EVENTS);
-        assert_eq!(trace.received_frames, 70);
-        assert_eq!(trace.omitted_events, 6);
-        assert_eq!(trace.events.last().unwrap().first_frame, 63);
-        assert_eq!(rx.discarded_frames(), 70);
-        loss.received.store(u64::MAX, Ordering::Relaxed);
-        assert!(
-            ingest(
-                &mut tx,
-                &mut scratch,
-                1,
-                &[0; 2],
-                SPA_CHUNK_FLAG_EMPTY,
-                &loss,
-                None
-            )
-            .is_err()
-        );
-        assert_eq!(loss.trace("synthetic.input".into()).omitted_events, 6);
-    }
-
-    #[test]
-    fn input_loss_publication_never_exposes_partial_or_rewritten_entries() {
-        let loss = Arc::new(InputLoss::default());
-        let writer = loss.clone();
-        let task = thread::spawn(move || {
-            for frame in 0..1000 {
-                writer.record(InputLossReason::Empty, frame, 1, Some(frame + 10));
-            }
-        });
-        while !task.is_finished() {
-            let trace = loss.trace("synthetic.input".into());
-            for (index, event) in trace.events.iter().enumerate() {
-                assert_eq!(event.first_frame, index as u64);
-                assert_eq!(event.frames, 1);
-                assert_eq!(event.graph_ticks, Some(index as u64 + 10));
-                assert_eq!(event.reason, InputLossReason::Empty);
-            }
-        }
-        task.join().unwrap();
-        let trace = loss.trace("synthetic.input".into());
-        assert_eq!(trace.events.len(), LOSS_EVENTS);
-        assert_eq!(trace.omitted_events, 936);
-        assert_eq!(trace.events[0].first_frame, 0);
-    }
-
     #[test]
     fn duplicate_directions_fail_before_pipewire_access() {
         let stream = AudioStreamDescription::new(

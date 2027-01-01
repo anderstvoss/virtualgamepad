@@ -96,6 +96,8 @@ impl<S: Clone + Send> super::WorkerBridge<S> for FakeWorker<S> {
             reverse_events_drained: 0,
             write_failures: 0,
             lifecycle_events: 0,
+            dropped_writes: 0,
+            last_dropped_write: None,
             last_error: None,
         }
     }
@@ -218,6 +220,8 @@ impl NativeProviderSession for Fake {
             reverse_events_drained: 0,
             write_failures: 0,
             lifecycle_events: 0,
+            dropped_writes: 0,
+            last_dropped_write: None,
             last_error: None,
         }
     }
@@ -234,12 +238,18 @@ fn rig<D: HidDriver>(
     driver: &D,
     numbered: [bool; 3],
 ) -> (Runtime<D::Hid, HidTransport>, Arc<Mutex<Record>>) {
-    rig_with_address(driver, numbered, [2, 1, 2, 3, 4, 5])
+    rig_with_address(
+        driver,
+        numbered,
+        [2, 1, 2, 3, 4, 5],
+        RealizationTarget::LINUX_UHID_USB,
+    )
 }
 fn rig_with_address<D: HidDriver>(
     driver: &D,
     numbered: [bool; 3],
     identity: [u8; 6],
+    target: RealizationTarget,
 ) -> (Runtime<D::Hid, HidTransport>, Arc<Mutex<Record>>) {
     let record = Arc::new(Mutex::new(Record::default()));
     let io = HidTransport::from_session(
@@ -249,7 +259,7 @@ fn rig_with_address<D: HidDriver>(
     );
     (
         Runtime::new(
-            driver.hid_protocol(RealizationSessionId(7), identity),
+            driver.hid_protocol_for_target(RealizationSessionId(7), identity, target),
             io,
             7,
             Limits::default(),
@@ -316,24 +326,92 @@ fn probes<D: HidDriver>(driver: &D, numbered: [bool; 3], features: &[(u8, usize)
     drop(rt);
     assert_eq!(io.lock().unwrap().destroys, 1);
 }
+/// The mock transport sees synthetic reports, not a host or physical device.
+fn synthetic_feature<D: HidDriver>(
+    driver: &D,
+    identity: [u8; 6],
+    report_id: u8,
+    expected_length: usize,
+) -> Vec<u8> {
+    let (mut runtime, io) = rig_with_address(
+        driver,
+        [true; 3],
+        identity,
+        RealizationTarget::LINUX_UHID_USB,
+    );
+    runtime.service(0).unwrap();
+    io.lock()
+        .unwrap()
+        .events
+        .push_back(RawReverseEvent::HidGetReportRequest {
+            request_id: 31,
+            report_id,
+            report_type: 0,
+        });
+    runtime.service(1).unwrap();
+    let report = {
+        let record = io.lock().unwrap();
+        let Some(ProviderFrame::HidGetReportReply {
+            request_id: 31,
+            status: 0,
+            bytes,
+        }) = record.sent.last()
+        else {
+            panic!("expected successful synthetic feature response");
+        };
+        assert_eq!(bytes.len(), expected_length);
+        bytes.clone()
+    };
+    runtime.close().unwrap();
+    assert_eq!(io.lock().unwrap().destroys, 1);
+    report
+}
+
+#[test]
+fn sony_synthetic_identity_changes_but_constant_factory_features_do_not() {
+    // Synthetic, generated locally: no captured pairing or calibration data.
+    let first = test_address(201);
+    let second = test_address(202);
+    assert_ne!(
+        synthetic_feature(&DualSenseDefinition::default(), first, 0x09, 20),
+        synthetic_feature(&DualSenseDefinition::default(), second, 0x09, 20)
+    );
+    for (id, size) in [(0x05, 41), (0x20, 64)] {
+        assert_eq!(
+            synthetic_feature(&DualSenseDefinition::default(), first, id, size),
+            synthetic_feature(&DualSenseDefinition::default(), second, id, size)
+        );
+    }
+    assert_ne!(
+        synthetic_feature(&DualShock4Definition::default(), first, 0x12, 16),
+        synthetic_feature(&DualShock4Definition::default(), second, 0x12, 16)
+    );
+    for (id, size) in [(0x02, 37), (0xa3, 49)] {
+        assert_eq!(
+            synthetic_feature(&DualShock4Definition::default(), first, id, size),
+            synthetic_feature(&DualShock4Definition::default(), second, id, size)
+        );
+    }
+}
+
 #[test]
 fn every_family_owns_exact_feature_and_set_completion_with_reused_kernel_ids() {
     probes(
-        &DualSenseDefinition,
+        &DualSenseDefinition::default(),
         [true; 3],
         &[(5, 41), (9, 20), (32, 64)],
     );
     probes(
-        &DualShock4Definition,
+        &DualShock4Definition::default(),
         [true; 3],
         &[(2, 37), (18, 16), (163, 49)],
     );
-    probes(&SwitchProDefinition, [true, true, false], &[]);
+    probes(&SwitchProDefinition::default(), [true, true, false], &[]);
     probes(&Xbox360Definition, [false; 3], &[]);
 }
 #[test]
 fn dualsense_validates_set_before_ack_and_keeps_retry_identity() {
-    let (mut rt, io) = rig(&DualSenseDefinition, [true; 3]);
+    let (mut rt, io) = rig(&DualSenseDefinition::default(), [true; 3]);
     rt.service(0).unwrap();
     io.lock()
         .unwrap()
@@ -384,7 +462,7 @@ fn dualsense_validates_set_before_ack_and_keeps_retry_identity() {
 }
 #[test]
 fn switch_handshake_runs_without_callbacks_or_semantic_commits() {
-    let (mut rt, io) = rig(&SwitchProDefinition, [true, true, false]);
+    let (mut rt, io) = rig(&SwitchProDefinition::default(), [true, true, false]);
     rt.service(0).unwrap();
     io.lock()
         .unwrap()
@@ -431,8 +509,12 @@ fn switch_restored_identity_is_shared_by_both_host_probe_replies() {
         identity
     );
     for identity in [identity, distinct, identity] {
-        let (mut runtime, io) =
-            rig_with_address(&SwitchProDefinition, [true, true, false], identity.bytes());
+        let (mut runtime, io) = rig_with_address(
+            &SwitchProDefinition::default(),
+            [true, true, false],
+            identity.bytes(),
+            RealizationTarget::LINUX_UHID_USB,
+        );
         let mut subcommand = vec![0; 63];
         subcommand[9] = 2;
         io.lock().unwrap().events.extend([
@@ -467,7 +549,7 @@ fn switch_restored_identity_is_shared_by_both_host_probe_replies() {
 
 #[test]
 fn stop_cancels_unsent_input_start_resumes_and_consumer_close_is_not_terminal() {
-    let (mut rt, io) = rig(&DualSenseDefinition, [true; 3]);
+    let (mut rt, io) = rig(&DualSenseDefinition::default(), [true; 3]);
     io.lock().unwrap().fail.push_back(ProviderError::WouldBlock);
     rt.service(0).unwrap();
     io.lock()
@@ -497,7 +579,7 @@ fn stop_cancels_unsent_input_start_resumes_and_consumer_close_is_not_terminal() 
 #[test]
 fn malformed_set_completes_or_closes_in_its_consuming_cycle() {
     for blocked in [false, true] {
-        let (mut rt, io) = rig(&DualSenseDefinition, [true; 3]);
+        let (mut rt, io) = rig(&DualSenseDefinition::default(), [true; 3]);
         rt.service(0).unwrap();
         io.lock()
             .unwrap()
@@ -548,7 +630,8 @@ fn evdev_rig<D: HidDriver>(driver: D) -> (ControllerSession<D>, Arc<Mutex<Record
         prepared,
     )
     .unwrap();
-    (ControllerSession::native(runtime), record)
+    let journal = ControllerSession::<D>::native_journal(RealizationTarget::LINUX_UINPUT).unwrap();
+    (ControllerSession::native(runtime, journal), record)
 }
 fn rumble(id: i16) -> gr_realization_api::ForceFeedbackEffect {
     gr_realization_api::ForceFeedbackEffect::Rumble(gr_realization_api::RumbleEffect {
@@ -573,355 +656,46 @@ fn evdev_poll<D: HidDriver>(
         .unwrap();
     observations
 }
-fn feedback_cycle<D: HidDriver>(driver: D) {
-    use gr_realization_api::{EvdevEvent, ForceFeedbackEvent};
-    let (mut session, record) = evdev_rig(driver);
-    let effect = rumble(3);
-    let observation = evdev_poll(
-        &mut session,
-        &record,
-        RawReverseEvent::ForceFeedbackUpload {
-            request_id: 99,
-            effect,
-        },
-    );
-    assert_eq!(
-        record.lock().unwrap().sent,
-        vec![ProviderFrame::ForceFeedbackUploadReply {
-            request_id: 99,
-            status: 0,
-        }]
-    );
-    assert_eq!(
-        observation,
-        vec![RawReverseEvent::ForceFeedback(
-            ForceFeedbackEvent::Uploaded {
-                request_id: 99,
-                effect,
-                status: 0,
-            }
-        )]
-    );
-    let play = |value| {
-        RawReverseEvent::Evdev(vec![EvdevEvent {
-            event_type: EV_FF,
-            code: 3,
-            value,
-        }])
-    };
-    // Explicit stop followed by the kernel erase stop are both valid commands.
-    for repetitions in [2, 0, 0] {
-        let observation = evdev_poll(&mut session, &record, play(repetitions));
-        assert!(
-            matches!(&observation[0], RawReverseEvent::ForceFeedback(ForceFeedbackEvent::Playback {
-            effect, repetitions: count,
-        }) if effect.strong == 1234 && effect.weak == 5678 && effect.length_ms == 321
-            && effect.delay_ms == 17 && *count == u32::try_from(repetitions).unwrap())
-        );
-    }
-    evdev_poll(
-        &mut session,
-        &record,
-        RawReverseEvent::ForceFeedbackErase {
-            request_id: 99,
-            effect_id: 3,
-        },
-    );
-    assert_eq!(
-        record.lock().unwrap().sent.last(),
-        Some(&ProviderFrame::ForceFeedbackEraseReply {
-            request_id: 99,
-            status: 0
-        })
-    );
-    assert_eq!(evdev_poll(&mut session, &record, play(1)), vec![play(1)]);
-    for _ in 0..10 {
-        session
-            .drain(&mut |_| panic!("duplicate observation"))
-            .unwrap();
-    }
-    assert_eq!(record.lock().unwrap().sent.len(), 2);
-    session.close();
-    session.close();
-    assert!(matches!(
-        session.drain(&mut |_| panic!("closed callback")),
-        Err(ProviderError::Closed)
-    ));
-    assert!(session.commit().is_err());
-    drop(session);
-    assert_eq!(record.lock().unwrap().destroys, 1);
-}
+mod evdev_lifecycle;
+
 #[test]
 fn all_families_complete_evdev_upload_play_stop_erase_in_consuming_poll() {
-    feedback_cycle(DualSenseDefinition);
-    feedback_cycle(DualShock4Definition);
-    feedback_cycle(SwitchProDefinition);
-    feedback_cycle(Xbox360Definition);
+    evdev_lifecycle::all_families_complete_evdev_upload_play_stop_erase_in_consuming_poll();
 }
+
 #[test]
 fn evdev_rejects_unsupported_effects_and_invalid_ids_with_exact_errors() {
-    use gr_realization_api::ForceFeedbackEffect;
-    let (mut session, record) = evdev_rig(DualShock4Definition);
-    let ForceFeedbackEffect::Rumble(mut triggered) = rumble(0) else {
-        unreachable!()
-    };
-    triggered.trigger_button = 1;
-    for (effect, status) in [
-        (ForceFeedbackEffect::Unsupported { id: 0, kind: 0x51 }, -95),
-        (rumble(-1), -22),
-        (rumble(64), -22),
-        (ForceFeedbackEffect::Rumble(triggered), -95),
-    ] {
-        evdev_poll(
-            &mut session,
-            &record,
-            RawReverseEvent::ForceFeedbackUpload {
-                request_id: 7,
-                effect,
-            },
-        );
-        assert_eq!(
-            record.lock().unwrap().sent.last(),
-            Some(&ProviderFrame::ForceFeedbackUploadReply {
-                request_id: 7,
-                status
-            })
-        );
-    }
-    for effect_id in [0, 64, u32::MAX] {
-        evdev_poll(
-            &mut session,
-            &record,
-            RawReverseEvent::ForceFeedbackErase {
-                request_id: 7,
-                effect_id,
-            },
-        );
-        assert_eq!(
-            record.lock().unwrap().sent.last(),
-            Some(&ProviderFrame::ForceFeedbackEraseReply {
-                request_id: 7,
-                status: -22
-            })
-        );
-    }
+    evdev_lifecycle::evdev_rejects_unsupported_effects_and_invalid_ids_with_exact_errors();
 }
+
 #[test]
 fn evdev_unsent_reply_is_owned_retried_and_observed_exactly_once() {
-    let (mut session, record) = evdev_rig(SwitchProDefinition);
-    record
-        .lock()
-        .unwrap()
-        .fail
-        .push_back(ProviderError::WouldBlock);
-    assert!(
-        evdev_poll(
-            &mut session,
-            &record,
-            RawReverseEvent::ForceFeedbackUpload {
-                request_id: 42,
-                effect: rumble(0)
-            }
-        )
-        .is_empty()
-    );
-    assert!(session.wants_write());
-    assert_eq!(session.next_service_in(), Some(std::time::Duration::ZERO));
-    let mut seen = Vec::new();
-    session.drain(&mut |event| seen.push(event)).unwrap();
-    assert_eq!(seen.len(), 1);
-    assert!(!session.wants_write());
-    let r = record.lock().unwrap();
-    assert_eq!(r.attempts.len(), 2);
-    assert_eq!(r.attempts[0], r.attempts[1]);
-    assert_eq!(r.sent.len(), 1);
+    evdev_lifecycle::evdev_unsent_reply_is_owned_retried_and_observed_exactly_once();
 }
+
 #[test]
 fn evdev_uncertain_completion_and_exhausted_retries_close_terminally() {
-    for error in [
-        ProviderError::Write {
-            reason: "uncertain ioctl".into(),
-        },
-        ProviderError::WouldBlock,
-    ] {
-        let (mut session, record) = evdev_rig(DualShock4Definition);
-        record
-            .lock()
-            .unwrap()
-            .events
-            .push_back(RawReverseEvent::ForceFeedbackUpload {
-                request_id: 1,
-                effect: rumble(0),
-            });
-        for _ in 0..9 {
-            record.lock().unwrap().fail.push_back(error.clone());
-        }
-        let mut failed = false;
-        for _ in 0..9 {
-            if session
-                .drain(&mut |_| panic!("unconfirmed completion"))
-                .is_err()
-            {
-                failed = true;
-                break;
-            }
-        }
-        assert!(failed);
-        assert!(!session.wants_write());
-        assert_eq!(session.readiness(), None);
-        assert_eq!(session.next_service_in(), None);
-        assert!(session.update_state(|_| Ok(())).is_err());
-        session.close();
-        session.close();
-        drop(session);
-        assert_eq!(record.lock().unwrap().destroys, 1);
-    }
+    evdev_lifecycle::evdev_uncertain_completion_and_exhausted_retries_close_terminally();
 }
+
 #[test]
 fn evdev_effect_ownership_is_independent_across_same_application_ids() {
-    let (mut first, one) = evdev_rig(DualShock4Definition);
-    let (mut second, two) = evdev_rig(DualShock4Definition);
-    evdev_poll(
-        &mut first,
-        &one,
-        RawReverseEvent::ForceFeedbackUpload {
-            request_id: 1,
-            effect: rumble(0),
-        },
-    );
-    evdev_poll(
-        &mut second,
-        &two,
-        RawReverseEvent::ForceFeedbackUpload {
-            request_id: 1,
-            effect: rumble(0),
-        },
-    );
-    first.close();
-    evdev_poll(
-        &mut second,
-        &two,
-        RawReverseEvent::ForceFeedbackErase {
-            request_id: 1,
-            effect_id: 0,
-        },
-    );
-    assert_eq!(
-        two.lock().unwrap().sent.last(),
-        Some(&ProviderFrame::ForceFeedbackEraseReply {
-            request_id: 1,
-            status: 0
-        })
-    );
-    assert_eq!(one.lock().unwrap().destroys, 1);
-    assert_eq!(two.lock().unwrap().destroys, 0);
+    evdev_lifecycle::evdev_effect_ownership_is_independent_across_same_application_ids();
 }
 
 #[test]
 fn evdev_overflow_and_partial_read_failure_cancel_owned_requests() {
-    for overflow in [false, true] {
-        let (mut session, record) = evdev_rig(SwitchProDefinition);
-        {
-            let mut r = record.lock().unwrap();
-            r.burst = 33;
-            if !overflow {
-                r.read_error = Some(ProviderError::Read {
-                    reason: "removed after begin".into(),
-                });
-            }
-            for request_id in 0..if overflow { 33 } else { 1 } {
-                r.events.push_back(RawReverseEvent::ForceFeedbackUpload {
-                    request_id,
-                    effect: rumble(0),
-                });
-            }
-        }
-        assert!(
-            session
-                .drain(&mut |_| panic!("unconfirmed completion"))
-                .is_err()
-        );
-        assert!(!session.wants_write());
-        session.close();
-        let r = record.lock().unwrap();
-        assert_eq!(r.destroys, 1);
-        assert!(r.sent.is_empty());
-    }
+    evdev_lifecycle::evdev_overflow_and_partial_read_failure_cancel_owned_requests();
 }
+
 #[test]
 fn evdev_effect_table_accepts_all_slots_and_updates_without_growing() {
-    let (mut session, record) = evdev_rig(DualShock4Definition);
-    for id in 0..64 {
-        evdev_poll(
-            &mut session,
-            &record,
-            RawReverseEvent::ForceFeedbackUpload {
-                request_id: 0,
-                effect: rumble(id),
-            },
-        );
-        assert_eq!(
-            record.lock().unwrap().sent.last(),
-            Some(&ProviderFrame::ForceFeedbackUploadReply {
-                request_id: 0,
-                status: 0
-            })
-        );
-    }
-    for _ in 0..100 {
-        evdev_poll(
-            &mut session,
-            &record,
-            RawReverseEvent::ForceFeedbackUpload {
-                request_id: 0,
-                effect: rumble(63),
-            },
-        );
-    }
-    for effect_id in 0..64 {
-        evdev_poll(
-            &mut session,
-            &record,
-            RawReverseEvent::ForceFeedbackErase {
-                request_id: 0,
-                effect_id,
-            },
-        );
-        assert_eq!(
-            record.lock().unwrap().sent.last(),
-            Some(&ProviderFrame::ForceFeedbackEraseReply {
-                request_id: 0,
-                status: 0
-            })
-        );
-    }
+    evdev_lifecycle::evdev_effect_table_accepts_all_slots_and_updates_without_growing();
 }
+
 #[test]
 fn closing_an_unsent_evdev_completion_cannot_resurrect_it() {
-    let (mut session, record) = evdev_rig(Xbox360Definition);
-    record
-        .lock()
-        .unwrap()
-        .fail
-        .push_back(ProviderError::WouldBlock);
-    evdev_poll(
-        &mut session,
-        &record,
-        RawReverseEvent::ForceFeedbackUpload {
-            request_id: 8,
-            effect: rumble(0),
-        },
-    );
-    session.close();
-    session.close();
-    assert!(!session.wants_write());
-    assert!(
-        session
-            .drain(&mut |_| panic!("closed observation"))
-            .is_err()
-    );
-    assert_eq!(record.lock().unwrap().attempts.len(), 1);
-    assert_eq!(record.lock().unwrap().destroys, 1);
+    evdev_lifecycle::closing_an_unsent_evdev_completion_cannot_resurrect_it();
 }
 
 fn evdev_face_positions<D: HidDriver>(driver: &D, west: u16, north: u16) {
@@ -958,9 +732,9 @@ fn evdev_face_positions<D: HidDriver>(driver: &D, west: u16, north: u16) {
 }
 #[test]
 fn every_evdev_family_preserves_individual_spatial_face_buttons() {
-    evdev_face_positions(&DualSenseDefinition, 308, 307);
-    evdev_face_positions(&DualShock4Definition, 308, 307);
-    evdev_face_positions(&SwitchProDefinition, 308, 307);
+    evdev_face_positions(&DualSenseDefinition::default(), 308, 307);
+    evdev_face_positions(&DualShock4Definition::default(), 308, 307);
+    evdev_face_positions(&SwitchProDefinition::default(), 308, 307);
     // xpad retains legacy BTN_X/BTN_Y codes; SDL maps that profile accordingly.
     evdev_face_positions(&Xbox360Definition, 307, 308);
 }
@@ -1048,9 +822,9 @@ fn family_failure_isolation<D: HidDriver>(driver: &D, numbered: [bool; 3]) {
 }
 #[test]
 fn all_hid_families_isolate_removal_and_partial_read_failure_with_reused_ids() {
-    family_failure_isolation(&DualSenseDefinition, [true; 3]);
-    family_failure_isolation(&DualShock4Definition, [true; 3]);
-    family_failure_isolation(&SwitchProDefinition, [true, true, false]);
+    family_failure_isolation(&DualSenseDefinition::default(), [true; 3]);
+    family_failure_isolation(&DualShock4Definition::default(), [true; 3]);
+    family_failure_isolation(&SwitchProDefinition::default(), [true, true, false]);
     family_failure_isolation(&Xbox360Definition, [false; 3]);
 }
 
@@ -1106,9 +880,9 @@ fn evdev_service_contract<D: HidDriver>(driver: D) {
 
 #[test]
 fn every_evdev_family_completes_required_batch_before_optional_observers() {
-    evdev_service_contract(DualSenseDefinition);
-    evdev_service_contract(DualShock4Definition);
-    evdev_service_contract(SwitchProDefinition);
+    evdev_service_contract(DualSenseDefinition::default());
+    evdev_service_contract(DualShock4Definition::default());
+    evdev_service_contract(SwitchProDefinition::default());
     evdev_service_contract(Xbox360Definition);
 }
 
@@ -1152,7 +926,12 @@ where
     D::State: PartialEq + std::fmt::Debug,
 {
     let identity = [2, 1, 2, 3, 4, 5];
-    let (mut first, one) = rig_with_address(driver, [true; 3], identity);
+    let (mut first, one) = rig_with_address(
+        driver,
+        [true; 3],
+        identity,
+        RealizationTarget::LINUX_UHID_USB,
+    );
     first.service(0).unwrap();
     let initial_input = one.lock().unwrap().sent.first().unwrap().clone();
     let neutral = first.state().clone();
@@ -1202,7 +981,12 @@ where
     assert_eq!(one.lock().unwrap().destroys, 1);
     assert!(first.service(3).is_err());
 
-    let (mut second, two) = rig_with_address(driver, [true; 3], identity);
+    let (mut second, two) = rig_with_address(
+        driver,
+        [true; 3],
+        identity,
+        RealizationTarget::LINUX_UHID_USB,
+    );
     assert_eq!(second.state(), &neutral);
     second.service(0).unwrap();
     let recreated_input = two.lock().unwrap().sent.first().cloned();
@@ -1229,8 +1013,8 @@ where
 }
 #[test]
 fn restored_sony_identity_does_not_resurrect_requests_or_transport_state() {
-    restored_sony_session(&DualSenseDefinition, 9);
-    restored_sony_session(&DualShock4Definition, 0x12);
+    restored_sony_session(&DualSenseDefinition::default(), 9);
+    restored_sony_session(&DualShock4Definition::default(), 0x12);
 }
 
 fn neutralization_is_transactional<D: HidDriver>(driver: D)
@@ -1289,16 +1073,16 @@ where
 }
 #[test]
 fn all_family_neutralization_is_one_edit_with_retryable_delivery_and_terminal_close() {
-    neutralization_is_transactional(DualSenseDefinition);
-    neutralization_is_transactional(DualShock4Definition);
-    neutralization_is_transactional(SwitchProDefinition);
+    neutralization_is_transactional(DualSenseDefinition::default());
+    neutralization_is_transactional(DualShock4Definition::default());
+    neutralization_is_transactional(SwitchProDefinition::default());
     neutralization_is_transactional(Xbox360Definition);
 }
 
 #[test]
 fn switch_rumble_set_completes_exactly_and_rejects_missing_counter_or_motor_bytes() {
     for length in 0..=64 {
-        let (mut rt, io) = rig(&SwitchProDefinition, [true, true, false]);
+        let (mut rt, io) = rig(&SwitchProDefinition::default(), [true, true, false]);
         rt.service(0).unwrap();
         let mut bytes = vec![0x10];
         bytes.extend(vec![0; length]);
@@ -1369,8 +1153,8 @@ fn sony_hat_positions<D: HidDriver>(driver: &D, offset: usize) {
 }
 #[test]
 fn sony_hid_dpad_directions_and_releases_match_native_hat_positions() {
-    sony_hat_positions(&DualSenseDefinition, 7);
-    sony_hat_positions(&DualShock4Definition, 4);
+    sony_hat_positions(&DualSenseDefinition::default(), 7);
+    sony_hat_positions(&DualShock4Definition::default(), 4);
 }
 
 fn sony_held_input_survives_consumer_reopen<D: HidDriver>(driver: &D, hat_offset: usize) {
@@ -1424,8 +1208,105 @@ fn sony_held_input_survives_consumer_reopen<D: HidDriver>(driver: &D, hat_offset
 }
 #[test]
 fn sony_first_report_and_consumer_reopen_preserve_held_up() {
-    sony_held_input_survives_consumer_reopen(&DualSenseDefinition, 7);
-    sony_held_input_survives_consumer_reopen(&DualShock4Definition, 4);
+    sony_held_input_survives_consumer_reopen(&DualSenseDefinition::default(), 7);
+    sony_held_input_survives_consumer_reopen(&DualShock4Definition::default(), 4);
+}
+
+#[test]
+fn xbox_series_bluetooth_first_open_refreshes_neutral_without_an_edit() {
+    let driver = crate::xbox_series::XboxSeriesDefinition::default();
+    let (mut runtime, record) = rig(&driver, [true, true, false]);
+    let start = gr_hid::Lifecycle::Start {
+        numbered_input: true,
+        numbered_output: true,
+        numbered_feature: false,
+    };
+    record
+        .lock()
+        .unwrap()
+        .events
+        .push_back(RawReverseEvent::HidLifecycle(start));
+    runtime.service(0).unwrap();
+    {
+        let mut record = record.lock().unwrap();
+        assert_eq!(record.sent.len(), 1);
+        record.sent.clear();
+        record
+            .events
+            .push_back(RawReverseEvent::HidLifecycle(gr_hid::Lifecycle::Open));
+    }
+    runtime.service(1).unwrap();
+    let record = record.lock().unwrap();
+    assert_eq!(
+        record.sent.as_slice(),
+        &[ProviderFrame::HidInput {
+            report_id: Some(1),
+            bytes: vec![0, 128, 0, 128, 0, 128, 0, 128, 0, 0, 0, 0, 0, 0, 0, 0],
+        }]
+    );
+    // A default-zero payload would pin unsigned sticks at their minimum.
+    assert!(!matches!(
+        record.sent.first(),
+        Some(ProviderFrame::HidInput { bytes, .. }) if bytes.iter().all(|byte| *byte == 0)
+    ));
+}
+
+#[test]
+fn xbox_series_bluetooth_first_open_uses_edited_state() {
+    use crate::xbox_series::XboxSeriesButton as Button;
+
+    let driver = crate::xbox_series::XboxSeriesDefinition::default();
+    let (mut runtime, record) = rig(&driver, [true, true, false]);
+    record
+        .lock()
+        .unwrap()
+        .events
+        .push_back(RawReverseEvent::HidLifecycle(gr_hid::Lifecycle::Start {
+            numbered_input: true,
+            numbered_output: true,
+            numbered_feature: false,
+        }));
+    runtime.service(0).unwrap();
+    runtime
+        .update(|state| {
+            state.sticks = [[1234, -1234], [0, i16::MIN]];
+            state.set_triggers(17, 1023).unwrap();
+            state.set_button(Button::A, true);
+            state.set_button(Button::DpadUp, true);
+            Ok(())
+        })
+        .unwrap();
+    {
+        let mut record = record.lock().unwrap();
+        record.sent.clear();
+        record
+            .events
+            .push_back(RawReverseEvent::HidLifecycle(gr_hid::Lifecycle::Open));
+    }
+    runtime.service(1).unwrap();
+    assert_eq!(
+        record.lock().unwrap().sent.as_slice(),
+        &[ProviderFrame::HidInput {
+            report_id: Some(1),
+            bytes: vec![210, 132, 46, 123, 0, 128, 0, 0, 17, 0, 255, 3, 1, 1, 0, 0],
+        }]
+    );
+}
+
+#[test]
+fn xbox_series_uinput_neutral_frame_remains_evdev() {
+    let (mut session, record) = evdev_rig(crate::xbox_series::XboxSeriesDefinition::default());
+    session.commit().unwrap();
+    let record = record.lock().unwrap();
+    let Some(ProviderFrame::Evdev(events)) = record.sent.first() else {
+        panic!("Xbox Series uinput must emit evdev");
+    };
+    assert_eq!(
+        events
+            .last()
+            .map(|event| (event.event_type, event.code, event.value)),
+        Some((0, 0, 0))
+    );
 }
 
 #[test]
@@ -1472,9 +1353,9 @@ fn all_hid_protocols_observe_lifecycle_in_order_without_replay() {
         runtime.close().unwrap();
         assert_eq!(record.lock().unwrap().destroys, 1);
     }
-    check(&DualSenseDefinition, [true; 3]);
-    check(&DualShock4Definition, [true; 3]);
-    check(&SwitchProDefinition, [true, true, false]);
+    check(&DualSenseDefinition::default(), [true; 3]);
+    check(&DualShock4Definition::default(), [true; 3]);
+    check(&SwitchProDefinition::default(), [true, true, false]);
     check(&Xbox360Definition, [false; 3]);
 }
 
@@ -1488,7 +1369,7 @@ pub(crate) fn snapshot_session<D: HidDriver>(
         RealizationTarget::LINUX_UHID_USB | RealizationTarget::LINUX_UHID_BLUETOOTH
     ) {
         let identity = super::test_address(2);
-        let (runtime, io) = rig_with_address(&driver, numbered, identity);
+        let (runtime, io) = rig_with_address(&driver, numbered, identity, target);
         io.lock()
             .unwrap()
             .events
@@ -1769,6 +1650,133 @@ macro_rules! check_input_transactions {
 }
 pub(crate) use check_input_transactions;
 
+// Keep the same named family tests while sharing the native transaction fixture.
+macro_rules! exercise_sony_transaction {
+    ($targets:expr, $driver:expr, $make:expr, $inputs:ty, $cross:expr) => {{
+        use crate::common::session_tests::ControllerFixture as _;
+        use gr_controller_contract::{DigitalControlUpdate, DpadDirection};
+
+        for target in $targets {
+            let (session, io) =
+                crate::common::session_tests::snapshot_session($driver, target, [true; 3]);
+            let mut controller = ($make)(session);
+            controller.service(&mut |_| {}).unwrap();
+            controller
+                .edit_inputs(|state| {
+                    for (direction, pressed) in [
+                        (DpadDirection::Up, true),
+                        (DpadDirection::Down, true),
+                        (DpadDirection::Up, false),
+                    ] {
+                        state.set_digital(DigitalControlUpdate::Dpad { direction, pressed });
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            assert!(
+                controller
+                    .test_state()
+                    .inputs
+                    .dpad_pressed(DpadDirection::Down)
+            );
+            controller.neutralize().unwrap();
+            crate::common::session_tests::check_input_transactions!(
+                controller,
+                |state: &mut $inputs| {
+                    state.set_native($cross, true);
+                    state.set_digital(DigitalControlUpdate::Dpad {
+                        direction: DpadDirection::Up,
+                        pressed: true,
+                    });
+                    Ok(())
+                },
+                |state: &mut $inputs| {
+                    state.set_digital(DigitalControlUpdate::Dpad {
+                        direction: DpadDirection::Down,
+                        pressed: true,
+                    });
+                    Ok(())
+                },
+                io.lock().unwrap().sent.len()
+            );
+        }
+    }};
+}
+pub(crate) use exercise_sony_transaction;
+
+macro_rules! check_sony_motion_edit_paths {
+    ($controller:ident, $is_uinput:expr, $unavailable:ident, $motion:ident,
+     $delta:expr, $sequence:ident $(, $extra:block)?) => {{
+        use crate::common::session_tests::{ControllerFixture as _, InputFixture as _};
+
+        let mut candidate = $controller.test_state().clone();
+        candidate.inputs.set_motion($motion);
+        if $is_uinput {
+            crate::common::session_tests::assert_input_rejected!(
+                $controller,
+                candidate,
+                $controller.set_motion($motion),
+                $unavailable.clone()
+            );
+            assert_eq!(
+                $controller.set_motion($controller.test_state().inputs.motion()),
+                Err($unavailable)
+            );
+            $controller
+                .set_inputs($controller.test_state().clone().test_into_inputs())
+                .unwrap();
+        } else {
+            let timestamp = $controller.test_state().status.sensor_timestamp;
+            let sequence = $controller.test_state().status.$sequence;
+            $controller.set_motion($motion).unwrap();
+            let changed = $controller.test_state().clone();
+            assert_eq!(changed.status.sensor_timestamp, timestamp.wrapping_add($delta));
+            assert_eq!(changed.status.$sequence, sequence.wrapping_add(1));
+            $controller.set_motion($motion).unwrap();
+            $controller.set_inputs(candidate.test_into_inputs()).unwrap();
+            $($extra)?
+            assert_eq!($controller.test_state(), &changed);
+            $controller.neutralize().unwrap();
+            assert_eq!(
+                $controller.test_state().status.sensor_timestamp,
+                timestamp.wrapping_add($delta * 2)
+            );
+            assert_eq!(
+                $controller.test_state().status.$sequence,
+                sequence.wrapping_add(2)
+            );
+        }
+    }};
+}
+pub(crate) use check_sony_motion_edit_paths;
+
+macro_rules! check_sony_motion_refresh_rejected {
+    ($controller:ident, $io:ident) => {{
+        use crate::common::session_tests::ControllerFixture as _;
+        use gr_controller_contract::{DigitalControlUpdate, FaceButton};
+
+        for dirty in [false, true] {
+            if dirty {
+                $controller
+                    .set_digital(DigitalControlUpdate::FaceButton {
+                        button: FaceButton::South,
+                        pressed: true,
+                    })
+                    .unwrap();
+            }
+            let before = $controller.test_state().clone();
+            let sent = $io.lock().unwrap().sent.len();
+            assert!($controller.refresh_motion().is_err());
+            assert_eq!($controller.test_state(), &before);
+            assert_eq!($controller.is_dirty(), dirty);
+            assert_eq!($io.lock().unwrap().sent.len(), sent);
+        }
+        $controller.close();
+        $controller.close();
+    }};
+}
+pub(crate) use check_sony_motion_refresh_rejected;
+
 macro_rules! check_snapshot_session {
     ($controller:ident, $io:ident, $snapshot:ident, $expected:ident, $invalid:expr,
      $encoded:expr, $clock_masks:expr) => {{
@@ -2045,7 +2053,7 @@ fn worker_input_transactions_preserve_clean_dirty_and_closed_boundaries() {
 fn required_protocol_conversion_refuses_workers_and_cleans_up_once() {
     use gr_controller_contract::RealizationControllerDefinition;
     for already_closed in [false, true] {
-        let driver = DualSenseDefinition;
+        let driver = DualSenseDefinition::default();
         let selection = gr_realization_api::RealizationSelection {
             controller: driver.controller_id(),
             target: RealizationTarget::LINUX_USBIP_USB_AUDIO,
@@ -2062,3 +2070,6 @@ fn required_protocol_conversion_refuses_workers_and_cleans_up_once() {
         assert_eq!(record.lock().unwrap().closes, 1);
     }
 }
+
+#[path = "session/journal_tests.rs"]
+mod journal_tests;

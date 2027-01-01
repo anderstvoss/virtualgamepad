@@ -127,10 +127,18 @@ impl WiiRemoteOptions {
 pub struct WiiRemoteIdentity([u8; 6]);
 
 impl WiiRemoteIdentity {
+    /// # Errors
+    ///
+    /// Returns [`gr_realization_api::ProviderError::Open`] unless the address is a
+    /// locally administered unicast address.
     pub fn from_bytes(address: [u8; 6]) -> Result<Self, gr_realization_api::ProviderError> {
         crate::common::validate_address(address, "Wii Bluetooth").map(Self)
     }
 
+    /// # Errors
+    ///
+    /// Returns [`gr_realization_api::ProviderError::Open`] when OS entropy cannot be
+    /// read.
     pub fn generate() -> Result<Self, gr_realization_api::ProviderError> {
         crate::common::creation_identity().map(Self)
     }
@@ -207,6 +215,10 @@ pub struct WiiIrPoint {
     y: u16,
 }
 impl WiiIrPoint {
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when `x` exceeds 1023 or `y`
+    /// exceeds 767.
     pub fn new(x: u16, y: u16) -> Result<Self, ControlError> {
         // wii-kernel-evdev-ir: native coordinates represented by the consumer.
         if x > 1023 || y > 767 {
@@ -338,6 +350,9 @@ impl WiiRemoteInputs {
     pub const fn accelerometer(&self) -> [u16; 3] {
         self.accelerometer
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when any value exceeds 1023.
     pub fn set_accelerometer(&mut self, values: [u16; 3]) -> Result<(), ControlError> {
         if values.iter().any(|value| *value > 1023) {
             return Err(ControlError::UnsupportedControl {
@@ -358,11 +373,19 @@ impl WiiRemoteInputs {
     pub const fn extension(&self) -> &WiiExtension {
         &self.extension
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when the extension values or
+    /// revision lack a source-backed representation.
     pub fn set_extension_values(&mut self, value: WiiExtension) -> Result<(), ControlError> {
         extensions::validate(&value)?;
         self.extension = value;
         Ok(())
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when any gyroscope value exceeds
+    /// 16383.
     pub fn set_motion_plus_values(
         &mut self,
         gyroscope: [u16; 3],
@@ -573,6 +596,66 @@ mod tests {
     }
 }
 
+/// Native Wii Remote operation committed from an output report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WiiRemoteHostCommand {
+    pub rumble: bool,
+    pub operation: WiiRemoteHostOperation,
+}
+
+/// Accepted part of a Wii Remote report alongside its shared rumble bit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WiiRemoteHostOperation {
+    Rumble,
+    PlayerLeds {
+        leds: [bool; 4],
+    },
+    ReportMode {
+        mode: u8,
+        continuous: bool,
+    },
+    Infrared {
+        channel: u8,
+        enabled: bool,
+    },
+    SpeakerEnable {
+        enabled: bool,
+    },
+    SpeakerMute {
+        muted: bool,
+    },
+    /// Accepted write to the speaker configuration registers.
+    SpeakerConfiguration {
+        configuration: WiiSpeakerConfiguration,
+    },
+    /// Source-model decode; only the first `sample_count` samples are meaningful.
+    /// The original native bytes are retained by the HID journal envelope.
+    SpeakerData {
+        configuration: WiiSpeakerConfiguration,
+        disposition: WiiSpeakerDataDisposition,
+        enabled: bool,
+        muted: bool,
+        length: u8,
+        samples: [i16; 40],
+        sample_count: u8,
+    },
+    RequestStatus,
+    MemoryWrite {
+        space: u8,
+        slave: u8,
+        address: u16,
+        length: u8,
+    },
+    MemoryRead {
+        space: u8,
+        slave: u8,
+        address: u16,
+        length: u16,
+    },
+}
+
 mod definition;
 pub use definition::{BLUETOOTH, TOPOLOGY, UINPUT, WiiRemoteDefinition};
 
@@ -580,6 +663,10 @@ mod controller;
 pub use controller::{WiiRemoteController, create_wii_remote};
 
 mod codec;
+pub use codec::speaker_decode::{
+    WiiSpeakerConfiguration, WiiSpeakerControl, WiiSpeakerData, WiiSpeakerDataDisposition,
+    WiiSpeakerDecoder, WiiSpeakerFormat, WiiSpeakerOutput,
+};
 
 mod extensions;
 mod memory;

@@ -1,6 +1,7 @@
 //! Conventional evdev effect policy shared explicitly by the curated controllers.
 //! Providers decode the ABI and complete ioctls; this module owns acceptance.
 use super::ProviderSessionSink;
+use crate::host_output::{HostOutputDiagnostic, Journal};
 use gr_realization_api::{
     ForceFeedbackEffect, ForceFeedbackEvent, ProviderError, ProviderFrame, RawReverseEvent,
     RumbleEffect,
@@ -42,26 +43,28 @@ impl Feedback {
             ..Self::default()
         };
     }
-    pub(super) fn service(
+    pub(super) fn service<C: Clone>(
         &mut self,
         sink: &mut ProviderSessionSink,
         retry_replies: bool,
+        journal: Option<&Journal<C>>,
         callback: &mut dyn FnMut(RawReverseEvent),
     ) -> Result<(), ProviderError> {
-        let result = self.service_inner(sink, retry_replies, callback);
+        let result = self.service_inner(sink, retry_replies, journal, callback);
         if result.is_err() {
             self.clear();
             sink.close();
         }
         result
     }
-    fn service_inner(
+    fn service_inner<C: Clone>(
         &mut self,
         sink: &mut ProviderSessionSink,
         retry_replies: bool,
+        journal: Option<&Journal<C>>,
         callback: &mut dyn FnMut(RawReverseEvent),
     ) -> Result<(), ProviderError> {
-        if !self.flush(sink, retry_replies, callback)? {
+        if !self.flush(sink, retry_replies, journal, callback)? {
             return Ok(());
         }
         if self.events.is_empty() {
@@ -124,48 +127,72 @@ impl Feedback {
                 }
                 RawReverseEvent::Evdev(events) => {
                     for event in &events {
-                        if event.event_type == super::EV_FF && event.value >= 0 {
-                            if let Some(Some(effect)) = self.effects.get(usize::from(event.code)) {
-                                let repetitions =
-                                    u32::try_from(event.value).expect("nonnegative count");
-                                let latest = crate::retained::RumblePlayback {
-                                    strong: if repetitions == 0 { 0 } else { effect.strong },
-                                    weak: if repetitions == 0 { 0 } else { effect.weak },
-                                    repetitions,
-                                };
-                                if self.playback.latest != Some(latest) {
-                                    self.playback.revision =
-                                        self.playback.revision.checked_add(1).ok_or_else(|| {
-                                            ProviderError::Read {
-                                                reason: "retained output revision exhausted".into(),
-                                            }
-                                        })?;
-                                    self.playback.latest = Some(latest);
-                                }
-                                callback(RawReverseEvent::ForceFeedback(
-                                    ForceFeedbackEvent::Playback {
-                                        effect: *effect,
-                                        repetitions: u32::try_from(event.value)
-                                            .expect("nonnegative count"),
-                                    },
-                                ));
-                            }
-                        }
+                        self.play(*event, journal, callback)?;
                     }
                     callback(RawReverseEvent::Evdev(events));
                 }
                 event => callback(event),
             }
-            if !self.flush(sink, retry_replies, callback)? {
+            if !self.flush(sink, retry_replies, journal, callback)? {
                 return Ok(());
             }
         }
         Ok(())
     }
-    fn flush(
+    fn play<C: Clone>(
+        &mut self,
+        event: gr_realization_api::EvdevEvent,
+        journal: Option<&Journal<C>>,
+        callback: &mut dyn FnMut(RawReverseEvent),
+    ) -> Result<(), ProviderError> {
+        if event.event_type != super::EV_FF {
+            return Ok(());
+        }
+        let Some((effect, repetitions)) = self
+            .effects
+            .get(usize::from(event.code))
+            .and_then(|effect| *effect)
+            .zip(u32::try_from(event.value).ok())
+        else {
+            if let Some(journal) = journal {
+                journal.diagnostic(HostOutputDiagnostic::ForceFeedbackInvalidPlayback {
+                    effect_id: event.code,
+                    value: event.value,
+                });
+            }
+            return Ok(());
+        };
+        let latest = crate::retained::RumblePlayback {
+            strong: if repetitions == 0 { 0 } else { effect.strong },
+            weak: if repetitions == 0 { 0 } else { effect.weak },
+            repetitions,
+        };
+        if self.playback.latest != Some(latest) {
+            self.playback.revision =
+                self.playback
+                    .revision
+                    .checked_add(1)
+                    .ok_or_else(|| ProviderError::Read {
+                        reason: "retained output revision exhausted".into(),
+                    })?;
+            self.playback.latest = Some(latest);
+        }
+        let observation = ForceFeedbackEvent::Playback {
+            effect,
+            repetitions,
+        };
+        if let Some(journal) = journal {
+            journal.feedback(observation, self.playback.revision);
+        }
+        callback(RawReverseEvent::ForceFeedback(observation));
+        Ok(())
+    }
+
+    fn flush<C: Clone>(
         &mut self,
         sink: &mut ProviderSessionSink,
         retry_replies: bool,
+        journal: Option<&Journal<C>>,
         callback: &mut dyn FnMut(RawReverseEvent),
     ) -> Result<bool, ProviderError> {
         let Some((reply, observation)) = &self.pending else {
@@ -210,6 +237,9 @@ impl Feedback {
         }
         self.pending = None;
         self.retries = 0;
+        if let Some(journal) = journal {
+            journal.feedback(observation, self.playback.revision);
+        }
         callback(RawReverseEvent::ForceFeedback(observation));
         Ok(true)
     }

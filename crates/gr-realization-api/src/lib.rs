@@ -231,6 +231,10 @@ pub struct NativeEvdevRealization {
     /// Prepared correlation label passed unchanged to `UI_SET_PHYS`, not a file path.
     pub physical_path: Option<String>,
     pub device_name: String,
+    /// Linux input bus advertised through `UI_DEV_SETUP` (`BUS_USB` is 0x03,
+    /// `BUS_BLUETOOTH` is 0x05). It matches the bus of the native driver node
+    /// that the realization emulates.
+    pub bus_type: u16,
     pub identity: NativeDeviceIdentity,
     pub event_codes: Vec<u16>,
     pub key_codes: Vec<u16>,
@@ -528,7 +532,20 @@ pub struct ProviderDiagnostics {
     ///
     /// They never alter the session's polling contract or close a controller.
     pub lifecycle_events: u64,
+    /// Malformed unacknowledged writes discarded without failing the session.
+    pub dropped_writes: u64,
+    /// Metadata only, without report payload or device identity.
+    pub last_dropped_write: Option<DroppedWrite>,
     pub last_error: Option<String>,
+}
+/// Metadata for the most recently discarded provider write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DroppedWrite {
+    /// Native provider event type (`UHID_OUTPUT` is 6).
+    pub event_type: u32,
+    pub report_id: Option<u8>,
+    /// Complete wire length, including a numbered report ID.
+    pub length: usize,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventReadiness {
@@ -578,6 +595,113 @@ pub enum ProviderPreflightError {
         path: String,
     },
 }
+/// Shared implementation helpers for Linux provider crates, not the root API.
+#[doc(hidden)]
+pub mod provider_support {
+    use super::{ProviderDiagnostics, ProviderPreflightError, ProviderState, RealizationTarget};
+    use std::io::{Error, ErrorKind};
+
+    /// Preserve the device-node preflight error classification used by both providers.
+    #[must_use]
+    pub fn map_device_node_error(
+        target: RealizationTarget,
+        path: &str,
+        error: &Error,
+    ) -> ProviderPreflightError {
+        match error.kind() {
+            ErrorKind::NotFound => ProviderPreflightError::MissingDeviceNode {
+                target,
+                path: path.into(),
+            },
+            _ => ProviderPreflightError::AccessDenied {
+                target,
+                path: path.into(),
+            },
+        }
+    }
+
+    /// Populate common counters; each provider supplies its own lifecycle/drop metadata.
+    #[must_use]
+    pub const fn basic_diagnostics(
+        state: ProviderState,
+        frames_sent: u64,
+        reverse_events_drained: u64,
+        write_failures: u64,
+        last_error: Option<String>,
+    ) -> ProviderDiagnostics {
+        ProviderDiagnostics {
+            state,
+            frames_sent,
+            reverse_events_drained,
+            write_failures,
+            lifecycle_events: 0,
+            dropped_writes: 0,
+            last_dropped_write: None,
+            last_error,
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{basic_diagnostics, map_device_node_error};
+        use crate::{
+            ProviderDiagnostics, ProviderPreflightError, ProviderState, RealizationTarget,
+        };
+        use std::io::{Error, ErrorKind};
+
+        #[test]
+        fn device_node_errors_preserve_target_and_path() {
+            for (target, path) in [
+                (RealizationTarget::LINUX_UINPUT, "/dev/uinput"),
+                (RealizationTarget::LINUX_UHID_USB, "/dev/uhid"),
+                (RealizationTarget::LINUX_UHID_BLUETOOTH, "/dev/uhid"),
+            ] {
+                assert_eq!(
+                    map_device_node_error(target, path, &Error::from(ErrorKind::NotFound)),
+                    ProviderPreflightError::MissingDeviceNode {
+                        target,
+                        path: path.into(),
+                    }
+                );
+                for kind in [
+                    ErrorKind::PermissionDenied,
+                    ErrorKind::Other,
+                    ErrorKind::WouldBlock,
+                ] {
+                    assert_eq!(
+                        map_device_node_error(target, path, &Error::from(kind)),
+                        ProviderPreflightError::AccessDenied {
+                            target,
+                            path: path.into(),
+                        }
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn basic_diagnostics_preserve_counters_and_default_optional_metadata() {
+            assert_eq!(
+                basic_diagnostics(ProviderState::Closed, 7, 11, 3, Some("failure".into())),
+                ProviderDiagnostics {
+                    state: ProviderState::Closed,
+                    frames_sent: 7,
+                    reverse_events_drained: 11,
+                    write_failures: 3,
+                    lifecycle_events: 0,
+                    dropped_writes: 0,
+                    last_dropped_write: None,
+                    last_error: Some("failure".into()),
+                }
+            );
+            assert_eq!(
+                basic_diagnostics(ProviderState::Open, 0, 0, 0, None).last_error,
+                None
+            );
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderOpenRequest {
     pub session: RealizationSessionId,
@@ -627,23 +751,38 @@ impl<T: Extend<ProviderReverseEvent>> ProviderReverseEventSink for T {
         self.extend(std::iter::once(event));
     }
 }
-#[allow(clippy::missing_errors_doc)]
 pub trait NativeProviderSession: Send {
     /// Observed host object, when the provider can query it. Never inferred from a name.
     /// Validity is limited to this open session; callers must verify ancestry/labels.
     fn host_path(&self) -> Option<String> {
         None
     }
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the provider write: implementations report
+    /// [`ProviderError::Closed`] after close, [`ProviderError::Write`] for transport
+    /// failure, [`ProviderError::Unsupported`] for a frame the realization cannot
+    /// carry, and [`ProviderError::WouldBlock`] for retryable backpressure.
     fn send(&mut self, frame: ProviderFrame) -> Result<(), ProviderError>;
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the provider read, including
+    /// [`ProviderError::Closed`] after close, [`ProviderError::Read`] on transport
+    /// failure, and [`ProviderError::WouldBlock`] when no event is ready. When
+    /// delivery fails, events already pushed remain delivered.
     fn drain_reverse_events(
         &mut self,
         out: &mut dyn ProviderReverseEventSink,
     ) -> Result<(), ProviderError>;
     fn readiness(&self) -> EventReadiness;
     fn diagnostics(&self) -> ProviderDiagnostics;
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from provider teardown, typically
+    /// [`ProviderError::Write`] when the destroy request cannot be written. Closing
+    /// an already closed session returns `Ok`.
     fn close(&mut self) -> Result<(), ProviderError>;
 }
-#[allow(clippy::missing_errors_doc)]
 pub trait NativeProviderFactory: Send + Sync {
     fn capabilities(&self) -> ProviderCapabilities;
     /// Check host prerequisites for one complete prepared request.
@@ -653,6 +792,12 @@ pub trait NativeProviderFactory: Send + Sync {
     /// Returns [`ProviderPreflightError`] when the selected host facility is
     /// absent or inaccessible to the current process.
     fn preflight(&self, request: &ProviderOpenRequest) -> Result<(), ProviderPreflightError>;
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from opening: [`ProviderError::Unsupported`] for
+    /// a realization the provider cannot represent, [`ProviderError::Open`] for host
+    /// setup failure, or [`ProviderError::Preflight`] when prerequisite validation is
+    /// repeated here.
     fn open(
         &self,
         request: ProviderOpenRequest,
@@ -704,6 +849,7 @@ mod tests {
             },
             requirements: ProviderRequirements::default(),
             realization: NativeControllerRealization::Evdev(NativeEvdevRealization {
+                bus_type: 0x03,
                 physical_path: None,
                 device_name: "test".into(),
                 identity: NativeDeviceIdentity {

@@ -4,17 +4,18 @@ use crate::audio::AudioLifecycle;
 use crate::{
     BatteryLevel, CommitError, ControlError, ControllerAssociation, ControllerDiagnostics,
     ControllerError, ControllerId, CreationOptions, DigitalControlUpdate, DualSenseAxis,
-    DualSenseControl, DualSenseFeature, DualSenseInputs, DualSenseOutputEvent, DualSenseStatus,
-    DualSenseSurface, DualSenseTouchContact, DualSenseTrigger, DualShock4Axis, DualShock4Control,
-    DualShock4Inputs, DualShock4MotionSample, DualShock4OutputEvent, DualShock4Surface,
-    DualShock4TouchContact, DualShock4TouchSlot, DualShock4Trigger, MotionSample, RealizationId,
-    ServiceReadiness, SteamController2026Button, SteamController2026Inputs,
-    SteamController2026OutputEvent, SteamController2026Outputs, SwitchProAxis, SwitchProControl,
-    SwitchProInputs, SwitchProMotionSample, SwitchProOutputEvent, SwitchProSurface, TouchSlot,
-    WiiEepromImage, WiiExtension, WiiIrPoint, WiiRemoteButton, WiiRemoteInputs,
-    WiiRemoteOutputEvent, WiiRemoteOutputs, WiiResourceDisposition, Xbox360Axis, Xbox360Control,
-    Xbox360Inputs, Xbox360OutputEvent, Xbox360Surface, Xbox360Trigger, XboxSeriesButton,
-    XboxSeriesInputs, XboxSeriesOutputEvent, XboxSeriesOutputState,
+    DualSenseControl, DualSenseDeviceData, DualSenseFeature, DualSenseInputs, DualSenseOutputEvent,
+    DualSenseStatus, DualSenseSurface, DualSenseTouchContact, DualSenseTrigger, DualShock4Axis,
+    DualShock4Control, DualShock4DeviceData, DualShock4Inputs, DualShock4MotionSample,
+    DualShock4OutputEvent, DualShock4Surface, DualShock4TouchContact, DualShock4TouchSlot,
+    DualShock4Trigger, MotionSample, RealizationId, ServiceReadiness, SteamController2026Button,
+    SteamController2026Inputs, SteamController2026OutputEvent, SteamController2026Outputs,
+    SwitchProAxis, SwitchProBattery, SwitchProControl, SwitchProInputs, SwitchProMotionSample,
+    SwitchProOutputEvent, SwitchProSurface, TouchSlot, WiiEepromImage, WiiExtension, WiiIrPoint,
+    WiiRemoteButton, WiiRemoteInputs, WiiRemoteOutputEvent, WiiRemoteOutputs,
+    WiiResourceDisposition, Xbox360Axis, Xbox360Control, Xbox360Inputs, Xbox360OutputEvent,
+    Xbox360Surface, Xbox360Trigger, XboxSeriesButton, XboxSeriesInputs, XboxSeriesOutputEvent,
+    XboxSeriesOutputState,
 };
 // The family adapter owns only static dispatch; protocol semantics stay curated.
 trait Family {
@@ -61,6 +62,39 @@ impl<F: Family> Controller<F> {
             association,
             audio,
         })
+    }
+    fn open_with_audio(
+        id: ControllerId,
+        options: gr_curated_controllers::CreationOptions,
+        family: F::Options,
+        audio_options: crate::AudioOptions,
+        audio_family: crate::audio::Family,
+    ) -> Result<Self, ControllerError> {
+        // The final UHID uniq is assigned by curated creation. Create HID first,
+        // then pass that exact value to the PipeWire sidecar, with rollback if
+        // the required audio session cannot be opened.
+        let mut controller = Self::open(id, options, family, None)?;
+        let result = crate::audio::open(
+            audio_options,
+            audio_family,
+            options.session.0,
+            controller
+                .inner
+                .association()
+                .requested_unique_id
+                .as_deref(),
+        );
+        match result {
+            Ok(audio) => {
+                controller.association = controller.association.with_audio(audio.as_ref());
+                controller.audio = audio;
+                Ok(controller)
+            }
+            Err(error) => {
+                controller.close();
+                Err(error)
+            }
+        }
     }
     fn close(&mut self) {
         if let Some(audio) = &mut self.audio {
@@ -264,6 +298,31 @@ macro_rules! shared {
             self.controller.inner.host_outputs()
         }
     };
+    (host_output_journal, $command:ty) => {
+        /// Cursor at sequence 1 of this controller incarnation, even after close.
+        ///
+        /// # Errors
+        /// Returns Unsupported for a realization without an in-process journal.
+        pub fn host_output_cursor(
+            &self,
+        ) -> Result<crate::HostOutputCursor, crate::HostOutputReadError> {
+            self.controller.inner.host_output_cursor()
+        }
+
+        /// Read a bounded replay batch with loss and terminal status. This does
+        /// not service the host. Keep the returned cursor to resume later.
+        ///
+        /// # Errors
+        /// Returns an error for a different epoch, an invalid cursor or batch
+        /// size, or a realization without an in-process journal.
+        pub fn read_host_output(
+            &self,
+            cursor: crate::HostOutputCursor,
+            max_batch: usize,
+        ) -> Result<crate::HostOutputRead<$command>, crate::HostOutputReadError> {
+            self.controller.inner.read_host_output(cursor, max_batch)
+        }
+    };
     (state, $state:ty) => {
         /// Borrow the current accepted native state.
         #[must_use]
@@ -347,6 +406,13 @@ macro_rules! shared {
     };
     (close) => {
         /// Close terminally and idempotently. Inspect diagnostics afterward for retained cleanup failures.
+        ///
+        /// Close is synchronous: the device is gone when it returns, and `Drop` does the same.
+        /// On Linux UHID it waits for kernel driver removal, usually well under 0.5 s.
+        /// Switch Pro and Wii Remote first service their driver for up to 2 s.
+        /// That budget covers userspace servicing. Kernel removal can extend
+        /// the total close time; a Wii Remote close right after creation can still
+        /// rarely block for a few seconds (#532). Close off any latency-sensitive thread.
         pub fn close(&mut self) {
             self.controller.close()
         }
@@ -410,6 +476,7 @@ macro_rules! audio_access {
 pub struct DualSenseController {
     controller: Controller<gr_curated_controllers::DualSenseController>,
     identity: Option<DualSenseIdentity>,
+    device_data: DualSenseDeviceData,
 }
 impl DualSenseController {
     #[cfg(any(test, all(target_os = "linux", feature = "audio-usbip")))]
@@ -417,6 +484,7 @@ impl DualSenseController {
         association: ControllerAssociation,
         inner: gr_curated_controllers::DualSenseController,
         identity: Option<DualSenseIdentity>,
+        device_data: DualSenseDeviceData,
         audio: Option<crate::ControllerAudio>,
     ) -> Self {
         Self {
@@ -426,6 +494,7 @@ impl DualSenseController {
                 audio,
             },
             identity,
+            device_data,
         }
     }
     audio_access!();
@@ -445,6 +514,7 @@ impl DualSenseController {
     shared!(edit_inputs, DualSenseInputs);
     shared!(set_inputs, DualSenseInputs);
     shared!(host_outputs, crate::DualSenseOutputState);
+    shared!(host_output_journal, crate::DualSenseHostCommand);
     shared!(surface, DualSenseSurface);
     shared!(is_dirty);
     edits! { fn set_digital(update: DigitalControlUpdate); }
@@ -476,6 +546,11 @@ impl DualSenseController {
     pub const fn identity(&self) -> Option<DualSenseIdentity> {
         self.identity
     }
+    /// This instance's validated calibration and firmware, even after close.
+    #[must_use]
+    pub const fn device_data(&self) -> &DualSenseDeviceData {
+        &self.device_data
+    }
 }
 /// Create an explicitly selected `DualSense` realization.
 /// # Errors
@@ -484,30 +559,37 @@ pub fn create_dualsense(
     options: CreationOptions,
     mut family: DualSenseOptions,
 ) -> Result<DualSenseController, ControllerError> {
+    if options.realization() == RealizationId::LINUX_USBIP_USB_AUDIO
+        && family.device_data().is_some()
+    {
+        return Err(ControllerError::Unsupported {
+            reason:
+                "caller-supplied DualSense device data is unsupported by the USB/IP audio worker"
+                    .into(),
+        });
+    }
+    let device_data = family.device_data().unwrap_or_default();
     let identity = sony_identity(options, family.identity(), DualSenseIdentity::generate)?;
     if let Some(identity) = identity {
         #[cfg(all(target_os = "linux", feature = "audio-usbip"))]
         if options.realization() == RealizationId::LINUX_USBIP_USB_AUDIO {
-            return create_dualsense_usb(options, identity);
+            return create_dualsense_usb(options, identity, device_data);
         }
         family = family.with_identity(identity);
     }
     let audio_options = options.audio();
     let options = options.internal()?;
-    let audio = crate::audio::open(
-        audio_options,
-        crate::audio::Family::DualSense,
-        options.session.0,
-    )?;
-    let controller = Controller::open(
+    let controller = Controller::open_with_audio(
         ControllerId::new("virtualgamepad.dualsense"),
         options,
         family,
-        audio,
+        audio_options,
+        crate::audio::Family::DualSense,
     )?;
     Ok(DualSenseController {
         controller,
         identity,
+        device_data,
     })
 }
 
@@ -515,6 +597,7 @@ pub fn create_dualsense(
 pub struct DualShock4Controller {
     controller: Controller<gr_curated_controllers::DualShock4Controller>,
     identity: Option<DualShock4Identity>,
+    device_data: DualShock4DeviceData,
 }
 impl DualShock4Controller {
     #[cfg(any(test, all(target_os = "linux", feature = "audio-usbip")))]
@@ -522,6 +605,7 @@ impl DualShock4Controller {
         association: ControllerAssociation,
         inner: gr_curated_controllers::DualShock4Controller,
         identity: Option<DualShock4Identity>,
+        device_data: DualShock4DeviceData,
         audio: Option<crate::ControllerAudio>,
     ) -> Self {
         Self {
@@ -531,6 +615,7 @@ impl DualShock4Controller {
                 audio,
             },
             identity,
+            device_data,
         }
     }
     audio_access!();
@@ -550,6 +635,7 @@ impl DualShock4Controller {
     shared!(edit_inputs, DualShock4Inputs);
     shared!(set_inputs, DualShock4Inputs);
     shared!(host_outputs, crate::DualShock4OutputState);
+    shared!(host_output_journal, crate::DualShock4HostCommand);
     shared!(is_dirty);
     shared!(surface, DualShock4Surface);
     edits! { fn set_digital(u: DigitalControlUpdate); }
@@ -572,6 +658,11 @@ impl DualShock4Controller {
     pub const fn identity(&self) -> Option<DualShock4Identity> {
         self.identity
     }
+    /// This instance's validated calibration and firmware, even after close.
+    #[must_use]
+    pub const fn device_data(&self) -> &DualShock4DeviceData {
+        &self.device_data
+    }
 }
 /// Create an explicitly selected `DualShock4` realization.
 /// # Errors
@@ -580,30 +671,37 @@ pub fn create_dualshock4(
     options: CreationOptions,
     mut family: DualShock4Options,
 ) -> Result<DualShock4Controller, ControllerError> {
+    if options.realization() == RealizationId::LINUX_USBIP_USB_AUDIO
+        && family.device_data().is_some()
+    {
+        return Err(ControllerError::Unsupported {
+            reason:
+                "caller-supplied DualShock 4 device data is unsupported by the USB/IP audio worker"
+                    .into(),
+        });
+    }
+    let device_data = family.device_data().unwrap_or_default();
     let identity = sony_identity(options, family.identity(), DualShock4Identity::generate)?;
     if let Some(identity) = identity {
         #[cfg(all(target_os = "linux", feature = "audio-usbip"))]
         if options.realization() == RealizationId::LINUX_USBIP_USB_AUDIO {
-            return create_dualshock4_usb(options, identity);
+            return create_dualshock4_usb(options, identity, device_data);
         }
         family = family.with_identity(identity);
     }
     let audio_options = options.audio();
     let options = options.internal()?;
-    let audio = crate::audio::open(
-        audio_options,
-        crate::audio::Family::DualShock4,
-        options.session.0,
-    )?;
-    let controller = Controller::open(
+    let controller = Controller::open_with_audio(
         ControllerId::new("virtualgamepad.dualshock4"),
         options,
         family,
-        audio,
+        audio_options,
+        crate::audio::Family::DualShock4,
     )?;
     Ok(DualShock4Controller {
         controller,
         identity,
+        device_data,
     })
 }
 
@@ -630,6 +728,11 @@ impl SwitchProController {
     pub const fn identity(&self) -> SwitchProIdentity {
         self.controller.inner.identity()
     }
+    /// Borrow the retained SPI image for explicit caller-managed export/recreation.
+    #[must_use]
+    pub fn spi_image(&self) -> &crate::SwitchProSpiImage {
+        self.controller.inner.spi_image()
+    }
     /// Whether the host selected streaming input reports.
     #[must_use]
     pub fn stream_enabled(&self) -> bool {
@@ -648,14 +751,21 @@ impl SwitchProController {
     pub fn inputs(&self) -> &SwitchProInputs {
         self.controller.inner.inputs()
     }
-    /// Read accepted motion timing and host-selected stream state.
+    /// Read accepted motion timing, battery and host-selected stream state.
     #[must_use]
     pub fn status(&self) -> crate::SwitchProStatus {
         self.controller.inner.status()
     }
+    /// Current native battery state (source-backed level, charge and USB power).
+    #[must_use]
+    pub fn battery(&self) -> SwitchProBattery {
+        self.controller.inner.battery()
+    }
+    edits! { fn set_battery(battery: SwitchProBattery); }
     shared!(edit_inputs, SwitchProInputs);
     shared!(set_inputs, SwitchProInputs);
     shared!(host_outputs, crate::SwitchProOutputState);
+    shared!(host_output_journal, crate::SwitchProHostCommand);
     shared!(is_dirty);
     shared!(surface, SwitchProSurface);
     edits! { fn set_digital(u: DigitalControlUpdate); }
@@ -727,6 +837,7 @@ impl Xbox360Controller {
     shared!(edit_inputs, Xbox360Inputs);
     shared!(set_inputs, Xbox360Inputs);
     shared!(host_outputs, crate::Xbox360OutputState);
+    shared!(host_output_journal, std::convert::Infallible);
     shared!(surface, Xbox360Surface);
     shared!(is_dirty);
     edits! { fn set_digital(update: DigitalControlUpdate); }
@@ -757,16 +868,12 @@ pub fn create_xbox360(
     }
     let audio_options = options.audio();
     let options = options.internal()?;
-    let audio = crate::audio::open(
-        audio_options,
-        crate::audio::Family::Xbox360,
-        options.session.0,
-    )?;
-    let controller = Controller::open(
+    let controller = Controller::open_with_audio(
         ControllerId::new("virtualgamepad.xbox360"),
         options,
         family,
-        audio,
+        audio_options,
+        crate::audio::Family::Xbox360,
     )?;
     Ok(Xbox360Controller { controller })
 }
@@ -847,6 +954,7 @@ impl WiiRemoteController {
     }
     shared!(edit_inputs, WiiRemoteInputs);
     shared!(host_outputs, WiiRemoteOutputs);
+    shared!(host_output_journal, crate::WiiRemoteHostCommand);
     shared!(surface, crate::ControllerSurface);
     shared!(wants_write);
     shared!(next_service_in);
@@ -914,6 +1022,7 @@ impl SteamController2026Controller {
     }
     shared!(edit_inputs, SteamController2026Inputs);
     shared!(host_outputs, SteamController2026Outputs);
+    shared!(host_output_journal, crate::SteamController2026HostCommand);
     shared!(surface, crate::ControllerSurface);
     shared!(wants_write);
     shared!(next_service_in);
@@ -957,6 +1066,12 @@ pub struct XboxSeriesController {
 }
 
 impl XboxSeriesController {
+    /// Read the caller-restorable synthetic identity, including after close.
+    #[must_use]
+    pub fn identity(&self) -> crate::XboxSeriesIdentity {
+        self.controller.inner.identity()
+    }
+
     /// Borrow accepted native input levels.
     #[must_use]
     pub fn inputs(&self) -> &XboxSeriesInputs {
@@ -969,6 +1084,7 @@ impl XboxSeriesController {
     }
     shared!(edit_inputs, XboxSeriesInputs);
     shared!(host_outputs, XboxSeriesOutputState);
+    shared!(host_output_journal, crate::XboxSeriesBluetoothRumble);
     shared!(surface, crate::ControllerSurface);
     shared!(wants_write);
     shared!(next_service_in);
@@ -1033,6 +1149,7 @@ fn sony_identity<T>(
 fn create_dualsense_usb(
     options: CreationOptions,
     identity: DualSenseIdentity,
+    device_data: DualSenseDeviceData,
 ) -> Result<DualSenseController, ControllerError> {
     let audio_options = options.audio();
     let options = options.internal()?;
@@ -1066,6 +1183,7 @@ fn create_dualsense_usb(
         association,
         inner,
         Some(identity),
+        device_data,
         Some(audio),
     ))
 }
@@ -1074,6 +1192,7 @@ fn create_dualsense_usb(
 fn create_dualshock4_usb(
     options: CreationOptions,
     identity: DualShock4Identity,
+    device_data: DualShock4DeviceData,
 ) -> Result<DualShock4Controller, ControllerError> {
     let audio_options = options.audio();
     let options = options.internal()?;
@@ -1107,6 +1226,7 @@ fn create_dualshock4_usb(
         association,
         inner,
         Some(identity),
+        device_data,
         Some(audio),
     ))
 }

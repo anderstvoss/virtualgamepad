@@ -5,7 +5,6 @@
 //! including while semantic state is unchanged. Submission is not observation
 //! by a host consumer. Definitely-unsent actions retain their original bytes;
 //! uncertain delivery terminates the session instead of replaying effects.
-#![allow(clippy::missing_errors_doc)]
 mod group;
 pub use group::{GroupCycle, GroupOpenError, RequiredGroup, ServicedComponent};
 
@@ -27,12 +26,19 @@ pub struct Report {
     payload: Vec<u8>,
 }
 impl Report {
+    /// Construct a report from its owned payload (excluding the optional report ID).
+    ///
+    /// # Errors
+    /// Returns `Error::Framing` for report ID zero or a wire length over 4096 bytes.
     pub fn new(kind: ReportType, id: Option<u8>, payload: Vec<u8>) -> Result<Self, Error> {
         if id == Some(0) || payload.len() + usize::from(id.is_some()) > 4096 {
             return Err(Error::Framing);
         }
         Ok(Self { kind, id, payload })
     }
+    /// # Errors
+    /// Returns `Error::Framing` for a missing or zero numbered report ID,
+    /// or a wire length over 4096 bytes.
     pub fn from_wire(kind: ReportType, numbered: bool, bytes: &[u8]) -> Result<Self, Error> {
         if numbered {
             let (&id, payload) = bytes.split_first().ok_or(Error::Framing)?;
@@ -143,10 +149,16 @@ pub trait Protocol: Clone {
     type State: Clone;
     type Output;
     fn neutral(&self) -> Self::State;
+    /// # Errors
+    /// Returns an error if the state violates the personality's constraints.
     fn validate(&self, state: &Self::State) -> Result<(), Error>;
+    /// # Errors
+    /// Returns an error if the personality cannot generate valid input reports.
     fn input(&mut self, state: &Self::State, now: u64) -> Result<Vec<Report>, Error>;
     fn deadline(&self) -> Option<u64>;
     fn request(&mut self, kind: &RequestKind, now: u64) -> (Reply, Option<Self::Output>);
+    /// # Errors
+    /// Returns an error if the personality cannot process the host report.
     fn output(&mut self, report: Report, now: u64) -> Result<Option<Self::Output>, Error>;
     /// Handle mandatory state changes and optionally expose a bounded observation.
     fn lifecycle(&mut self, event: Lifecycle, now: u64) -> Option<Self::Output>;
@@ -165,8 +177,12 @@ pub trait Transport {
     fn readiness(&self) -> Readiness {
         Readiness::Poll
     }
+    /// # Errors
+    /// Returns `Error::Transport` for a fatal read failure; an idle read is not an error.
     fn event(&mut self) -> Result<Option<HostEvent>, Error>;
     fn submit(&mut self, command: &Command) -> Delivery;
+    /// # Errors
+    /// Returns an error if transport cleanup fails.
     fn close(&mut self) -> Result<(), Error>;
 }
 
@@ -208,6 +224,9 @@ pub struct Runtime<P: Protocol, T: Transport> {
     limits: Limits,
 }
 impl<P: Protocol, T: Transport> Runtime<P, T> {
+    /// # Errors
+    /// Returns `Error::InvalidState` for invalid limits, or the error from
+    /// validating the neutral state. The transport is closed on either failure.
     pub fn new(protocol: P, mut transport: T, session: u64, limits: Limits) -> Result<Self, Error> {
         if limits.input_queue == 0
             || limits.submissions_per_service < 2
@@ -238,6 +257,9 @@ impl<P: Protocol, T: Transport> Runtime<P, T> {
             limits,
         })
     }
+    /// # Errors
+    /// Returns `Error::Closed` for a closed session or propagates an error from
+    /// the edit or validation of the candidate state.
     pub fn update(
         &mut self,
         edit: impl FnOnce(&mut P::State) -> Result<(), Error>,
@@ -254,6 +276,10 @@ impl<P: Protocol, T: Transport> Runtime<P, T> {
     }
     /// Edit one isolated input candidate while retaining existing queued bytes.
     /// Validation precedes transitions. An unchanged edit adds no dirty work.
+    ///
+    /// # Errors
+    /// Returns the error mapped from `Error::Closed` or candidate validation,
+    /// or propagates the error from the edit closure.
     pub fn edit_state<E>(
         &mut self,
         edit: impl FnOnce(&P::State, &mut P::State) -> Result<(), E>,
@@ -283,6 +309,10 @@ impl<P: Protocol, T: Transport> Runtime<P, T> {
     /// Accepted reports/replies retain their bytes and delivery order. New work
     /// follows them on service; a controller must bound any queued status edges.
     /// Failure leaves protocol, semantic state and scheduling unchanged.
+    ///
+    /// # Errors
+    /// Returns `Error::Closed` for a closed session or propagates an error from
+    /// the edit or candidate protocol validation.
     pub fn update_protocol(
         &mut self,
         edit: impl FnOnce(&mut P) -> Result<(), Error>,
@@ -327,6 +357,12 @@ impl<P: Protocol, T: Transport> Runtime<P, T> {
     pub fn readiness(&self) -> Option<Readiness> {
         (!self.closed).then(|| self.transport.readiness())
     }
+    /// Whether a required report reply has yet to be submitted.
+    #[must_use]
+    pub const fn has_pending_reply(&self) -> bool {
+        self.reply.is_some()
+    }
+
     #[must_use]
     pub fn wants_write(&self) -> bool {
         !self.closed && (self.reply.is_some() || !self.pending.is_empty())
@@ -358,6 +394,12 @@ impl<P: Protocol, T: Transport> Runtime<P, T> {
         self.observations.push_back(output);
     }
     /// Returns typed observations; request servicing never depends on a subscriber.
+    ///
+    /// # Errors
+    /// Returns `Error::Closed` or `Error::TimeReversed` for invalid calls,
+    /// or an error from report generation, request/reply handling or transport
+    /// service. `Error::QueueFull` and `Error::InvalidState` from service leave
+    /// the session open; other service failures trigger terminal cleanup.
     pub fn service(&mut self, now: u64) -> Result<Vec<P::Output>, Error> {
         if self.closed {
             return Err(Error::Closed);
@@ -504,6 +546,9 @@ impl<P: Protocol, T: Transport> Runtime<P, T> {
     pub const fn cleanup_error(&self) -> Option<Error> {
         self.close_error
     }
+    /// # Errors
+    /// Propagates the transport cleanup error on the first close. Later calls
+    /// return success; the first cleanup error remains available.
     pub fn close(&mut self) -> Result<(), Error> {
         if self.closed {
             return Ok(());
@@ -524,3 +569,31 @@ impl<P: Protocol, T: Transport> Drop for Runtime<P, T> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod owned_report_tests {
+    use super::*;
+
+    #[test]
+    fn owned_input_payload_keeps_exact_numbered_wire_bytes() {
+        for (id, size) in [
+            (None, 9),
+            (Some(1), 9),
+            (Some(1), 63),
+            (Some(0x31), 77),
+            (Some(0x11), 77),
+        ] {
+            let payload = vec![0x5a; size];
+            let mut expected = Vec::new();
+            expected.extend(id);
+            expected.extend_from_slice(&payload);
+            let report = Report::new(ReportType::Input, id, payload).unwrap();
+            assert_eq!(report.id(), id);
+            assert_eq!(report.wire(), expected);
+            assert_eq!(
+                report,
+                Report::from_wire(ReportType::Input, id.is_some(), &expected).unwrap()
+            );
+        }
+    }
+}
