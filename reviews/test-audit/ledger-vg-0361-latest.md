@@ -1,8 +1,8 @@
-# Test audit t0 — vg #361–#563
+# Test audit t0 — vg #361–#565
 
 - vg main SHA (test baseline): `7d6ba2ac49a7020718269c3be4b7e7a4338a3549`
-- Audited range: #361–#563 inclusive.
-- Numbers scanned: 203; items kept: 98; items skipped: 105.
+- Audited range: #361–#565 inclusive.
+- Numbers scanned: 205; items kept: 98; items skipped: 107.
 - Entries: 89 (covered: 72; partial: 5; gap: 0; hw-only: 12; obsolete: 0).
 - Scope: issue and PR history, conversation, changed paths, commits and reviews for candidates. Cross-references reuse the first row’s sources. Test links point to the pinned tree. CI denotes a rootless test seam.
 - A gap means no matching automated assertion located. A live check establishes only the host behavior it observes.
@@ -103,10 +103,10 @@
 
 - Planning or tracking without a new guard: #361, #362, #365, #396, #397, #450, #455, #503, #504, #506, #529, #537, #538, #541.
 - Submodule or evidence pointer only: #391, #409, #429, #435, #467.
-- Documentation, plans or workflow files only: #367, #368, #376, #377, #378, #379, #380, #381, #382, #383, #384, #385, #386, #388, #392, #393, #395, #402, #403, #421, #422, #423, #424, #442, #443, #444, #445, #446, #447, #449, #464, #471, #472, #480, #490, #513, #542, #551, #557, #559, #561, #562.
+- Documentation, plans or workflow files only: #367, #368, #376, #377, #378, #379, #380, #381, #382, #383, #384, #385, #386, #388, #392, #393, #395, #402, #403, #421, #422, #423, #424, #442, #443, #444, #445, #446, #447, #449, #464, #471, #472, #480, #490, #513, #542, #551, #557, #559, #561, #562, #565.
 - Dependency-only: #437, #438, #441, #459, #519, #553, #554, #555, #556.
 - Mechanical refactor or test maintenance without a new contract: #474, #475, #476, #477, #478, #479, #481, #483, #484, #486, #487, #488, #493, #495, #499, #500, #501, #508, #509, #510, #521, #522, #524, #525, #526, #530, #531, #533, #534, #548, #549, #550.
-- CI, build or release plumbing: #552, #558, #563.
+- CI, build or release plumbing: #552, #558, #563, #564.
 
 ## Patterns
 
