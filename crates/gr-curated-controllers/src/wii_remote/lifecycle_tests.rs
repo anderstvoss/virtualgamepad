@@ -1267,6 +1267,49 @@ fn close_drain_quiet_or_terminal_device_completes_without_pending_io() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn close_drain_answers_status_after_transient_generic_probe() {
+    use crate::common::uhid_drain::Device;
+    use std::{cell::Cell, fs, os::unix::fs::symlink, time::Duration};
+
+    let (mut controller, fake) = create(WiiEepromImage::default());
+    let root = std::env::temp_dir().join(format!("vg-wii-reprobe-test-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let driver = root.join("driver");
+    symlink("../hid-generic", &driver).unwrap();
+
+    let now = Cell::new(Duration::ZERO);
+    controller.drain_commands(
+        || controller::wii_state(Device::Visible(&root)),
+        || now.get(),
+        |wait| {
+            now.set(now.get() + wait);
+            if now.get() == Duration::from_millis(2) {
+                fs::remove_file(&driver).unwrap();
+                symlink("../wiimote", &driver).unwrap();
+                output(&fake, 0x15, &[0]);
+            }
+        },
+    );
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(now.get(), Duration::from_millis(102));
+    controller.close();
+    controller.close();
+    assert!(controller.diagnostics().last_error.is_none());
+    drop(controller);
+    let record = fake.0.lock().unwrap();
+    assert_eq!(record.closed, 1);
+    assert!(record.events.is_empty());
+    assert!(record.sent.iter().any(|frame| matches!(
+        frame,
+        ProviderFrame::HidInput {
+            report_id: Some(0x20),
+            ..
+        }
+    )));
+}
+
 #[test]
 fn close_drain_retains_timeout_or_service_failure_and_destroys_once() {
     use crate::common::uhid_drain::{LIMIT, State};

@@ -4,19 +4,21 @@ mod bluetooth;
 #[cfg(all(test, target_os = "linux"))]
 mod host_probe;
 mod protocol;
+mod surface;
+mod trigger_effect;
 pub(crate) use protocol::DualSenseUsbProtocol;
+pub use surface::DualSenseSurface;
+pub use trigger_effect::{
+    DualSenseTriggerEffect, DualSenseTriggerEffectUpdate, DualSenseTriggerZoneForces,
+    decode_dualsense_trigger_effect,
+};
 mod worker_state;
 
 use crate::{BatteryLevel, BatteryState, CreationOptions, common};
 use gr_controller_contract::{
-    AbsoluteAxisSurface, AuxiliaryButtonInput, ClusterPlacement, CommitError, ControlError,
-    ControllerSurface, ControllerSurfaceInfo, DigitalControlSurface, DigitalControlUpdate,
-    DpadCluster, DpadHoldBehavior, DpadPresentation, FaceButton, FaceButtonCluster,
-    FaceButtonInput, InputAxisRange, InputControlId, InputScale, InputTopology, LedKind,
-    MotionInput, MotorRole, OutputKind, OutputSurface, RealizationControllerDefinition,
-    RealizationManifest, RealizationManifestEntry, RealizationValidationStatus, StickInput,
-    TargetAwareControllerDriver, TargetRestriction, TouchpadActuation, TouchpadInput, TriggerInput,
-    TriggerInputKind, TriggerStack,
+    CommitError, ControlError, DigitalControlUpdate, FaceButton, InputTopology, OutputKind,
+    RealizationControllerDefinition, RealizationManifest, RealizationManifestEntry,
+    TargetAwareControllerDriver,
 };
 use gr_controller_wire::dualsense::USB_DESCRIPTOR;
 use gr_realization_api::{
@@ -26,6 +28,12 @@ use gr_realization_api::{
     RealizationSelection, RealizationSessionId, RealizationTarget, RealizationTargetSet,
 };
 use std::collections::BTreeMap;
+use surface::{
+    AXES, BLUETOOTH_RESTRICTIONS, BLUETOOTH_SURFACE, DIGITAL, HID_RESTRICTIONS, HID_SURFACE,
+    INPUT_TOPOLOGY_WITH_MOTION, NATIVE_OUTPUT_KINDS, RESTRICTIONS, RETAINED_DUMMY, SURFACE,
+    USB_SURFACE, USBIP_RESTRICTIONS, USBIP_SURFACE,
+};
+use trigger_effect::decode_trigger_updates;
 
 /// `DualSense` stick-axis value (`0..=255`, neutral `128`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +73,10 @@ pub struct DualSenseTouchContact {
     y: u16,
 }
 impl DualSenseTouchContact {
+    /// # Errors
+    ///
+    /// Returns [`ControlError::ValueOutOfRange`] when `x` is above 1919 or `y` is
+    /// above 941.
     pub fn new(id: u8, x: u16, y: u16) -> Result<Self, ControlError> {
         if x > 1919 {
             return Err(ControlError::ValueOutOfRange {
@@ -343,537 +355,6 @@ fn advance_sensor_timestamp(state: &mut DualSenseSessionState) {
     state.status.input_sequence = state.status.input_sequence.wrapping_add(1);
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DualSenseSurface {
-    common: ControllerSurface,
-}
-impl ControllerSurfaceInfo for DualSenseSurface {
-    fn common_surface(&self) -> &ControllerSurface {
-        &self.common
-    }
-}
-impl DualSenseSurface {
-    #[must_use]
-    pub const fn common(&self) -> &ControllerSurface {
-        &self.common
-    }
-}
-static DIGITAL: [DigitalControlSurface; 16] = [
-    DigitalControlSurface {
-        control: "l2-button",
-        event_code: 312,
-    },
-    DigitalControlSurface {
-        control: "r2-button",
-        event_code: 313,
-    },
-    DigitalControlSurface {
-        control: "cross",
-        event_code: 304,
-    },
-    DigitalControlSurface {
-        control: "circle",
-        event_code: 305,
-    },
-    DigitalControlSurface {
-        control: "square",
-        event_code: 308,
-    },
-    DigitalControlSurface {
-        control: "triangle",
-        event_code: 307,
-    },
-    DigitalControlSurface {
-        control: "l1",
-        event_code: 310,
-    },
-    DigitalControlSurface {
-        control: "r1",
-        event_code: 311,
-    },
-    DigitalControlSurface {
-        control: "create",
-        event_code: 314,
-    },
-    DigitalControlSurface {
-        control: "options",
-        event_code: 315,
-    },
-    DigitalControlSurface {
-        control: "playstation",
-        event_code: 316,
-    },
-    DigitalControlSurface {
-        control: "touchpad-click",
-        event_code: 704,
-    },
-    DigitalControlSurface {
-        control: "left-stick-press",
-        event_code: 317,
-    },
-    DigitalControlSurface {
-        control: "right-stick-press",
-        event_code: 318,
-    },
-    DigitalControlSurface {
-        control: "touch-active",
-        event_code: 330,
-    },
-    DigitalControlSurface {
-        control: "touch-finger",
-        event_code: 325,
-    },
-];
-static AXES: [AbsoluteAxisSurface; 12] = [
-    AbsoluteAxisSurface {
-        control: "left-stick-x",
-        event_code: 0,
-        minimum: 0,
-        maximum: 255,
-        neutral: 128,
-        flat: 0,
-    },
-    AbsoluteAxisSurface {
-        control: "left-stick-y",
-        event_code: 1,
-        minimum: 0,
-        maximum: 255,
-        neutral: 128,
-        flat: 0,
-    },
-    AbsoluteAxisSurface {
-        control: "left-trigger",
-        event_code: 2,
-        minimum: 0,
-        maximum: 255,
-        neutral: 0,
-        flat: 0,
-    },
-    AbsoluteAxisSurface {
-        control: "right-stick-x",
-        event_code: 3,
-        minimum: 0,
-        maximum: 255,
-        neutral: 128,
-        flat: 0,
-    },
-    AbsoluteAxisSurface {
-        control: "right-stick-y",
-        event_code: 4,
-        minimum: 0,
-        maximum: 255,
-        neutral: 128,
-        flat: 0,
-    },
-    AbsoluteAxisSurface {
-        control: "right-trigger",
-        event_code: 5,
-        minimum: 0,
-        maximum: 255,
-        neutral: 0,
-        flat: 0,
-    },
-    AbsoluteAxisSurface {
-        control: "dpad-x",
-        event_code: 16,
-        minimum: -1,
-        maximum: 1,
-        neutral: 0,
-        flat: 0,
-    },
-    AbsoluteAxisSurface {
-        control: "dpad-y",
-        event_code: 17,
-        minimum: -1,
-        maximum: 1,
-        neutral: 0,
-        flat: 0,
-    },
-    AbsoluteAxisSurface {
-        control: "touch-slot",
-        event_code: 47,
-        minimum: 0,
-        maximum: 1,
-        neutral: 0,
-        flat: 0,
-    },
-    AbsoluteAxisSurface {
-        control: "touch-x",
-        event_code: 53,
-        minimum: 0,
-        maximum: 1919,
-        neutral: 0,
-        flat: 0,
-    },
-    AbsoluteAxisSurface {
-        control: "touch-y",
-        event_code: 54,
-        minimum: 0,
-        maximum: 941,
-        neutral: 0,
-        flat: 0,
-    },
-    AbsoluteAxisSurface {
-        control: "touch-tracking-id",
-        event_code: 57,
-        minimum: 0,
-        maximum: 255,
-        neutral: -1,
-        flat: 0,
-    },
-];
-static NATIVE_OUTPUT_KINDS: &[OutputKind] = &[
-    OutputKind::Rumble {
-        motors: &[MotorRole::Left, MotorRole::Right],
-    },
-    OutputKind::Led { kind: LedKind::Rgb },
-    OutputKind::Led {
-        kind: LedKind::Mono,
-    },
-    OutputKind::PlayerIndicator { count: 5 },
-    OutputKind::AdaptiveTrigger,
-];
-static EVDEV_OUTPUT_KINDS: &[OutputKind] = &[OutputKind::Rumble {
-    motors: &[MotorRole::Strong, MotorRole::Weak],
-}];
-static OUTPUTS: [OutputSurface; 1] = [OutputSurface {
-    name: "conventional-rumble",
-    event_type: 21,
-    event_code: 80,
-}];
-static RESTRICTIONS: [TargetRestriction; 9] = [
-    TargetRestriction {
-        feature: "touch companion",
-        reason: "evdev exposes associated touch contacts separately so udev classifies the primary device as a gamepad; SDL gamepad touch APIs do not consume this companion",
-    },
-    common::FEEDBACK_RESTRICTION,
-    TargetRestriction {
-        feature: "motion",
-        reason: "evdev has no evidenced faithful DualSense IMU presentation",
-    },
-    TargetRestriction {
-        feature: "RGB lightbar",
-        reason: "generic evdev LEDs cannot faithfully express DualSense lightbar reports",
-    },
-    TargetRestriction {
-        feature: "player indicators",
-        reason: "linux.uinput exposes conventional rumble but no native DualSense player-indicator output reports",
-    },
-    TargetRestriction {
-        feature: "microphone LED",
-        reason: "linux.uinput exposes conventional rumble but no native DualSense microphone LED output reports",
-    },
-    TargetRestriction {
-        feature: "adaptive triggers",
-        reason: "generic force-feedback effects cannot faithfully express adaptive-trigger reports",
-    },
-    TargetRestriction {
-        feature: "audio",
-        reason: "controller reports do not create audio streams; an audio sidecar is required",
-    },
-    TargetRestriction {
-        feature: "microphone mute button",
-        reason: "the evdev gamepad does not expose the controller's native microphone mute button",
-    },
-];
-static HID_RESTRICTIONS: [TargetRestriction; 2] = [
-    TargetRestriction {
-        feature: "controller audio",
-        reason: "UHID creates no USB-audio interface; an audio sidecar is required",
-    },
-    TargetRestriction {
-        feature: "physical-device fidelity",
-        reason: "the USB HID report contract is research-backed until reference-device comparison",
-    },
-];
-static BLUETOOTH_RESTRICTIONS: [TargetRestriction; 4] = [
-    TargetRestriction {
-        feature: "Bluetooth radio and pairing",
-        reason: "Bluetooth-bus UHID exposes a local HID node but cannot discover, pair or reconnect over a radio; actual Bluetooth is deferred to #164",
-    },
-    TargetRestriction {
-        feature: "Bluetooth controller audio",
-        reason: "Bluetooth-bus UHID has no PCM/audio transport and this realization does not create an audio sidecar",
-    },
-    TargetRestriction {
-        feature: "Bluetooth retail descriptor fidelity",
-        reason: "the synthetic Bluetooth HID report descriptor is source-compatible; no physical reference descriptor is available for byte-level comparison",
-    },
-    TargetRestriction {
-        feature: "Bluetooth adaptive-trigger actuator fidelity",
-        reason: "output effect bytes are retained and decoded, but no physical actuation or advanced haptics transport has been validated",
-    },
-];
-const BYTE_AXIS: InputAxisRange = InputAxisRange {
-    minimum: 0,
-    maximum: 255,
-    neutral: 128,
-};
-const TRIGGER_AXIS: InputAxisRange = InputAxisRange {
-    minimum: 0,
-    maximum: 255,
-    neutral: 0,
-};
-const MOTION_AXIS: InputAxisRange = InputAxisRange {
-    minimum: i16::MIN as i32,
-    maximum: i16::MAX as i32,
-    neutral: 0,
-};
-static INPUT_AUXILIARY: [AuxiliaryButtonInput; 4] = [
-    AuxiliaryButtonInput {
-        id: InputControlId::new("create"),
-        label: "Create",
-    },
-    AuxiliaryButtonInput {
-        id: InputControlId::new("options"),
-        label: "Options",
-    },
-    AuxiliaryButtonInput {
-        id: InputControlId::new("playstation"),
-        label: "PlayStation",
-    },
-    AuxiliaryButtonInput {
-        id: InputControlId::new("microphone-mute"),
-        label: "Microphone mute",
-    },
-];
-static INPUT_FACE_BUTTONS: [FaceButtonInput; 4] = [
-    FaceButtonInput {
-        button: FaceButton::South,
-        label: "Cross",
-        placement: ClusterPlacement::SOUTH,
-    },
-    FaceButtonInput {
-        button: FaceButton::East,
-        label: "Circle",
-        placement: ClusterPlacement::EAST,
-    },
-    FaceButtonInput {
-        button: FaceButton::West,
-        label: "Square",
-        placement: ClusterPlacement::WEST,
-    },
-    FaceButtonInput {
-        button: FaceButton::North,
-        label: "Triangle",
-        placement: ClusterPlacement::NORTH,
-    },
-];
-static INPUT_FACE_CLUSTERS: [FaceButtonCluster; 1] = [
-    gr_controller_contract::construction::FaceButtonClusterSpec {
-        id: InputControlId::new("face"),
-        title: "Face buttons",
-
-        buttons: &INPUT_FACE_BUTTONS,
-    }
-    .build(),
-];
-static INPUT_DPADS: [DpadCluster; 1] = [gr_controller_contract::construction::DpadClusterSpec {
-    id: InputControlId::new("dpad"),
-    title: "D-pad",
-    presentation: DpadPresentation::IndependentButtons,
-    hold_behavior: DpadHoldBehavior::AdjacentPair,
-}
-.build()];
-static INPUT_STICKS: [StickInput; 2] = [
-    gr_controller_contract::construction::StickInputSpec {
-        id: InputControlId::new("left-stick"),
-        title: "Left stick",
-        x: BYTE_AXIS,
-        y: BYTE_AXIS,
-        press: Some(AuxiliaryButtonInput {
-            id: InputControlId::new("left-stick-press"),
-            label: "Stick press",
-        }),
-        capacitive: None,
-    }
-    .build(),
-    gr_controller_contract::construction::StickInputSpec {
-        id: InputControlId::new("right-stick"),
-        title: "Right stick",
-        x: BYTE_AXIS,
-        y: BYTE_AXIS,
-        press: Some(AuxiliaryButtonInput {
-            id: InputControlId::new("right-stick-press"),
-            label: "Stick press",
-        }),
-        capacitive: None,
-    }
-    .build(),
-];
-static LEFT_TRIGGER_CONTROLS: [TriggerInput; 2] = [
-    TriggerInput {
-        label: "L1",
-        kind: TriggerInputKind::Button {
-            id: InputControlId::new("l1"),
-        },
-    },
-    TriggerInput {
-        label: "L2",
-        kind: TriggerInputKind::Axis {
-            id: InputControlId::new("l2"),
-            range: TRIGGER_AXIS,
-        },
-    },
-];
-static RIGHT_TRIGGER_CONTROLS: [TriggerInput; 2] = [
-    TriggerInput {
-        label: "R1",
-        kind: TriggerInputKind::Button {
-            id: InputControlId::new("r1"),
-        },
-    },
-    TriggerInput {
-        label: "R2",
-        kind: TriggerInputKind::Axis {
-            id: InputControlId::new("r2"),
-            range: TRIGGER_AXIS,
-        },
-    },
-];
-static INPUT_TRIGGER_STACKS: [TriggerStack; 2] = [
-    gr_controller_contract::construction::TriggerStackSpec {
-        id: InputControlId::new("left-trigger-stack"),
-        title: "Left trigger stack",
-        controls: &LEFT_TRIGGER_CONTROLS,
-    }
-    .build(),
-    gr_controller_contract::construction::TriggerStackSpec {
-        id: InputControlId::new("right-trigger-stack"),
-        title: "Right trigger stack",
-        controls: &RIGHT_TRIGGER_CONTROLS,
-    }
-    .build(),
-];
-static INPUT_TOUCHPADS: [TouchpadInput; 1] =
-    [gr_controller_contract::construction::TouchpadInputSpec {
-        id: InputControlId::new("touchpad"),
-        title: "Touchpad",
-        width: 1920,
-        height: 942,
-        contacts: 2,
-        actuation: TouchpadActuation::Button(AuxiliaryButtonInput {
-            id: InputControlId::new("touchpad-click"),
-            label: "Touchpad click",
-        }),
-    }
-    .build()];
-static INPUT_MOTION: [MotionInput; 1] = [gr_controller_contract::construction::MotionInputSpec {
-    id: InputControlId::new("motion"),
-    title: "Motion",
-    range: MOTION_AXIS,
-    gyroscope_scale: [InputScale::IDENTITY; 3],
-    accelerometer_scale: [InputScale::IDENTITY; 3],
-}
-.build()];
-static INPUT_TOPOLOGY: InputTopology = gr_controller_contract::construction::InputTopologySpec {
-    auxiliary_buttons: &INPUT_AUXILIARY,
-    face_button_clusters: &INPUT_FACE_CLUSTERS,
-    dpads: &INPUT_DPADS,
-    sticks: &INPUT_STICKS,
-    trigger_stacks: &INPUT_TRIGGER_STACKS,
-    touchpads: &INPUT_TOUCHPADS,
-    motion: &[],
-    extra_axes: &[],
-    custom_modules: &[],
-    typed_inputs: &[],
-}
-.build();
-static INPUT_TOPOLOGY_WITH_MOTION: InputTopology =
-    gr_controller_contract::construction::InputTopologySpec {
-        motion: &INPUT_MOTION,
-        ..gr_controller_contract::construction::InputTopologySpec::from_descriptor(INPUT_TOPOLOGY)
-    }
-    .build();
-static SURFACE: DualSenseSurface = DualSenseSurface {
-    common: gr_controller_contract::construction::ControllerSurfaceSpec {
-        target: RealizationTarget::LINUX_UINPUT,
-        validation_status: RealizationValidationStatus::HostValidated,
-        digital_controls: &DIGITAL,
-        axes: &AXES,
-        outputs: &OUTPUTS,
-        output_kinds: EVDEV_OUTPUT_KINDS,
-        restrictions: &RESTRICTIONS,
-        input_topology: &INPUT_TOPOLOGY,
-    }
-    .build(),
-};
-static HID_SURFACE: DualSenseSurface = DualSenseSurface {
-    common: gr_controller_contract::construction::ControllerSurfaceSpec {
-        target: RealizationTarget::LINUX_UHID_USB,
-        validation_status: RealizationValidationStatus::ResearchBacked,
-        digital_controls: &DIGITAL,
-        axes: &AXES,
-        outputs: &OUTPUTS,
-        output_kinds: NATIVE_OUTPUT_KINDS,
-        restrictions: &HID_RESTRICTIONS,
-        input_topology: &INPUT_TOPOLOGY_WITH_MOTION,
-    }
-    .build(),
-};
-static BLUETOOTH_SURFACE: DualSenseSurface = DualSenseSurface {
-    common: gr_controller_contract::construction::ControllerSurfaceSpec {
-        target: RealizationTarget::LINUX_UHID_BLUETOOTH,
-        validation_status: RealizationValidationStatus::ResearchBacked,
-        digital_controls: &DIGITAL,
-        axes: &AXES,
-        outputs: &OUTPUTS,
-        output_kinds: NATIVE_OUTPUT_KINDS,
-        restrictions: &BLUETOOTH_RESTRICTIONS,
-        input_topology: &INPUT_TOPOLOGY_WITH_MOTION,
-    }
-    .build(),
-};
-static USB_RESTRICTIONS: [TargetRestriction; 2] = [
-    TargetRestriction {
-        feature: "controller audio routing",
-        reason: "the pre-provisioned audio endpoints require a caller-provided backend-neutral audio bridge",
-    },
-    TargetRestriction {
-        feature: "physical-device fidelity",
-        reason: "the USB composite protocol is research-backed until external PC acceptance testing",
-    },
-];
-static USBIP_RESTRICTIONS: [TargetRestriction; 2] = [
-    TargetRestriction {
-        feature: "controller-matching audio",
-        reason: "functional UAC2 emulation is not the reference DualSense UAC1 topology; physical comparison remains pending",
-    },
-    common::USBIP_JOURNAL_RESTRICTION,
-];
-static RETAINED_DUMMY: [TargetRestriction; 4] = [
-    USB_RESTRICTIONS[0],
-    USB_RESTRICTIONS[1],
-    crate::retained::DUMMY_RESTRICTION,
-    common::DUMMY_JOURNAL_RESTRICTION,
-];
-static USB_SURFACE: DualSenseSurface = DualSenseSurface {
-    common: gr_controller_contract::construction::ControllerSurfaceSpec {
-        target: RealizationTarget::LINUX_DUMMY_HCD_USB_HID,
-        validation_status: RealizationValidationStatus::ResearchBacked,
-        digital_controls: &DIGITAL,
-        axes: &AXES,
-        outputs: &OUTPUTS,
-        output_kinds: NATIVE_OUTPUT_KINDS,
-        restrictions: &RETAINED_DUMMY,
-        input_topology: &INPUT_TOPOLOGY_WITH_MOTION,
-    }
-    .build(),
-};
-static USBIP_SURFACE: DualSenseSurface = DualSenseSurface {
-    common: gr_controller_contract::construction::ControllerSurfaceSpec {
-        target: RealizationTarget::LINUX_USBIP_USB_AUDIO,
-        validation_status: RealizationValidationStatus::ResearchBacked,
-        digital_controls: &DIGITAL,
-        axes: &AXES,
-        outputs: &OUTPUTS,
-        output_kinds: NATIVE_OUTPUT_KINDS,
-        restrictions: &USBIP_RESTRICTIONS,
-        input_topology: &INPUT_TOPOLOGY_WITH_MOTION,
-    }
-    .build(),
-};
-
 const fn motion_targets() -> RealizationTargetSet {
     RealizationTargetSet::new(&[
         RealizationTarget::LINUX_UHID_USB,
@@ -997,19 +478,14 @@ impl TargetAwareControllerDriver for DualSenseDefinition {
         if selection.target == RealizationTarget::LINUX_UHID_BLUETOOTH {
             return Ok(ProviderFrame::HidInput {
                 report_id: Some(bluetooth::ENHANCED_ID),
-                bytes: bluetooth::enhanced_input(state).payload().to_vec(),
+                bytes: bluetooth::enhanced_payload(state),
             });
         }
         if selection.target == RealizationTarget::LINUX_DUMMY_HCD_USB_HID {
-            let ProviderFrame::HidInput {
-                report_id: Some(report_id),
-                mut bytes,
-            } = dualsense_hid_input_report(state)
-            else {
-                unreachable!("DualSense USB input report is numbered")
-            };
-            bytes.insert(0, report_id);
-            return Ok(ProviderFrame::DummyHcdInput(bytes));
+            let mut wire = vec![0; 64];
+            wire[0] = 1;
+            write_dualsense_common(state, &mut wire[1..]);
+            return Ok(ProviderFrame::DummyHcdInput(wire));
         }
         let mut events = Vec::new();
         for (code, pressed) in [304, 305, 308, 307].into_iter().zip(state.inputs.face) {
@@ -1094,7 +570,20 @@ impl TargetAwareControllerDriver for DualSenseDefinition {
 /// USB-format `DualSense` input report (report ID `0x01`). The byte layout is
 /// taken from the Linux HID `PlayStation` driver's USB report structure.
 fn dualsense_hid_input_report(state: &DualSenseSessionState) -> ProviderFrame {
-    let mut bytes = vec![0_u8; 63];
+    ProviderFrame::HidInput {
+        report_id: Some(0x01),
+        bytes: dualsense_input_payload(state),
+    }
+}
+
+fn dualsense_input_payload(state: &DualSenseSessionState) -> Vec<u8> {
+    let mut bytes = vec![0; 63];
+    write_dualsense_common(state, &mut bytes);
+    bytes
+}
+
+// Write the USB common prefix into zero-initialized caller storage.
+fn write_dualsense_prefix(state: &DualSenseSessionState, bytes: &mut [u8]) {
     bytes[0..6].copy_from_slice(&[
         state.inputs.left.0.raw(),
         state.inputs.left.1.raw(),
@@ -1115,6 +604,11 @@ fn dualsense_hid_input_report(state: &DualSenseSessionState) -> ProviderFrame {
     bytes[9] = u8::from(state.inputs.buttons[4])
         | (u8::from(state.inputs.buttons[5]) << 1)
         | (u8::from(state.inputs.buttons[8]) << 2);
+}
+
+// The caller supplies zero-initialized space for the 63-byte common state.
+fn write_dualsense_common(state: &DualSenseSessionState, bytes: &mut [u8]) {
+    write_dualsense_prefix(state, bytes);
     common::encode_motion(
         &mut bytes[15..27],
         state.inputs.motion.gyroscope,
@@ -1126,10 +620,6 @@ fn dualsense_hid_input_report(state: &DualSenseSessionState) -> ProviderFrame {
     // exposure disabled represents an externally powered, fully charged
     // controller; enabling it reports the caller-supplied 10% wire bucket.
     bytes[52] = dualsense_battery_status(state.status.battery);
-    ProviderFrame::HidInput {
-        report_id: Some(0x01),
-        bytes,
-    }
 }
 
 fn dualsense_battery_status(battery: BatteryState) -> u8 {
@@ -1293,370 +783,6 @@ pub enum DualSenseHidOutput {
     },
 }
 
-/// Source-derived 3-bit force levels per active trigger zone (1..=8).
-///
-/// The zone boundaries are inclusive indices in 0..=9, not physical travel.
-/// Claim: ds-l0-device-adaptive-trigger-mode-parameters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DualSenseTriggerZoneForces {
-    pub active_zones: u16,
-    pub start_zone: u8,
-    pub end_zone: u8,
-    pub strengths: [Option<u8>; 10],
-}
-
-/// Source-supported interpretation of one 11-byte `DualSense` effect block.
-///
-/// These are compatibility encoder parameters, not measured force/actuation.
-/// Unsupported mode bytes or noncanonical parameter layouts preserve all bytes.
-/// Claims: ds-l0-device-adaptive-trigger-mode-block,
-/// ds-l0-device-adaptive-trigger-mode-parameters,
-/// ds-l0-sdl-trigger-demo-modes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum DualSenseTriggerEffect {
-    Off,
-    Feedback {
-        zones: DualSenseTriggerZoneForces,
-    },
-    Weapon {
-        start_zone: u8,
-        end_zone: u8,
-        strength: u8,
-    },
-    Vibration {
-        zones: DualSenseTriggerZoneForces,
-        frequency_code: u8,
-    },
-    Unknown {
-        mode: u8,
-        raw: [u8; 11],
-    },
-}
-
-/// One trigger's effect bytes and whether this report actually updates it.
-/// `effect` is absent if the host did not set that side's validity bit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DualSenseTriggerEffectUpdate {
-    pub valid: bool,
-    pub raw: [u8; 11],
-    pub effect: Option<DualSenseTriggerEffect>,
-}
-
-/// Decode the source-pinned 0x05 / 0x21 / 0x25 / 0x26 effect layouts.
-///
-/// Force levels are 1..=8, zone indices 0..=9. Vibration frequency is
-/// an *unscaled native code*, not verified hertz. SDL demo modes 0x01/0x06
-/// intentionally remain Unknown (ds-l0-sdl-trigger-demo-modes).
-#[must_use]
-pub fn decode_dualsense_trigger_effect(raw: [u8; 11]) -> DualSenseTriggerEffect {
-    let unknown = || DualSenseTriggerEffect::Unknown { mode: raw[0], raw };
-    match raw[0] {
-        0x05 if raw[1..].iter().all(|byte| *byte == 0) => DualSenseTriggerEffect::Off,
-        0x25 => {
-            let zone_mask = u16::from_le_bytes([raw[1], raw[2]]);
-            if zone_mask & !0x03ff != 0
-                || zone_mask.count_ones() != 2
-                || raw[3] > 7
-                || raw[4..].iter().any(|byte| *byte != 0)
-            {
-                return unknown();
-            }
-            DualSenseTriggerEffect::Weapon {
-                start_zone: u8::try_from(zone_mask.trailing_zeros()).unwrap_or_default(),
-                end_zone: u8::try_from(zone_mask.ilog2()).unwrap_or_default(),
-                strength: raw[3] + 1,
-            }
-        }
-        0x21 | 0x26 => {
-            let zone_mask = u16::from_le_bytes([raw[1], raw[2]]);
-            let strength_bits = u32::from_le_bytes([raw[3], raw[4], raw[5], raw[6]]);
-            if zone_mask == 0
-                || zone_mask & !0x03ff != 0
-                || strength_bits >> 30 != 0
-                || raw[7] != 0
-                || raw[8] != 0
-                || raw[10] != 0
-                || (raw[0] == 0x21 && raw[9] != 0)
-            {
-                return unknown();
-            }
-            let mut strengths = [None; 10];
-            for (zone, strength) in strengths.iter_mut().enumerate() {
-                let encoded = ((strength_bits >> (zone * 3)) & 7) as u8;
-                if zone_mask & (1 << zone) != 0 {
-                    *strength = Some(encoded + 1);
-                } else if encoded != 0 {
-                    return unknown();
-                }
-            }
-            let zones = DualSenseTriggerZoneForces {
-                active_zones: zone_mask,
-                start_zone: u8::try_from(zone_mask.trailing_zeros()).unwrap_or_default(),
-                end_zone: u8::try_from(zone_mask.ilog2()).unwrap_or_default(),
-                strengths,
-            };
-            if raw[0] == 0x21 {
-                DualSenseTriggerEffect::Feedback { zones }
-            } else {
-                DualSenseTriggerEffect::Vibration {
-                    zones,
-                    frequency_code: raw[9],
-                }
-            }
-        }
-        _ => unknown(),
-    }
-}
-
-impl DualSenseHidOutput {
-    /// Return (right, left) trigger updates from a USB report; None for
-    /// unrecognized reports. Raw bytes are retained even when validity is
-    /// unset. Validity bits are 0x04 (right) and 0x08 (left) of flag0.
-    /// Claims: ds-l0-sdl-trigger-demo-modes, ds-l0-device-adaptive-trigger-mode-block.
-    #[must_use]
-    pub fn trigger_effects(
-        &self,
-    ) -> Option<(DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate)> {
-        let Self::UsbOutput {
-            valid_flag0,
-            right_trigger_effect,
-            left_trigger_effect,
-            ..
-        } = self
-        else {
-            return None;
-        };
-        Some(decode_trigger_updates(
-            *valid_flag0,
-            *right_trigger_effect,
-            *left_trigger_effect,
-        ))
-    }
-}
-
-fn decode_trigger_updates(
-    valid_flag0: u8,
-    right: [u8; 11],
-    left: [u8; 11],
-) -> (DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate) {
-    let update = |raw: [u8; 11], valid: bool| DualSenseTriggerEffectUpdate {
-        valid,
-        raw,
-        effect: valid.then(|| decode_dualsense_trigger_effect(raw)),
-    };
-    (
-        update(right, valid_flag0 & 0x04 != 0),
-        update(left, valid_flag0 & 0x08 != 0),
-    )
-}
-
-#[cfg(test)]
-mod dualsense_trigger_effect_tests {
-    use super::*;
-
-    // Source claims: ds-l0-device-adaptive-trigger-mode-block,
-    // ds-l0-device-adaptive-trigger-mode-parameters.
-    #[test]
-    fn off_reset_and_unpinned_sdl_demo_modes_keep_raw() {
-        let reset = [0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        assert_eq!(
-            decode_dualsense_trigger_effect(reset),
-            DualSenseTriggerEffect::Off
-        );
-        let mut nonzero_reset = reset;
-        nonzero_reset[10] = 1;
-        assert_eq!(
-            decode_dualsense_trigger_effect(nonzero_reset),
-            DualSenseTriggerEffect::Unknown {
-                mode: 0x05,
-                raw: nonzero_reset
-            }
-        );
-        // ds-l0-sdl-trigger-demo-modes: SDL sends 0x01 and 0x06, but
-        // the demonstration does not pin general parameter semantics.
-        for (mode, p1, p2, p3) in [(0x01, 0, 110, 0), (0x06, 15, 63, 128)] {
-            let mut raw = [0; 11];
-            raw[0..4].copy_from_slice(&[mode, p1, p2, p3]);
-            assert_eq!(
-                decode_dualsense_trigger_effect(raw),
-                DualSenseTriggerEffect::Unknown { mode, raw }
-            );
-        }
-        let mut unknown = [0; 11];
-        unknown[0] = 0xfe;
-        unknown[10] = 0xa5;
-        assert_eq!(
-            decode_dualsense_trigger_effect(unknown),
-            DualSenseTriggerEffect::Unknown {
-                mode: 0xfe,
-                raw: unknown
-            }
-        );
-    }
-
-    // ds-l0-device-adaptive-trigger-mode-parameters: 10 zone bits,
-    // two Weapon boundary positions and one-based force levels.
-    #[test]
-    fn weapon_minimum_maximum_and_invalid_masks() {
-        let mut lowest = [0; 11];
-        lowest[0..3].copy_from_slice(&[0x25, 0x03, 0]);
-        assert_eq!(
-            decode_dualsense_trigger_effect(lowest),
-            DualSenseTriggerEffect::Weapon {
-                start_zone: 0,
-                end_zone: 1,
-                strength: 1
-            }
-        );
-        let mut highest = [0; 11];
-        highest[0..4].copy_from_slice(&[0x25, 0, 0x03, 7]);
-        assert_eq!(
-            decode_dualsense_trigger_effect(highest),
-            DualSenseTriggerEffect::Weapon {
-                start_zone: 8,
-                end_zone: 9,
-                strength: 8
-            }
-        );
-        for (slot, value) in [(1, 0_u8), (2, 0x80), (3, 8), (10, 1)] {
-            let mut malformed = lowest;
-            malformed[slot] = value;
-            assert!(matches!(
-                decode_dualsense_trigger_effect(malformed),
-                DualSenseTriggerEffect::Unknown { raw, .. } if raw == malformed
-            ));
-        }
-    }
-
-    // ds-l0-device-adaptive-trigger-mode-parameters:
-    // LE16 active-zone mask; LE32 three bits per zone (1..=8 exposed).
-    #[test]
-    fn feedback_minimum_maximum_and_unpinned_parameters() {
-        let mut min = [0; 11];
-        min[0..3].copy_from_slice(&[0x21, 1, 0]);
-        let mut min_levels = [None; 10];
-        min_levels[0] = Some(1);
-        assert_eq!(
-            decode_dualsense_trigger_effect(min),
-            DualSenseTriggerEffect::Feedback {
-                zones: DualSenseTriggerZoneForces {
-                    active_zones: 1,
-                    start_zone: 0,
-                    end_zone: 0,
-                    strengths: min_levels
-                }
-            }
-        );
-        let mut max = [0; 11];
-        max[0..7].copy_from_slice(&[0x21, 0xff, 0x03, 0xff, 0xff, 0xff, 0x3f]);
-        assert_eq!(
-            decode_dualsense_trigger_effect(max),
-            DualSenseTriggerEffect::Feedback {
-                zones: DualSenseTriggerZoneForces {
-                    active_zones: 0x03ff,
-                    start_zone: 0,
-                    end_zone: 9,
-                    strengths: [Some(8); 10]
-                }
-            }
-        );
-        for (slot, value) in [(1, 0), (2, 0x80), (6, 0x80), (7, 1), (9, 1)] {
-            let mut malformed = min;
-            malformed[slot] = value;
-            assert!(matches!(
-                decode_dualsense_trigger_effect(malformed),
-                DualSenseTriggerEffect::Unknown { raw, .. } if raw == malformed
-            ));
-        }
-        let mut inactive_force = min;
-        inactive_force[3] = 0x08; // Only zone 0 is marked active.
-        assert!(matches!(
-            decode_dualsense_trigger_effect(inactive_force),
-            DualSenseTriggerEffect::Unknown { .. }
-        ));
-    }
-
-    // ds-l0-device-adaptive-trigger-mode-parameters:
-    // Frequency is a native code, not a verified Hz conversion.
-    #[test]
-    fn vibration_minimum_maximum_and_frequency_code() {
-        let mut min = [0; 11];
-        min[0..3].copy_from_slice(&[0x26, 1, 0]);
-        let mut levels = [None; 10];
-        levels[0] = Some(1);
-        assert_eq!(
-            decode_dualsense_trigger_effect(min),
-            DualSenseTriggerEffect::Vibration {
-                zones: DualSenseTriggerZoneForces {
-                    active_zones: 1,
-                    start_zone: 0,
-                    end_zone: 0,
-                    strengths: levels
-                },
-                frequency_code: 0
-            }
-        );
-        let mut max = [0; 11];
-        max[0..7].copy_from_slice(&[0x26, 0xff, 0x03, 0xff, 0xff, 0xff, 0x3f]);
-        max[9] = u8::MAX;
-        assert_eq!(
-            decode_dualsense_trigger_effect(max),
-            DualSenseTriggerEffect::Vibration {
-                zones: DualSenseTriggerZoneForces {
-                    active_zones: 0x03ff,
-                    start_zone: 0,
-                    end_zone: 9,
-                    strengths: [Some(8); 10]
-                },
-                frequency_code: u8::MAX
-            }
-        );
-    }
-
-    // ds-l0-sdl-trigger-demo-modes pins right=0x04 and left=0x08.
-    // A report without valid bits is not a command to turn effects off.
-    #[test]
-    fn usb_side_validity_and_native_byte_agreement() {
-        let mut right_raw = [0; 11];
-        right_raw[0..4].copy_from_slice(&[0x25, 0x03, 0, 7]);
-        let mut left_raw = [0; 11];
-        left_raw[0..3].copy_from_slice(&[0x21, 1, 0]);
-        for length in [47, 62] {
-            for flags in [0, 0x04, 0x08, 0x0c] {
-                let mut raw = vec![0; length];
-                raw[0] = flags;
-                raw[10..21].copy_from_slice(&right_raw);
-                raw[21..32].copy_from_slice(&left_raw);
-                let output = decode_dualsense_hid_output(Some(0x02), raw.clone());
-                let (right, left) = output.trigger_effects().expect("valid USB frame");
-                assert_eq!(right.raw, right_raw);
-                assert_eq!(left.raw, left_raw);
-                assert_eq!(right.valid, flags & 0x04 != 0);
-                assert_eq!(left.valid, flags & 0x08 != 0);
-                assert_eq!(
-                    right.effect,
-                    (flags & 0x04 != 0).then(|| decode_dualsense_trigger_effect(right_raw))
-                );
-                assert_eq!(
-                    left.effect,
-                    (flags & 0x08 != 0).then(|| decode_dualsense_trigger_effect(left_raw))
-                );
-                let DualSenseHidOutput::UsbOutput { raw: retained, .. } = output else {
-                    panic!("expected USB report");
-                };
-                assert_eq!(retained, raw);
-            }
-        }
-        assert!(
-            decode_dualsense_hid_output(Some(0x31), vec![0; 77])
-                .trigger_effects()
-                .is_none(),
-            "Bluetooth output is not parsed by this USB-only path"
-        );
-    }
-}
-
 pub(crate) fn decode_dualsense_hid_output(
     report_id: Option<u8>,
     raw: Vec<u8>,
@@ -1808,6 +934,11 @@ impl DualSenseController {
 
     /// Latest accepted host values and revision, retained after close.
     /// USB worker snapshots refresh during service and orderly close.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnavailableInRealization`] when the selected backend
+    /// retains no output state for this target.
     pub fn host_outputs(&self) -> Result<crate::retained::DualSenseOutputState, ControlError> {
         self.0.retained_outputs()
     }
@@ -1892,9 +1023,19 @@ impl DualSenseController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::UnsupportedControl`] when the update would press opposing
+    /// D-pad directions.
     pub fn set_digital(&mut self, update: DigitalControlUpdate) -> Result<(), ControlError> {
         self.0.apply_digital(update)
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::UnavailableInRealization`] when pressing
+    /// [`DualSenseControl::MicrophoneMute`] on a target without motion.
     pub fn set_native(
         &mut self,
         control: DualSenseControl,
@@ -1905,6 +1046,11 @@ impl DualSenseController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. The edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_left_stick(
         &mut self,
         x: DualSenseAxis,
@@ -1915,6 +1061,11 @@ impl DualSenseController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. The edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_right_stick(
         &mut self,
         x: DualSenseAxis,
@@ -1925,6 +1076,11 @@ impl DualSenseController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. The edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_triggers(
         &mut self,
         left: DualSenseTrigger,
@@ -1935,6 +1091,11 @@ impl DualSenseController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::ValueOutOfRange`] for a contact ID above 127 on any target
+    /// other than uinput.
     pub fn set_touch(
         &mut self,
         slot: TouchSlot,
@@ -1945,6 +1106,11 @@ impl DualSenseController {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::UnavailableInRealization`] when the selected target cannot
+    /// report motion.
     pub fn set_motion(&mut self, motion: MotionSample) -> Result<(), ControlError> {
         let target = self.0.selection().target;
         self.edit_inputs(|state| {
@@ -1954,6 +1120,11 @@ impl DualSenseController {
         })
     }
     /// Enable or hide the emulated battery without recreating the controller.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. Battery metadata cannot fail
+    /// validation because the accepted input state was already validated.
     pub fn set_battery_exposed(&mut self, exposed: bool) -> Result<(), ControlError> {
         self.0.update_state(|state| {
             state.status.battery.set_exposed(exposed);
@@ -1961,12 +1132,22 @@ impl DualSenseController {
         })
     }
     /// Update the emulated battery percentage without recreating the controller.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. Battery metadata cannot fail
+    /// validation because the accepted input state was already validated.
     pub fn set_battery_level(&mut self, level: BatteryLevel) -> Result<(), ControlError> {
         self.0.update_state(|state| {
             state.status.battery.set_level(level);
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnavailableInRealization`] for the lightbar, player
+    /// indicators, microphone LED, adaptive triggers and audio, which this API does
+    /// not expose, and for motion on a target without motion.
     pub fn feature_available(&self, feature: DualSenseFeature) -> Result<(), ControlError> {
         match feature {
             DualSenseFeature::Touch => Ok(()),
@@ -1984,6 +1165,10 @@ impl DualSenseController {
     }
     /// Release inputs as one accepted edit; call `commit()` to deliver it.
     /// Preserves identity, battery metadata and host outputs. Changed inputs advance clocks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close.
     pub fn neutralize(&mut self) -> Result<(), ControlError> {
         self.0.neutralize()
     }
@@ -2006,6 +1191,10 @@ impl DualSenseController {
             })?;
         self.0.commit()
     }
+    /// # Errors
+    ///
+    /// Returns [`CommitError::Closed`] after close or [`CommitError::Backend`] when
+    /// the driver cannot encode the state or the target rejects the frame.
     pub fn commit(&mut self) -> Result<(), CommitError> {
         self.0.commit()
     }
@@ -2013,6 +1202,10 @@ impl DualSenseController {
         self.0.close();
     }
     /// Compatibility alias for [`Self::service`]; this performs required protocol work.
+    ///
+    /// # Errors
+    ///
+    /// Forwards any [`ProviderError`] from [`service`](Self::service).
     pub fn poll_output(
         &mut self,
         callback: &mut dyn FnMut(DualSenseOutputEvent),
@@ -2028,6 +1221,12 @@ impl DualSenseController {
     /// Required curated HID/evdev replies are processed before optional output
     /// callbacks. Callbacks must return promptly to permit the next service cycle.
     /// See the crate-level scheduling contract. No thread or executor is started.
+    ///
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from protocol drain, including
+    /// [`ProviderError::Closed`] for a closed worker backend and
+    /// [`ProviderError::Read`] when the transport cannot be read.
     pub fn service(
         &mut self,
         callback: &mut dyn FnMut(DualSenseOutputEvent),
@@ -2074,6 +1273,12 @@ impl DualSenseController {
             })
         })
     }
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from reply submission, including
+    /// [`ProviderError::Closed`] after close, [`ProviderError::Unsupported`] when no
+    /// matching HID GET request is pending, and [`ProviderError::Write`] on transport
+    /// failure.
     pub fn reply_get_report(
         &mut self,
         request_id: u32,
@@ -2088,6 +1293,12 @@ impl DualSenseController {
             })
         })
     }
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from reply submission, including
+    /// [`ProviderError::Closed`] after close, [`ProviderError::Unsupported`] when no
+    /// matching HID SET request is pending, and [`ProviderError::Write`] on transport
+    /// failure.
     pub fn reply_set_report(&mut self, request_id: u32, status: i16) -> Result<(), ProviderError> {
         self.0
             .with_sink(|sink| sink.reply(ProviderFrame::HidSetReportReply { request_id, status }))
@@ -2252,6 +1463,12 @@ impl Default for DualSenseDeviceData {
 }
 impl DualSenseDeviceData {
     /// Atomically validate the two numbered USB feature reports.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`std::io::Error`] of kind `InvalidData` when either report has
+    /// the wrong ID or length, or when the calibration report has a zero motion
+    /// denominator. No partial data is returned.
     pub fn from_feature_reports(calibration: &[u8], firmware: &[u8]) -> std::io::Result<Self> {
         Self::default()
             .with_feature_report(0x05, calibration)?
@@ -2261,38 +1478,47 @@ impl DualSenseDeviceData {
     ///
     /// Address-bearing pairing reports are never accepted here, even if they
     /// contain a locally valid identity: identity belongs in `DualSenseIdentity`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`std::io::Error`] of kind `InvalidData` for an unsupported
+    /// report ID, a wrong length or leading ID byte, or a calibration report with a
+    /// zero motion denominator.
     pub fn with_feature_report(mut self, id: u8, bytes: &[u8]) -> std::io::Result<Self> {
-        match id {
-            0x05 => {
-                let data = crate::sony_device_data::validate::<41>(id, bytes, 0x05)?;
-                crate::sony_device_data::validate_motion(&data)?;
-                self.calibration = data;
-            }
-            0x20 => self.firmware = crate::sony_device_data::validate::<64>(id, bytes, 0x20)?,
-            _ => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "unsupported DualSense device-data feature report",
-                ));
-            }
-        }
+        crate::sony_device_data::update_feature_pair(
+            &mut self.calibration,
+            &mut self.firmware,
+            id,
+            bytes,
+            "unsupported DualSense device-data feature report",
+        )?;
         Ok(self)
     }
     /// Return an exact, numbered validated feature report, excluding pairing.
     #[must_use]
     pub fn feature_report(&self, id: u8) -> Option<&[u8]> {
-        match id {
-            0x05 => Some(&self.calibration),
-            0x20 => Some(&self.firmware),
-            _ => None,
-        }
+        crate::sony_device_data::feature_from_pair(&self.calibration, &self.firmware, id)
     }
     /// Import validated reports from a caller-selected UTF-8 file, never a repo fixture.
+    ///
+    /// # Errors
+    ///
+    /// Returns any [`std::io::Error`] from reading the file, or one of kind
+    /// `InvalidData` when the file is too large, has an unsupported version line,
+    /// missing, malformed, reordered or extra rows, or reports that fail
+    /// validation.
     pub fn load_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
-        let (cal, fw) = crate::sony_device_data::load(path, 0x05, 0x20, 41, 64)?;
-        Self::from_feature_reports(&cal, &fw)
+        let (calibration, firmware) = crate::sony_device_data::load_feature_pair(path, 0x05, 0x20)?;
+        Ok(Self {
+            calibration,
+            firmware,
+        })
     }
     /// Save only calibration and firmware; pairing identity is excluded.
+    ///
+    /// # Errors
+    ///
+    /// Returns any [`std::io::Error`] from writing the file.
     pub fn save_file(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
         crate::sony_device_data::save(path, &self.calibration, &self.firmware)
     }
@@ -2308,6 +1534,10 @@ impl DualSenseDeviceData {
 pub struct DualSenseIdentity([u8; 6]);
 impl DualSenseIdentity {
     /// Generate identity from OS entropy. No provider is opened.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Open`] when OS entropy cannot be read.
     pub fn generate() -> Result<Self, ProviderError> {
         common::creation_identity().map(Self)
     }
@@ -2329,6 +1559,11 @@ impl DualSenseIdentity {
         )
     }
     /// Restore pairing-feature bytes with locally administered unicast flags.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Open`] unless the bytes form a locally
+    /// administered unicast address.
     pub fn from_bytes(bytes: [u8; 6]) -> Result<Self, ProviderError> {
         common::validate_address(bytes, "DualSense").map(Self)
     }
@@ -2337,11 +1572,7 @@ impl DualSenseIdentity {
         self.0
     }
     fn unique_id(self) -> String {
-        let bytes = self.0;
-        format!(
-            "virtualgamepad-dualsense-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]
-        )
+        crate::sony_device_data::format_sony_unique_id("dualsense", self.0)
     }
 }
 
@@ -2398,6 +1629,14 @@ impl DualSenseOptions {
 }
 
 /// Create an exact realization with fresh session state.
+///
+/// # Errors
+///
+/// Returns [`ProviderError::Unsupported`] for an unknown target, a realization
+/// the manifest cannot prepare, or a restored identity on a target other than
+/// USB- or Bluetooth-bus UHID; [`ProviderError::Preflight`] with
+/// `UnsupportedPlatform` for UHID off Linux; and [`ProviderError::Open`] from
+/// identity generation, session creation or the initial input report.
 pub fn create_dualsense(
     options: CreationOptions,
     family: DualSenseOptions,
@@ -2600,8 +1839,10 @@ impl crate::common::session_tests::ControllerFixture for DualSenseController {
 
 #[cfg(test)]
 mod tests {
+    use super::surface::{EVDEV_OUTPUT_KINDS, INPUT_TOPOLOGY};
     use super::*;
     use crate::common::session_tests::{ControllerFixture as _, InputFixture as _};
+    use gr_controller_contract::RealizationValidationStatus;
 
     #[test]
     fn bluetooth_typed_output_reaches_service_callback() {
@@ -2902,24 +2143,7 @@ mod tests {
             controller.service(&mut |_| {}).unwrap();
             controller.commit().unwrap();
             if target == RealizationTarget::LINUX_UINPUT {
-                for dirty in [false, true] {
-                    if dirty {
-                        controller
-                            .set_digital(DigitalControlUpdate::FaceButton {
-                                button: FaceButton::South,
-                                pressed: true,
-                            })
-                            .unwrap();
-                    }
-                    let before = controller.test_state().clone();
-                    let sent = io.lock().unwrap().sent.len();
-                    assert!(controller.refresh_motion().is_err());
-                    assert_eq!(controller.test_state(), &before);
-                    assert_eq!(controller.is_dirty(), dirty);
-                    assert_eq!(io.lock().unwrap().sent.len(), sent);
-                }
-                controller.close();
-                controller.close();
+                common::session_tests::check_sony_motion_refresh_rejected!(controller, io);
                 continue;
             }
             controller
@@ -2965,54 +2189,17 @@ mod tests {
 
     #[test]
     fn native_input_edits_are_transactional_and_unchanged_edits_stay_clean() {
-        use common::session_tests::{check_input_transactions, snapshot_session};
-        for target in [
-            RealizationTarget::LINUX_UINPUT,
-            RealizationTarget::LINUX_UHID_USB,
-            RealizationTarget::LINUX_DUMMY_HCD_USB_HID,
-        ] {
-            let (session, io) = snapshot_session(DualSenseDefinition::default(), target, [true; 3]);
-            let mut controller = DualSenseController(session, DualSenseDeviceData::default());
-            controller.service(&mut |_| {}).unwrap();
-            controller
-                .edit_inputs(|state| {
-                    for (direction, pressed) in [
-                        (gr_controller_contract::DpadDirection::Up, true),
-                        (gr_controller_contract::DpadDirection::Down, true),
-                        (gr_controller_contract::DpadDirection::Up, false),
-                    ] {
-                        state.set_digital(DigitalControlUpdate::Dpad { direction, pressed });
-                    }
-                    Ok(())
-                })
-                .unwrap();
-            assert!(
-                controller
-                    .test_state()
-                    .inputs
-                    .dpad_pressed(gr_controller_contract::DpadDirection::Down)
-            );
-            controller.neutralize().unwrap();
-            check_input_transactions!(
-                controller,
-                |state: &mut DualSenseInputs| {
-                    state.set_native(DualSenseControl::Cross, true);
-                    state.set_digital(DigitalControlUpdate::Dpad {
-                        direction: gr_controller_contract::DpadDirection::Up,
-                        pressed: true,
-                    });
-                    Ok(())
-                },
-                |state: &mut DualSenseInputs| {
-                    state.set_digital(DigitalControlUpdate::Dpad {
-                        direction: gr_controller_contract::DpadDirection::Down,
-                        pressed: true,
-                    });
-                    Ok(())
-                },
-                io.lock().unwrap().sent.len()
-            );
-        }
+        common::session_tests::exercise_sony_transaction!(
+            [
+                RealizationTarget::LINUX_UINPUT,
+                RealizationTarget::LINUX_UHID_USB,
+                RealizationTarget::LINUX_DUMMY_HCD_USB_HID,
+            ],
+            DualSenseDefinition::default(),
+            |session| DualSenseController(session, DualSenseDeviceData::default()),
+            DualSenseInputs,
+            DualSenseControl::Cross
+        );
     }
 
     fn check_motion_edit_paths(
@@ -3020,50 +2207,18 @@ mod tests {
         is_uinput: bool,
         unavailable: ControlError,
     ) {
-        use common::session_tests::assert_input_rejected;
         let motion = MotionSample {
             accelerometer: [10, 20, 30],
             gyroscope: [40, 50, 60],
         };
-        let mut candidate = controller.test_state().clone();
-        candidate.inputs.set_motion(motion);
-        if is_uinput {
-            assert_input_rejected!(
-                controller,
-                candidate,
-                controller.set_motion(motion),
-                unavailable.clone()
-            );
-            assert_eq!(
-                controller.set_motion(controller.test_state().inputs.motion()),
-                Err(unavailable)
-            );
-            controller
-                .set_inputs(controller.test_state().clone().test_into_inputs())
-                .unwrap();
-        } else {
-            let timestamp = controller.test_state().status.sensor_timestamp;
-            let sequence = controller.test_state().status.input_sequence;
-            controller.set_motion(motion).unwrap();
-            let changed = controller.test_state().clone();
-            assert_eq!(
-                changed.status.sensor_timestamp,
-                timestamp.wrapping_add(12_000)
-            );
-            assert_eq!(changed.status.input_sequence, sequence.wrapping_add(1));
-            controller.set_motion(motion).unwrap();
-            controller.set_inputs(candidate.test_into_inputs()).unwrap();
-            assert_eq!(controller.test_state(), &changed);
-            controller.neutralize().unwrap();
-            assert_eq!(
-                controller.test_state().status.sensor_timestamp,
-                timestamp.wrapping_add(24_000)
-            );
-            assert_eq!(
-                controller.test_state().status.input_sequence,
-                sequence.wrapping_add(2)
-            );
-        }
+        common::session_tests::check_sony_motion_edit_paths!(
+            controller,
+            is_uinput,
+            unavailable,
+            motion,
+            12_000,
+            input_sequence
+        );
     }
 
     #[test]

@@ -1,5 +1,4 @@
 //! Controller-neutral multi-component provider ownership.
-#![allow(clippy::missing_errors_doc)]
 
 use gr_realization_api::{
     NativeProviderFactory, NativeProviderSession, ProviderDiagnostics, ProviderError,
@@ -155,6 +154,13 @@ pub struct CompoundSession {
 impl CompoundSession {
     /// Prepare exact component labels before any I/O, then preflight/open atomically
     /// at the logical level. Separate kernel nodes are not externally atomic.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CompoundOpenError::UnsupportedAssociation`] for a `DummyHcd`
+    /// component, then any error from [`open`](Self::open):
+    /// [`CompoundOpenError::InvalidComponentOrder`],
+    /// [`CompoundOpenError::Preflight`] or [`CompoundOpenError::Open`].
     pub fn open_associated(
         identity: CompoundIdentity,
         mut opens: Vec<ComponentOpen>,
@@ -187,6 +193,13 @@ impl CompoundSession {
     /// labels. This permits a reviewed controller-specific lab namespace without
     /// losing exact component selection or logical creation metadata. All labels
     /// must be present and distinct before any provider is opened.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CompoundOpenError::UnsupportedAssociation`] when a component is not
+    /// evdev, has no physical path, has an empty path, or reuses a path. Otherwise
+    /// returns any error from [`open`](Self::open), including
+    /// [`CompoundOpenError::Preflight`] and [`CompoundOpenError::Open`].
     pub fn open_associated_prepared_evdev(
         identity: CompoundIdentity,
         opens: Vec<ComponentOpen>,
@@ -220,6 +233,13 @@ impl CompoundSession {
     }
 
     /// Preflight and open all components, rolling back partial opens.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CompoundOpenError::InvalidComponentOrder`] for duplicate component
+    /// IDs, [`CompoundOpenError::Preflight`] when a factory rejects its request, and
+    /// [`CompoundOpenError::Open`] when a provider open fails; the latter carries any
+    /// rollback close failures.
     pub fn open(mut opens: Vec<ComponentOpen>) -> Result<Self, CompoundOpenError> {
         opens.sort_by_key(|open| open.id);
         for pair in opens.windows(2) {
@@ -264,6 +284,14 @@ impl CompoundSession {
     }
 
     /// Send a complete frame set in deterministic component order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CompoundSessionError::Closed`] after close and
+    /// [`CompoundSessionError::InvalidFrameSet`] unless `frames` matches every
+    /// component exactly once in ascending component order. A provider failure
+    /// returns [`CompoundSessionError::Provider`] and, except for
+    /// [`ProviderError::WouldBlock`], closes the whole compound.
     pub fn send(&mut self, frames: &[ComponentFrame]) -> Result<(), CompoundSessionError> {
         if self.closed {
             return Err(CompoundSessionError::Closed);
@@ -296,6 +324,15 @@ impl CompoundSession {
     /// Request IDs are scoped to a component. The caller owns request validation,
     /// bounded retry and deadline policy. This method preserves provider
     /// errors and never resends input snapshots or retries implicitly.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CompoundSessionError::Closed`] after close,
+    /// [`CompoundSessionError::InvalidReply`] for a frame that is not a HID GET/SET
+    /// or force-feedback completion, [`CompoundSessionError::UnknownComponent`] for
+    /// an ID outside this compound, and [`CompoundSessionError::Provider`] for a
+    /// provider failure (which closes the compound unless it is
+    /// [`ProviderError::WouldBlock`]).
     pub fn reply(
         &mut self,
         id: ComponentId,
@@ -328,6 +365,13 @@ impl CompoundSession {
     ///
     /// Records already delivered remain visible if a later read fails. The caller
     /// must complete or cancel requests under its protocol lifecycle policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CompoundSessionError::Closed`] after close, or
+    /// [`CompoundSessionError::Provider`] when a component read fails;
+    /// [`ProviderError::WouldBlock`] is treated as an empty drain. A real failure
+    /// closes the whole compound.
     pub fn drain_reverse(
         &mut self,
         callback: &mut dyn FnMut(ComponentId, RawReverseEvent),

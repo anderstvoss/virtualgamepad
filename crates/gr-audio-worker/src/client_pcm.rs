@@ -90,6 +90,19 @@ pub struct SampleStreams {
     pump: Option<JoinHandle<PumpExit>>,
 }
 impl SampleStreams {
+    /// Create the client sample queues and start the PCM pump thread for `profile`
+    /// and `generation`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::Other`] when
+    /// [`gr_curated_controllers::audio::for_controller`] rejects `profile` as
+    /// [`AudioError::Unsupported`] (unknown or non-audio family),
+    /// [`io::ErrorKind::InvalidData`] from [`Format::new`] when `generation` is zero
+    /// or the family has no compiled USB profile or broker tag, and the
+    /// [`io::Error`] from configuring
+    /// either non-blocking PCM endpoint or spawning the pump thread. The fixed
+    /// 4096/1024-frame queues cannot fail capacity validation.
     pub fn new(
         profile: ControllerId,
         generation: u64,
@@ -160,10 +173,24 @@ impl SampleStreams {
         })
     }
 
+    /// Read complete playback frames from the local client queue.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AudioError::Closed`] after the playback queue is closed and
+    /// [`AudioError::InvalidSampleBuffer`] when `dest.len()` is not a whole number
+    /// of interleaved frames.
     pub fn read_playback(&mut self, dest: &mut [i16]) -> Result<PcmRead, AudioError> {
         self.playback.read(dest)
     }
     /// Returns complete frames accepted, never silently consumes an unaccepted suffix.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AudioError::Closed`] after the microphone queue is closed,
+    /// [`AudioError::InvalidSampleBuffer`] when `samples.len()` is not a whole
+    /// number of frames, and [`AudioError::InvalidRequirement`] if the queue's
+    /// frame clock overflows.
     pub fn write_microphone(&mut self, samples: &[i16]) -> Result<usize, AudioError> {
         let accepted = self.microphone.push(samples)?;
         if let (true, Some(pump)) = (accepted != 0, &self.pump) {
@@ -171,6 +198,12 @@ impl SampleStreams {
         }
         Ok(accepted)
     }
+    /// Discard queued playback frames at the next queue read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AudioError::Closed`] after the playback queue is closed and
+    /// [`AudioError::InvalidRequirement`] if its generation counter is exhausted.
     pub fn flush_playback(&mut self) -> Result<(), AudioError> {
         self.playback.flush()
     }
@@ -194,6 +227,12 @@ impl SampleStreams {
         self.timing.scheduling.get().copied().flatten()
     }
 
+    /// Discard queued microphone frames at the next queue read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AudioError::Closed`] after the microphone queue is closed and
+    /// [`AudioError::InvalidRequirement`] if its generation counter is exhausted.
     pub fn flush_microphone(&mut self) -> Result<(), AudioError> {
         self.microphone.flush()
     }
@@ -222,6 +261,18 @@ impl SampleStreams {
     pub fn is_closed(&self) -> bool {
         self.stop.load(Ordering::Acquire) || self.pump.as_ref().is_none_or(JoinHandle::is_finished)
     }
+    /// Close the client pump and wait for the worker shutdown acknowledgement.
+    ///
+    /// # Errors
+    ///
+    /// Passes through the pump thread's [`io::Error`]: [`io::ErrorKind::BrokenPipe`],
+    /// [`io::ErrorKind::TimedOut`], [`io::ErrorKind::InvalidData`],
+    /// [`io::ErrorKind::UnexpectedEof`], [`io::ErrorKind::WriteZero`] are reported
+    /// by the PCM channels, socket I/O errors pass through, and
+    /// [`io::ErrorKind::Other`] covers a panicked pump thread, mapped
+    /// [`AudioError::Closed`] or [`AudioError::InvalidRequirement`] queue failures
+    /// and partial microphone packet acceptance. The no-op worker closure cannot
+    /// add an error.
     pub fn close(&mut self) -> io::Result<()> {
         self.close_with(|| Ok(()))
     }
@@ -229,6 +280,17 @@ impl SampleStreams {
     /// the PCM channels. The callback runs once, after the pump has joined, even
     /// if the pump failed. Both initiating and acknowledgement errors survive.
     /// This prevents a normal controller close from appearing as worker IPC loss.
+    ///
+    /// # Errors
+    ///
+    /// Returns the pump thread's [`io::Error`] when it failed or panicked
+    /// ([`io::ErrorKind::Other`] for a join panic and internal queue/partial-packet
+    /// failures, or the PCM channel kinds [`io::ErrorKind::BrokenPipe`],
+    /// [`io::ErrorKind::TimedOut`], [`io::ErrorKind::InvalidData`],
+    /// [`io::ErrorKind::UnexpectedEof`], [`io::ErrorKind::WriteZero`] or socket
+    /// I/O), or passes through `close_worker`'s [`io::Error`]. If both fail, both
+    /// causes are combined into one [`io::ErrorKind::Other`] error; an already
+    /// closed stream returns `Ok(())` without invoking `close_worker`.
     pub fn close_with(&mut self, close_worker: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
         let Some(pump) = self.pump.take() else {
             return Ok(());

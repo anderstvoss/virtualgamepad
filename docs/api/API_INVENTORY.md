@@ -1,7 +1,8 @@
 # Working root API inventory
 
 Baseline: final VG-1b a–d API through #390 (`a0398b7`); step e reconciles consumers and docs.
-Generated from Linux all-feature rustdoc. Supporting crates and
+Originally generated from Linux all-feature rustdoc; reconciled against the
+checked-in all-feature API snapshot and current public re-exports. Supporting crates and
 `experimental` are outside the alpha application compatibility promise.
 This inventory records final input/status names; no new compatibility freeze is declared.
 Ordinary-root declarations are available with every feature set on all
@@ -29,6 +30,8 @@ the change/remove migration is in [migration notes](../ALPHA_API_MIGRATION.md).
 
 Concrete and auto trait implementations follow each declaration. Compiler
 blanket implementations and inherited trait method bodies are omitted.
+Compiler-internal traits retained from earlier rustdoc output are informational;
+new sections list the application traits recorded in the reviewed snapshot.
 This rustdoc inventory is an audit aid, not a complete semver checker.
 
 ## Exact current public declarations
@@ -826,6 +829,7 @@ Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
 
 ```rust
 #[non_exhaustive]pub enum HostForceFeedbackCommand { Upload { effect: RumbleEffect, }, Play { effect: RumbleEffect, repetitions: u32, }, Stop { effect: RumbleEffect, }, Erase { effect_id: u32, }, }
+pub fn playback_event(&self) -> Option<ForceFeedbackEvent>
 ```
 
 Trait implementations:
@@ -903,7 +907,7 @@ impl UnwindSafe for Lifecycle
 Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
 
 ```rust
-#[non_exhaustive]pub enum HostHidPartialRejection { SwitchSubcommand { subcommand: u8, error: ReplyError, }, WiiSpeakerDataUnsupported, WiiMemoryWrite { result: u8, }, WiiMemoryRead { result: Option<u8>, }, }
+#[non_exhaustive]pub enum HostHidPartialRejection { SwitchSubcommand { subcommand: u8, error: ReplyError, }, WiiSpeakerDataInvalid, WiiMemoryWrite { result: u8, }, WiiMemoryRead { result: Option<u8>, }, }
 ```
 
 Trait implementations:
@@ -1032,7 +1036,7 @@ impl<C> UnwindSafe for HostOutputCommand<C>where C: UnwindSafe,
 Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
 
 ```rust
-#[non_exhaustive]pub enum HostOutputDiagnostic { HidLifecycle(Lifecycle), HidRejected { submission: HostHidSubmission, report_type: ReportType, report_id: Option<u8>, wire_len: usize, report: Option<HostHidReport>, error: ReplyError, }, HidPartRejected { report: HostHidReport, rejection: HostHidPartialRejection, }, ForceFeedbackRejected(ForceFeedbackEvent), ForceFeedbackInvalidPlayback { effect_id: u16, value: i32, }, }
+#[non_exhaustive]pub enum HostOutputDiagnostic { HidLifecycle(Lifecycle), HidRejected { submission: HostHidSubmission, report_type: ReportType, report_id: Option<u8>, wire_len: usize, report: Option<HostHidReport>, error: ReplyError, }, HidPartRejected { report: HostHidReport, rejection: HostHidPartialRejection, }, SteamPadStreamRejected { report: HostHidReport, }, ForceFeedbackRejected(ForceFeedbackEvent), ForceFeedbackInvalidPlayback { effect_id: u16, value: i32, }, }
 ```
 
 Trait implementations:
@@ -1365,7 +1369,7 @@ impl UnwindSafe for SteamController2026Button
 Owner/source: `../src/gr_curated_controllers/steam_controller_2026/codec.rs.html`
 
 ```rust
-#[non_exhaustive]pub enum SteamController2026Haptic { Stream(Box<SteamController2026StreamPacket>), Rumble { kind: u8, intensity: u16, left_speed: u16, left_gain: u8, right_speed: u16, right_gain: u8, }, Pulse { side: u8, on_us: u16, off_us: u16, count: u16, }, Command { side: u8, command: u8, gain_db: i8, }, Lfo { side: u8, gain_db: i8, frequency: u16, duration_ms: u16, lfo_frequency: u16, depth: u8, }, Sweep { side: u8, gain_db: i8, duration_ms: u16, start: u16, end: u16, }, Script { side: u8, script: u8, gain_db: i8, }, }
+#[non_exhaustive]pub enum SteamController2026Haptic { Rumble { kind: u8, intensity: u16, left_speed: u16, left_gain: u8, right_speed: u16, right_gain: u8, }, Pulse { side: u8, on_us: u16, off_us: u16, count: u16, }, Command { side: u8, command: u8, gain_db: i8, }, Lfo { side: u8, gain_db: i8, frequency: u16, duration_ms: u16, lfo_frequency: u16, depth: u8, }, Sweep { side: u8, gain_db: i8, duration_ms: u16, start: u16, end: u16, }, Script { side: u8, script: u8, gain_db: i8, }, }
 ```
 
 Trait implementations:
@@ -1515,12 +1519,38 @@ impl UnsafeUnpin for SwitchProControl
 impl UnwindSafe for SwitchProControl
 ```
 
+### `SteamController2026HostCommand`
+
+Owner/source: `../src/gr_curated_controllers/steam_controller_2026/streaming.rs.html`
+
+```rust
+#[non_exhaustive]pub enum SteamController2026HostCommand { Configure { operation: u8, group: u8, mode: u8, }, Mono { target: u8, pcm: SteamController2026Pcm, }, Stereo { left: SteamController2026Pcm, right: SteamController2026Pcm, }, MidiLfo { side: u8, gain_db: i8, frequency: u16, duration_ms: u16, lfo_frequency: u16, depth: u8, }, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for SteamController2026HostCommand
+impl Debug for SteamController2026HostCommand
+impl PartialEq for SteamController2026HostCommand
+impl Eq for SteamController2026HostCommand
+impl StructuralPartialEq for SteamController2026HostCommand
+impl Freeze for SteamController2026HostCommand
+impl RefUnwindSafe for SteamController2026HostCommand
+impl Send for SteamController2026HostCommand
+impl Sync for SteamController2026HostCommand
+impl Unpin for SteamController2026HostCommand
+impl UnsafeUnpin for SteamController2026HostCommand
+impl UnwindSafe for SteamController2026HostCommand
+```
+
 ### `SwitchProHostCommand`
 
 Owner/source: `../src/gr_curated_controllers/switch_pro.rs.html`
 
 ```rust
 #[non_exhaustive]pub enum SwitchProHostCommand { UsbHandshake { command: u8, }, Rumble(SwitchProRumble), Subcommand { rumble: SwitchProRumble, operation: SwitchProHostSubcommand, }, }
+pub fn rumble(&self) -> Option<SwitchProRumble>
 ```
 
 Trait implementations:
@@ -1755,7 +1785,7 @@ impl UnwindSafe for WiiRemoteButton
 Owner/source: `../src/gr_curated_controllers/wii_remote.rs.html`
 
 ```rust
-#[non_exhaustive]pub enum WiiRemoteHostOperation { Rumble, PlayerLeds { leds: [bool; 4], }, ReportMode { mode: u8, continuous: bool, }, Infrared { channel: u8, enabled: bool, }, SpeakerEnable { enabled: bool, }, SpeakerMute { muted: bool, }, RequestStatus, MemoryWrite { space: u8, slave: u8, address: u16, length: u8, }, MemoryRead { space: u8, slave: u8, address: u16, length: u16, }, }
+#[non_exhaustive]pub enum WiiRemoteHostOperation { Rumble, PlayerLeds { leds: [bool; 4], }, ReportMode { mode: u8, continuous: bool, }, Infrared { channel: u8, enabled: bool, }, SpeakerEnable { enabled: bool, }, SpeakerMute { muted: bool, }, SpeakerConfiguration { configuration: WiiSpeakerConfiguration, }, SpeakerData { configuration: WiiSpeakerConfiguration, disposition: WiiSpeakerDataDisposition, enabled: bool, muted: bool, length: u8, samples: [i16; 40], sample_count: u8, }, RequestStatus, MemoryWrite { space: u8, slave: u8, address: u16, length: u8, }, MemoryRead { space: u8, slave: u8, address: u16, length: u16, }, }
 ```
 
 Trait implementations:
@@ -1854,6 +1884,52 @@ impl Sync for WiiResourceDisposition
 impl Unpin for WiiResourceDisposition
 impl UnsafeUnpin for WiiResourceDisposition
 impl UnwindSafe for WiiResourceDisposition
+```
+
+### `WiiSpeakerDataDisposition`
+
+Owner/source: `../src/gr_curated_controllers/wii_remote/codec/speaker_decode.rs.html`
+
+```rust
+pub enum WiiSpeakerDataDisposition { Decoded, DecodedWhileDisabled, Muted, Empty, Oversized, Unconfigured, UnknownFormat, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for WiiSpeakerDataDisposition
+impl Debug for WiiSpeakerDataDisposition
+impl PartialEq for WiiSpeakerDataDisposition
+impl Copy for WiiSpeakerDataDisposition
+impl Eq for WiiSpeakerDataDisposition
+impl RefUnwindSafe for WiiSpeakerDataDisposition
+impl Send for WiiSpeakerDataDisposition
+impl Sync for WiiSpeakerDataDisposition
+impl Unpin for WiiSpeakerDataDisposition
+impl UnwindSafe for WiiSpeakerDataDisposition
+```
+
+### `WiiSpeakerFormat`
+
+Owner/source: `../src/gr_curated_controllers/wii_remote/codec/speaker_decode.rs.html`
+
+```rust
+pub enum WiiSpeakerFormat { YamahaAdpcm, SignedPcm8, Unknown(u8), }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for WiiSpeakerFormat
+impl Debug for WiiSpeakerFormat
+impl PartialEq for WiiSpeakerFormat
+impl Copy for WiiSpeakerFormat
+impl Eq for WiiSpeakerFormat
+impl RefUnwindSafe for WiiSpeakerFormat
+impl Send for WiiSpeakerFormat
+impl Sync for WiiSpeakerFormat
+impl Unpin for WiiSpeakerFormat
+impl UnwindSafe for WiiSpeakerFormat
 ```
 
 ### `Xbox360Control`
@@ -2809,6 +2885,7 @@ Owner/source: `../src/gr_curated_controllers/dualsense.rs.html`
 
 ```rust
 #[non_exhaustive]pub struct DualSenseHostCommand {Show 19 fields pub valid_flag0: u8, pub valid_flag1: u8, pub valid_flag2: u8, pub right_motor: Option<u8>, pub left_motor: Option<u8>, pub right_trigger_effect: [u8; 11], pub left_trigger_effect: [u8; 11], pub mute_button_led: Option<DualSenseMuteLed>, pub microphone_muted: Option<bool>, pub audio_path: Option<DualSenseAudioPath>, pub speaker_volume: Option<u8>, pub microphone_volume: Option<u8>, pub speaker_preamp: Option<u8>, pub led_brightness: u8, pub lightbar_setup: Option<u8>, pub release_leds: Option<bool>, pub player_leds: Option<u8>, pub player_led_instant: Option<bool>, pub lightbar_rgb: Option<[u8; 3]>, }
+pub fn trigger_effects( &self, ) -> (DualSenseTriggerEffectUpdate, DualSenseTriggerEffectUpdate)
 ```
 
 Trait implementations:
@@ -3615,6 +3692,7 @@ Owner/source: `../src/gr_curated_controllers/host_output.rs.html`
 ```rust
 pub struct HostHidReport { pub submission: HostHidSubmission, pub report_type: ReportType, pub report_id: Option<u8>, /* private fields */ }
 pub fn wire(&self) -> &[u8] ⓘ
+pub fn decode_payload<T>( &self, decoder: fn(Option<u8>, &[u8]) -> Option<T>, ) -> Option<T>
 ```
 
 Trait implementations:
@@ -4174,6 +4252,8 @@ pub fn inputs(&self) -> &SteamController2026Inputs
 pub fn status(&self) -> SteamController2026Status
 pub fn edit_inputs( &mut self, edit: impl FnOnce(&mut SteamController2026Inputs) -> Result<(), ControlError>, ) -> Result<(), ControlError>
 pub fn host_outputs(&self) -> Result<SteamController2026Outputs, ControlError>
+pub fn host_output_cursor( &self, ) -> Result<HostOutputCursor, HostOutputReadError>
+pub fn read_host_output( &self, cursor: HostOutputCursor, max_batch: usize, ) -> Result<HostOutputRead<SteamController2026HostCommand>, HostOutputReadError>
 pub fn surface(&self) -> &'static ControllerSurface
 pub fn wants_write(&self) -> bool
 pub fn next_service_in(&self) -> Option<Duration>
@@ -4322,6 +4402,32 @@ impl UnsafeUnpin for SteamController2026Outputs
 impl UnwindSafe for SteamController2026Outputs
 ```
 
+### `SteamController2026Pcm`
+
+Owner/source: `../src/gr_curated_controllers/steam_controller_2026/streaming.rs.html`
+
+```rust
+pub struct SteamController2026Pcm { /* private fields */ }
+pub fn samples(&self) -> &[i16]
+```
+
+Trait implementations:
+
+```rust
+impl Clone for SteamController2026Pcm
+impl Debug for SteamController2026Pcm
+impl PartialEq for SteamController2026Pcm
+impl Eq for SteamController2026Pcm
+impl StructuralPartialEq for SteamController2026Pcm
+impl Freeze for SteamController2026Pcm
+impl RefUnwindSafe for SteamController2026Pcm
+impl Send for SteamController2026Pcm
+impl Sync for SteamController2026Pcm
+impl Unpin for SteamController2026Pcm
+impl UnsafeUnpin for SteamController2026Pcm
+impl UnwindSafe for SteamController2026Pcm
+```
+
 ### `SteamController2026Status`
 
 Owner/source: `../src/gr_curated_controllers/steam_controller_2026.rs.html`
@@ -4361,7 +4467,7 @@ impl UnwindSafe for SteamController2026Status
 Owner/source: `../src/gr_curated_controllers/steam_controller_2026/streaming.rs.html`
 
 ```rust
-#[non_exhaustive]pub struct SteamController2026StreamOutputs { pub enabled: bool, pub configured: [bool; 4], pub buffered_bytes: [u16; 4], pub received_bytes: [u64; 4], pub overrun_bytes: [u64; 4], pub last_packet: Option<SteamController2026StreamPacket>, }
+#[non_exhaustive]pub struct SteamController2026StreamOutputs { pub enabled: bool, pub configured: [bool; 4], pub buffered_bytes: [u16; 4], pub received_bytes: [u64; 4], pub overrun_bytes: [u64; 4], }
 ```
 
 Trait implementations:
@@ -5636,6 +5742,29 @@ impl Sync for WiiRemoteStatus
 impl Unpin for WiiRemoteStatus
 impl UnsafeUnpin for WiiRemoteStatus
 impl UnwindSafe for WiiRemoteStatus
+```
+
+### `WiiSpeakerConfiguration`
+
+Owner/source: `../src/gr_curated_controllers/wii_remote/codec/speaker_decode.rs.html`
+
+```rust
+pub struct WiiSpeakerConfiguration { pub raw: [u8; 10], pub format: WiiSpeakerFormat, pub divisor: u16, pub sample_rate_hz: Option<u32>, pub volume: u8, }
+```
+
+Trait implementations:
+
+```rust
+impl Clone for WiiSpeakerConfiguration
+impl Debug for WiiSpeakerConfiguration
+impl PartialEq for WiiSpeakerConfiguration
+impl Copy for WiiSpeakerConfiguration
+impl Eq for WiiSpeakerConfiguration
+impl RefUnwindSafe for WiiSpeakerConfiguration
+impl Send for WiiSpeakerConfiguration
+impl Sync for WiiSpeakerConfiguration
+impl Unpin for WiiSpeakerConfiguration
+impl UnwindSafe for WiiSpeakerConfiguration
 ```
 
 ### `Xbox360Axis`

@@ -109,6 +109,56 @@ pub(crate) fn load(
     Ok((calibration, firmware))
 }
 
+/// Update only one member of a validated USB feature pair.
+pub(crate) fn update_feature_pair<const C: usize, const F: usize>(
+    calibration: &mut [u8; C],
+    firmware: &mut [u8; F],
+    id: u8,
+    bytes: &[u8],
+    unsupported: &'static str,
+) -> io::Result<()> {
+    if id == calibration[0] {
+        let data = validate::<C>(id, bytes, calibration[0])?;
+        validate_motion(&data)?;
+        *calibration = data;
+    } else if id == firmware[0] {
+        *firmware = validate::<F>(id, bytes, firmware[0])?;
+    } else {
+        return Err(invalid(unsupported));
+    }
+    Ok(())
+}
+
+pub(crate) fn feature_from_pair<'a>(
+    calibration: &'a [u8],
+    firmware: &'a [u8],
+    id: u8,
+) -> Option<&'a [u8]> {
+    if id == calibration[0] {
+        Some(calibration)
+    } else if id == firmware[0] {
+        Some(firmware)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn load_feature_pair<const C: usize, const F: usize>(
+    path: impl AsRef<Path>,
+    calibration_id: u8,
+    firmware_id: u8,
+) -> io::Result<([u8; C], [u8; F])> {
+    let (calibration, firmware) = load(path, calibration_id, firmware_id, C, F)?;
+    let calibration = validate::<C>(calibration_id, &calibration, calibration_id)?;
+    validate_motion(&calibration)?;
+    let firmware = validate::<F>(firmware_id, &firmware, firmware_id)?;
+    Ok((calibration, firmware))
+}
+
+pub(crate) fn format_sony_unique_id(family: &str, bytes: [u8; 6]) -> String {
+    format!("virtualgamepad-{family}-{}", encode_hex(&bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

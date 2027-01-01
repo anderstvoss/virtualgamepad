@@ -1027,6 +1027,21 @@ retry, or reboot if compaction does not help.
 echo 1 | sudo tee /proc/sys/vm/compact_memory
 ```
 
+## Known limitation — rare close stalls from host readers
+
+A Wii Remote `linux.uhid.bluetooth` close or Drop can rarely block for one to
+several seconds. This happens when another process makes `hid-wiimote` send a
+command while the UHID device is being destroyed. Examples are a battery
+`capacity` read (UPower, udev or the kernel's power-supply worker) or an evdev
+open (for example `systemd-logind` opening the IR node). The driver then waits
+for a reply that UHID can no longer deliver, up to its own timeout. On the
+arm64 VM this hit about 6 of 4,000 early closes. The close drain answers every
+request that reaches it before destroy. A longer drain would only move the
+window and slow every Wii close. A kernel-side fix that cancels these waits on
+removal is tracked for after Alpha 2. Close off any latency-sensitive thread.
+Evidence: [close-latency audit](../reviews/uhid-close-latency-audit.md),
+section 7, and #532.
+
 ## Explicit EEPROM Save and Load
 
 `WiiEepromImage` contains the exact caller-selected EEPROM extent and bytes,

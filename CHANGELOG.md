@@ -8,6 +8,14 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Alpha 2 (in progress)
 
+- **Fixed:** Switch Pro and Wii Remote UHID close continues servicing a
+  provisional HID driver probe, so teardown can answer the Nintendo driver's
+  startup requests. This removes the multi-second Switch Pro close stalls; rare
+  Wii Remote stalls of several seconds remain (#532).
+- **Added:** Ignored live UHID close-latency harness (`tests/uhid_close_latency.rs`,
+  `VG_CLOSE_LATENCY_RUNS`) and the [close-latency audit](reviews/uhid-close-latency-audit.md)
+  with a drain checklist for new families. `close()` docs state its blocking
+  behavior.
 - **Added:** Stable, key-derived identities for DualSense, DualShock 4 and Switch
   Pro as an opt-in Steam listing workaround (#511); random defaults unchanged.
 - **Added:** Three local Bluetooth-bus UHID realizations (DualSense, DualShock 4,
