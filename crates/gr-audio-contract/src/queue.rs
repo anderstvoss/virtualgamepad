@@ -145,7 +145,7 @@ impl Shared {
         if self.closed.load(Ordering::Acquire) {
             return Err(AudioError::Closed);
         }
-        if len % self.channels != 0 {
+        if !len.is_multiple_of(self.channels) {
             return Err(AudioError::InvalidSampleBuffer);
         }
         Ok(())

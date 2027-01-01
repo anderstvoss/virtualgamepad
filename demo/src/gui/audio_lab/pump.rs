@@ -262,14 +262,14 @@ impl Activity {
                 microphone_samples.resize(FRAMES * channels, 0);
                 for frame in 0..FRAMES {
                     let position = self.microphone_frames.saturating_add(frame as u64);
-                    let sample =
-                        if (position.saturating_mul(880) / u64::from(format.sample_rate_hz())) % 2
-                            == 0
-                        {
-                            1024
-                        } else {
-                            -1024
-                        };
+                    let sample = if (position.saturating_mul(880)
+                        / u64::from(format.sample_rate_hz()))
+                    .is_multiple_of(2)
+                    {
+                        1024
+                    } else {
+                        -1024
+                    };
                     for channel in 0..channels {
                         let destination = &mut microphone_samples[frame * channels + channel];
                         *destination = destination.saturating_add(sample);

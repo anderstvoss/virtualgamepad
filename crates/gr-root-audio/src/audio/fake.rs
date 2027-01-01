@@ -32,7 +32,7 @@ impl Fake {
             return Err(AudioError::Closed);
         }
         super::backend::require_sample_access(self.access)?;
-        if samples % 2 != 0 {
+        if !samples.is_multiple_of(2) {
             return Err(AudioError::InvalidSampleBuffer);
         }
         Ok(())

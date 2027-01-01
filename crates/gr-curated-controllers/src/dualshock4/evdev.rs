@@ -471,7 +471,7 @@ mod tests {
             ) -> Result<Box<dyn NativeProviderSession>, ProviderError> {
                 let mut opened = self.opened.lock().unwrap();
                 *opened += 1;
-                if *opened % 2 == 0 {
+                if (*opened).is_multiple_of(2) {
                     return Err(ProviderError::Open {
                         reason: "injected second-node construction failure".into(),
                     });
