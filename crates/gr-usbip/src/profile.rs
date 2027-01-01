@@ -5,6 +5,12 @@ use gr_controller_wire::STANDARD_GAMEPAD_DESCRIPTOR;
 
 pub use gr_controller_wire::registry::{ControllerId, UsbProfileSpec, ids};
 
+/// Resolve the compiled USB profile for a controller family.
+///
+/// # Errors
+///
+/// Returns [`std::io::Error`] with kind [`std::io::ErrorKind::Other`] when `id`
+/// is not a compiled registry family or its family entry has no USB profile.
 pub fn spec(id: ControllerId) -> std::io::Result<&'static UsbProfileSpec> {
     gr_controller_wire::registry::find(id)
         .and_then(|family| family.usb_profile.as_ref())
@@ -53,6 +59,12 @@ impl Profile {
     /// Compile a session serial for isolation before attachment. The instance
     /// must come from administrator-owned broker configuration, never a client.
     /// Static profiles created by `new` retain their original descriptors.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`std::io::Error`] with kind [`std::io::ErrorKind::Other`] when
+    /// `instance` is empty, longer than 32 bytes, or contains anything other than
+    /// lowercase ASCII letters, digits or `-`, or when `generation` is zero.
     pub fn for_session(
         spec: &UsbProfileSpec,
         instance: impl AsRef<str>,

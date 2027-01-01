@@ -141,7 +141,7 @@ pub(super) fn ingest(
     loss: &InputLoss,
     graph_ticks: Option<u64>,
 ) -> Result<(), AudioError> {
-    if bytes.len() % (channels * 2) != 0 {
+    if !bytes.len().is_multiple_of(channels * 2) {
         return Err(AudioError::InvalidRequirement);
     }
     let frames = u64::try_from(bytes.len() / (channels * 2)).map_err(backend)?;

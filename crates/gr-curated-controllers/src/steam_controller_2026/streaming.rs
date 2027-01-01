@@ -127,7 +127,7 @@ impl SteamController2026StreamPacket {
                     mode: b[2],
                 })
             }
-            Some(0x87) if (3..=63).contains(&b.len()) && (b.len() - 1) % 2 == 0 => {
+            Some(0x87) if (3..=63).contains(&b.len()) && (b.len() - 1).is_multiple_of(2) => {
                 if !matches!(b[0], 0 | 4) {
                     return Err(ReplyError::Unsupported);
                 }

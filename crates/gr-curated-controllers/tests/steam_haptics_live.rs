@@ -300,6 +300,7 @@ struct Live {
     pcm_writes: Vec<Haptic>,
     next_input: Instant,
     input_timestamp_us: u32,
+    observed_input_timestamp_us: u32,
 }
 
 impl Live {
@@ -373,6 +374,7 @@ impl Live {
             pcm_writes: Vec::new(),
             next_input: Instant::now(),
             input_timestamp_us: 0,
+            observed_input_timestamp_us: 0,
         }
     }
 
@@ -410,6 +412,10 @@ impl Live {
         for _ in 0..64 {
             match self.observer.read(&mut bytes) {
                 Ok(0) => panic!("owned hidraw closed unexpectedly"),
+                Ok(54) if bytes[0] == 0x42 => {
+                    self.observed_input_timestamp_us =
+                        u32::from_le_bytes(bytes[30..34].try_into().unwrap());
+                }
                 Ok(length) if bytes[0] == 0x44 => {
                     assert!(self.feedback.len() < 20_000, "feedback bound exceeded");
                     self.feedback.push(bytes[..length].to_vec());
@@ -420,6 +426,21 @@ impl Live {
             }
         }
         thread::sleep(Duration::from_micros(500));
+    }
+
+    fn preflight_singer_input(&mut self) {
+        let previous = self.input_timestamp_us;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            self.pump();
+            if self.observed_input_timestamp_us > previous {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Singer preflight: no fresh primary input report delivered to owned hidraw"
+            );
+        }
     }
 
     fn read_pcm(&mut self) {
@@ -620,6 +641,7 @@ fn run_midi(singer: &OsString, artifacts: &Path) {
     for channel in 0..4 {
         let file = artifacts.join(format!("channel-{channel}.mid"));
         fs::write(&file, midi(channel)).unwrap();
+        live.preflight_singer_input();
         let begin = live.outputs.len();
         live.run(
             singer,

@@ -27,7 +27,7 @@ For the tickable one-page version, see
 |---|---|
 | Pre-commit gitleaks + custom blockers (env files, keys, local paths, private IPs, cloud URIs, binary artifacts) | `.pre-commit-config.yaml`, invoked via committed `.githooks/pre-commit` |
 | Pre-push gitleaks + tracked-file blocker + local-paths guard + `cargo deny` + `cargo audit` | `.githooks/pre-push` + `.pre-commit-config.yaml` pre-push hooks |
-| Full CI matrix: `cargo fmt`, `clippy -D warnings`, `cargo check`, `cargo test` on Ubuntu + macOS + Windows | `.github/workflows/ci.yml` `rust-lint`, `rust-test` jobs |
+| CI: `cargo fmt`, `clippy -D warnings`, `cargo check`, `cargo test` on Ubuntu; `clippy -D warnings` cross-compiled for macOS (aarch64) and Windows (MSVC) from Linux | `.github/workflows/ci.yml` `rust-lint`, `rust-test`, `cross-target-lint` jobs |
 | Python helper lint (pyflakes + bandit via ruff) and unit tests | `ruff.toml` + `ruff-check` hook; `.github/workflows/ci.yml` `python-scripts` job |
 | CodeQL `security-extended` for Rust and GitHub Actions workflows | `.github/workflows/codeql.yml` |
 | Full pre-commit policy replay in CI on the same matrix | `.github/workflows/ci.yml` `policy` job |
@@ -142,9 +142,7 @@ cat > /tmp/branch-protection.json <<'EOF'
       "Cross-target lint (aarch64-apple-darwin)",
       "Cross-target lint (x86_64-pc-windows-msvc)",
       "Rust build and test (ubuntu-latest)",
-      "Rust build and test (windows-latest)",
       "Policy checks (ubuntu-latest)",
-      "Policy checks (windows-latest)",
       "Supply chain audit",
       "Python script tests",
       "CodeQL (rust)",
@@ -168,11 +166,12 @@ EOF
 gh api -X PUT /repos/$REPO/branches/main/protection --input /tmp/branch-protection.json
 ```
 
-The macOS legs (`Rust build and test (macos-latest)`, `Policy checks
-(macos-latest)`) still run on every PR and push but are not required:
-GitHub's hosted macOS queue often holds jobs for 5 to 20+ minutes. The
-Linux-hosted `Cross-target lint` checks catch macOS and Windows build and
-lint breaks instead; only test runs need the real macOS runner.
+Since 2027-01-01 (owner decision) CI runs tests and policy hooks on
+Linux only; the macOS and Windows legs were removed. The Linux-hosted
+`Cross-target lint` checks compile and lint the whole workspace for
+macOS and Windows, so code that would block future support on those
+platforms still fails CI. Native tests there come back when either
+platform becomes a supported target.
 
 For repos accepting community PRs, bump `required_approving_review_count`
 to `1` and flip `require_code_owner_reviews` to `true`.

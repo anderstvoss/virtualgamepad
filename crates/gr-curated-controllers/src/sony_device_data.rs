@@ -42,7 +42,7 @@ fn encode_hex(bytes: &[u8]) -> String {
     result
 }
 fn decode_hex(value: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
-    if value.len() % 2 != 0 || value.len() > max_bytes * 2 || !value.is_ascii() {
+    if !value.len().is_multiple_of(2) || value.len() > max_bytes * 2 || !value.is_ascii() {
         return Err(invalid("invalid Sony device-data hex length"));
     }
     value

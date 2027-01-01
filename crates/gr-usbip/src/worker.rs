@@ -26,6 +26,12 @@ const SLOT_COUNT: usize = 32;
 /// broker code. Required report replies are synchronous and never optional events.
 pub trait HidHandler {
     /// Service trusted worker control independently of host HID polling.
+    ///
+    /// # Errors
+    ///
+    /// The default implementation cannot fail and returns `Ok(())`. Overriding
+    /// implementations may return an [`io::Error`] from their own control work;
+    /// [`Worker::run`] propagates it and terminates the connection.
     fn service(&mut self, _now_us: u64) -> io::Result<()> {
         Ok(())
     }
@@ -141,6 +147,13 @@ pub struct Worker<H> {
 }
 impl<H: HidHandler> Worker<H> {
     /// Allocate all USB frame storage before streaming starts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::InvalidData`] when the playback or microphone queue
+    /// format does not match the compiled profile's accepted channel layout, or
+    /// the [`io::Error`] from [`UnixStream::set_nonblocking`] when `socket` cannot
+    /// be made non-blocking.
     pub fn new(
         socket: UnixStream,
         device: u32,
@@ -191,6 +204,20 @@ impl<H: HidHandler> Worker<H> {
     }
     /// Runs independently from GUI/HID caller polling. Stop or any I/O/protocol
     /// failure terminally closes this connection and its stream endpoints.
+    ///
+    /// # Errors
+    ///
+    /// Any error is returned after the socket is shut down, pending requests are
+    /// cancelled and both PCM queues are closed. Returns [`io::ErrorKind::InvalidData`]
+    /// for malformed or wrong-device USB/IP frames, pending or ordering failures
+    /// (wrapping [`crate::pending::PendingError`] and [`crate::Error`]), missing HID
+    /// input or personality failures, PCM queue errors, request or partial-frame
+    /// deadlines, and pending quota exhaustion; [`io::ErrorKind::UnexpectedEof`]
+    /// when the USB peer closes; [`io::ErrorKind::TimedOut`],
+    /// [`io::ErrorKind::WriteZero`] or the socket error when completion delivery
+    /// fails; [`io::ErrorKind::Other`] for completion quota or clock exhaustion;
+    /// and passes through any [`io::Error`] from [`HidHandler::service`] or the
+    /// socket read/write/`poll` path.
     pub fn run(mut self, stop: &AtomicBool) -> io::Result<()> {
         let result = self.run_inner(stop);
         let _ = self.socket.shutdown(std::net::Shutdown::Both);

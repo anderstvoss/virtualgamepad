@@ -1720,7 +1720,7 @@ assert sum(item.get('node.name')==sys.argv[1] for item in props)==1
         let high = i16::try_from(index / 32_767 + 1).unwrap();
         let low = i16::try_from(index % 32_767 + 1).unwrap();
         match channels {
-            1 => vec![if frame % 2 == 0 { high } else { -low }],
+            1 => vec![if frame.is_multiple_of(2) { high } else { -low }],
             2 => vec![high, low],
             4 => vec![high, low, -high, -low],
             _ => panic!("unsupported compiled marker layout"),

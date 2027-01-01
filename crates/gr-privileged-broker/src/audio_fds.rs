@@ -83,7 +83,7 @@ pub fn receive(stream: &UnixStream) -> io::Result<[UnixStream; 3]> {
                 let size = (*header)
                     .cmsg_len
                     .saturating_sub(libc::CMSG_LEN(0) as usize);
-                unexpected |= size % mem::size_of::<libc::c_int>() != 0;
+                unexpected |= !size.is_multiple_of(mem::size_of::<libc::c_int>());
                 for index in 0..size / mem::size_of::<libc::c_int>() {
                     let mut raw = [0; mem::size_of::<libc::c_int>()];
                     std::ptr::copy_nonoverlapping(
