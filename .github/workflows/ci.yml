@@ -499,7 +499,8 @@ jobs:
     # checkout initializes it explicitly at the pinned gitlink.
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Successful runs take 6 to 10 minutes (#551); 10 cancelled healthy runs.
+    timeout-minutes: 20
     steps:
       - name: Checkout ordinary build artifacts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
