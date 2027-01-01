@@ -31,7 +31,11 @@ fn isolated_digital(case: u8) -> Option<DigitalControlUpdate> {
 fn isolated_axes(case: u8) -> [i16; 4] {
     let mut axes = [0; 4];
     if (16..=23).contains(&case) {
-        axes[usize::from((case - 16) / 2)] = if case % 2 == 0 { i16::MIN } else { i16::MAX };
+        axes[usize::from((case - 16) / 2)] = if case.is_multiple_of(2) {
+            i16::MIN
+        } else {
+            i16::MAX
+        };
     }
     axes
 }

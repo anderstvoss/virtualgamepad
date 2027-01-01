@@ -103,7 +103,11 @@ mod probe {
             let high = i16::try_from(index / 32767 + 1).unwrap();
             let low = i16::try_from(index % 32767 + 1).unwrap();
             if channels == 1 {
-                frame[0] = if absolute % 2 == 0 { high } else { -low };
+                frame[0] = if absolute.is_multiple_of(2) {
+                    high
+                } else {
+                    -low
+                };
             } else {
                 frame.copy_from_slice(&[high, low]);
             }

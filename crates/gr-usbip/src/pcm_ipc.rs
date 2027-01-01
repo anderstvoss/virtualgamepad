@@ -231,7 +231,7 @@ impl Sender {
     ) -> io::Result<usize> {
         self.pump(now)?;
         let c = &mut self.0;
-        if samples.len() % c.format.channels() != 0 {
+        if !samples.len().is_multiple_of(c.format.channels()) {
             return Err(invalid("PCM sample alignment"));
         }
         if c.length != 0 || samples.is_empty() {
