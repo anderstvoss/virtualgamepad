@@ -456,12 +456,18 @@ fn haptics_decode_every_distinct_field_and_retain_each_report_without_device_ack
     let mut protocol = SteamProtocol::default();
     for (index, (name, expected)) in OUTPUTS.iter().enumerate() {
         let r = report(ReportType::Output, name);
-        assert_eq!(protocol.output(r.clone(), 0), Ok(Some(expected.clone())));
+        assert_eq!(
+            protocol.output(r.clone(), 0),
+            Ok(Some(WiredHaptic::Legacy(expected.clone())))
+        );
         assert_eq!(protocol.outputs.haptics[index], Some(expected.clone()));
         let revision = protocol.outputs.revision;
         assert_eq!(
             protocol.request(&RequestKind::Set(r), 1),
-            (Reply::Set(Ok(())), Some(expected.clone()))
+            (
+                Reply::Set(Ok(())),
+                Some(WiredHaptic::Legacy(expected.clone()))
+            )
         );
         assert_eq!(protocol.outputs.revision, revision);
         let zero = name.strip_suffix("-fields").unwrap();
@@ -875,7 +881,7 @@ fn fake_runtime_restart_resends_current_state_once_and_error_requests_complete_i
         );
         assert_eq!(
             runtime.service(20 + ordinal).unwrap(),
-            vec![expected.clone()]
+            vec![WiredHaptic::Legacy(expected.clone())]
         );
         assert_eq!(
             fake.0.borrow().commands.last(),
@@ -1091,7 +1097,9 @@ fn wired_codec_emissions_and_acceptance_match_the_physical_descriptor() {
     for id in 1..=u8::MAX {
         for len in 0..=64 {
             let report = Report::new(ReportType::Output, Some(id), vec![0; len]).unwrap();
-            if SteamController2026Haptic::decode(&report).is_ok() {
+            if SteamController2026Haptic::decode(&report).is_ok()
+                || SteamController2026StreamPacket::decode(&report).is_ok()
+            {
                 if id == 0x83 && len == 63 {
                     // A host transport buffer may be padded; the physical
                     // descriptor still declares nine bytes, not 63.
@@ -1731,14 +1739,12 @@ fn runtime_stream_request(
 
 #[test]
 fn streaming_runtime_completes_config_data_rejection_and_stop_in_each_poll() {
+    use crate::host_output::{HostOutputCommand, HostOutputKind};
     let fake = Fake::default();
-    let mut runtime = Runtime::new(
-        SteamHidProtocol::with_streaming_options("VGP-FAKE".into(), false, true),
-        fake.clone(),
-        1,
-        Limits::default(),
-    )
-    .unwrap();
+    let journal = Journal::new(super::super::streaming::JOURNAL_LIMITS).unwrap();
+    let mut protocol = SteamHidProtocol::with_streaming_options("VGP-FAKE".into(), false, true);
+    protocol.journal = Some(journal.clone());
+    let mut runtime = Runtime::new(protocol, fake.clone(), 1, Limits::default()).unwrap();
     runtime.service(0).unwrap();
     let success = Reply::Set(Ok(()));
     for (ordinal, bytes) in [[2, 2, 0], [2, 5, 0]].into_iter().enumerate() {
@@ -1766,10 +1772,7 @@ fn streaming_runtime_completes_config_data_rejection_and_stop_in_each_poll() {
             streamed_output(0x87, &mono),
             success.clone()
         ),
-        vec![RawReverseEvent::HidOutput {
-            report_id: Some(0x87),
-            bytes: mono
-        }]
+        Vec::new()
     );
     let mut stereo = vec![0x11; 63];
     stereo[0] = 30;
@@ -1781,10 +1784,7 @@ fn streaming_runtime_completes_config_data_rejection_and_stop_in_each_poll() {
             streamed_output(0x88, &stereo),
             success.clone()
         ),
-        vec![RawReverseEvent::HidOutput {
-            report_id: Some(0x88),
-            bytes: stereo
-        }]
+        Vec::new()
     );
     for ordinal in 4..=5 {
         let target = if ordinal == 4 { 2 } else { 5 };
@@ -1796,6 +1796,25 @@ fn streaming_runtime_completes_config_data_rejection_and_stop_in_each_poll() {
             success.clone(),
         );
     }
+    let read = journal.read(journal.cursor(), 16).unwrap();
+    assert_eq!(read.gap, None);
+    let pcm = read
+        .records
+        .into_iter()
+        .filter_map(|entry| match entry.kind {
+            HostOutputKind::Accepted(HostOutputCommand::Hid {
+                command:
+                    SteamController2026HostCommand::Mono { .. }
+                    | SteamController2026HostCommand::Stereo { .. },
+                report,
+            }) => Some(report.wire().to_vec()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        pcm,
+        [[vec![0x87], mono].concat(), [vec![0x88], stereo].concat()]
+    );
     let feedback = fake
         .0
         .borrow()
@@ -2433,4 +2452,198 @@ fn status_tracks_live_modes_and_counter_without_owning_source_time() {
         3,
     );
     assert_eq!(protocol.status(), before_stop);
+}
+
+#[test]
+fn pcm_identical_and_short_writes_update_retained_counters_without_a_reader() {
+    let mut protocol = SteamHidProtocol::with_streaming_options("VGP-FAKE".into(), false, true);
+    assert_eq!(
+        protocol.request(&streamed_output(0x86, &[2, 2, 0]), 0).0,
+        Reply::Set(Ok(()))
+    );
+    let mut revision = protocol.outputs.revision;
+    for body in [
+        [0, 0x55, 0xaa, 0x34, 0x12].as_slice(),
+        &[0, 0x55, 0xaa, 0x34, 0x12],
+        &[0, 0x78, 0x56],
+    ] {
+        let (reply, event) = protocol.request(&streamed_output(0x87, body), 1);
+        assert_eq!(reply, Reply::Set(Ok(())));
+        assert_eq!(event, None);
+        assert!(protocol.outputs.revision > revision);
+        revision = protocol.outputs.revision;
+    }
+    assert_eq!(protocol.outputs.streaming.received_bytes, [10, 0, 0, 0]);
+}
+
+#[test]
+fn journal_matches_each_pcm_write_and_keeps_rejections_distinct() {
+    use super::super::streaming::JOURNAL_LIMITS;
+    use crate::host_output::{HostOutputCommand, HostOutputKind};
+    let mut protocol = SteamHidProtocol::with_streaming_options("VGP-FAKE".into(), false, true);
+    let journal = Journal::new(JOURNAL_LIMITS).unwrap();
+    protocol.journal = Some(journal.clone());
+    let mono = [0, 0x34, 0x12, 0, 0x80];
+    let short = [4, 0x78, 0x56];
+    let mut stereo = [0xa5; 63];
+    stereo[0] = 2;
+    stereo[1..3].copy_from_slice(&[0xff, 0xff]);
+    stereo[32..34].copy_from_slice(&[0xff, 0x7f]);
+    let writes: [(u8, &[u8], _); 9] = [
+        (0x87, &mono, Err(ReplyError::Invalid)),
+        (0x86, &[2, 5, 0], Ok(())),
+        (0x86, &[2, 2, 0], Ok(())),
+        (0x87, &mono, Ok(())),
+        (0x87, &mono, Ok(())),
+        (0x88, &stereo, Ok(())),
+        (0x87, &short, Ok(())),
+        (0x86, &[1, 2, 0], Ok(())),
+        (0x83, &[0, 0, 0xb8, 1, 0, 0, 0, 0, 0], Ok(())),
+    ];
+    for (id, body, reply) in writes {
+        let (actual, event) = protocol.request(&streamed_output(id, body), 1);
+        assert_eq!(actual, Reply::Set(reply));
+        if matches!(id, 0x87 | 0x88) {
+            assert_eq!(event, None);
+        }
+    }
+    let read = journal.read(journal.cursor(), 16).unwrap();
+    assert_eq!(read.gap, None);
+    assert_eq!(read.records.len(), writes.len());
+    let mut pcm_wires = Vec::new();
+    for (index, (entry, (id, body, _))) in read.records.iter().zip(writes).enumerate() {
+        assert_eq!(entry.position.sequence, index as u64 + 1);
+        match (&entry.kind, index) {
+            (
+                HostOutputKind::Diagnostic(HostOutputDiagnostic::HidRejected {
+                    report: Some(report),
+                    error: ReplyError::Invalid,
+                    ..
+                }),
+                0,
+            )
+            | (
+                HostOutputKind::Diagnostic(HostOutputDiagnostic::SteamPadStreamRejected { report }),
+                1,
+            ) => assert_eq!(report.wire(), [vec![id], body.to_vec()].concat()),
+            (HostOutputKind::Accepted(HostOutputCommand::Hid { command, report }), _) => {
+                assert_eq!(report.wire(), [vec![id], body.to_vec()].concat());
+                assert!(entry.retained_revision_after.is_some());
+                match (command, index) {
+                    (
+                        SteamController2026HostCommand::Configure {
+                            operation: 2,
+                            group: 2,
+                            mode: 0,
+                        },
+                        2,
+                    )
+                    | (
+                        SteamController2026HostCommand::Configure {
+                            operation: 1,
+                            group: 2,
+                            mode: 0,
+                        },
+                        7,
+                    )
+                    | (SteamController2026HostCommand::MidiLfo { frequency: 440, .. }, 8) => {}
+                    (SteamController2026HostCommand::Mono { target: 0, pcm }, 3 | 4) => {
+                        assert_eq!(pcm.samples(), &[0x1234, i16::MIN]);
+                        pcm_wires.push(report.wire().to_vec());
+                    }
+                    (SteamController2026HostCommand::Stereo { left, right }, 5) => {
+                        assert_eq!(left.samples(), &[-1]);
+                        assert_eq!(right.samples(), &[i16::MAX]);
+                        pcm_wires.push(report.wire().to_vec());
+                    }
+                    (SteamController2026HostCommand::Mono { target: 4, pcm }, 6) => {
+                        assert_eq!(pcm.samples(), &[0x5678]);
+                        pcm_wires.push(report.wire().to_vec());
+                    }
+                    _ => panic!("wrong command at {index}: {command:?}"),
+                }
+            }
+            _ => panic!("wrong outcome at {index}: {entry:?}"),
+        }
+    }
+    assert_eq!(pcm_wires.len(), 4);
+}
+
+#[test]
+fn slow_reader_gap_is_independent_of_overrun_and_required_replies() {
+    use super::super::streaming::JOURNAL_LIMITS;
+    use crate::host_output::SequenceGap;
+    let fake = Fake::default();
+    let mut protocol = SteamHidProtocol::with_streaming_options("VGP-FAKE".into(), false, true);
+    let journal = Journal::new(JOURNAL_LIMITS).unwrap();
+    protocol.journal = Some(journal.clone());
+    let cursor = journal.cursor();
+    let mut runtime = Runtime::new(protocol, fake.clone(), 1, Limits::default()).unwrap();
+    let success = Reply::Set(Ok(()));
+    runtime_stream_request(
+        &mut runtime,
+        &fake,
+        1,
+        streamed_output(0x86, &[2, 2, 0]),
+        success.clone(),
+    );
+    // Stay below the 8-ms startup deadline. Service each request immediately,
+    // including status 0x01 after the finite protocol buffer fills.
+    for ordinal in 2..=18 {
+        assert!(
+            runtime_stream_request(
+                &mut runtime,
+                &fake,
+                ordinal,
+                streamed_output(0x87, &[0; 63]),
+                success.clone()
+            )
+            .is_empty()
+        );
+    }
+    let before = journal.read(cursor, 64).unwrap();
+    assert_eq!(before.gap, None);
+    assert_eq!(before.counters.accepted_commands, 18);
+    assert_eq!(runtime.protocol().outputs.streaming.overrun_bytes[0], 30);
+
+    let end = u64::try_from(JOURNAL_LIMITS.records).unwrap() + 42;
+    for ordinal in 19..=end {
+        assert!(
+            runtime_stream_request(
+                &mut runtime,
+                &fake,
+                ordinal,
+                streamed_output(0x87, &[0; 63]),
+                success.clone()
+            )
+            .is_empty()
+        );
+    }
+    let read = journal.read(cursor, 64).unwrap();
+    assert_eq!(
+        read.gap,
+        Some(SequenceGap {
+            first_missing: 1,
+            first_available: 43
+        })
+    );
+    assert!(read.records.is_empty());
+    assert_eq!(read.counters.evicted_records, 42);
+    assert_eq!(read.counters.unstored_positions, 0);
+    assert_eq!(read.counters.accepted_commands, end);
+    assert_eq!(
+        runtime.protocol().outputs.streaming.overrun_bytes[0],
+        (end - 1) * 62 - 1024
+    );
+    let replay = journal.read(read.next_cursor, 64).unwrap();
+    assert_eq!(replay.records.len(), 64);
+    assert_eq!(replay.records[0].position.sequence, 43);
+    assert!(
+        fake.0
+            .borrow()
+            .commands
+            .iter()
+            .any(|command| matches!(command,
+        Command::Input(report) if report.wire() == [0x44, 0, 1, 0, 0, 0]))
+    );
 }

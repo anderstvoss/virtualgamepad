@@ -1,24 +1,28 @@
 //! `DualShock 4` USB HID-Gyro controller, modelled from `OpenPuck`'s PC mode.
 mod bluetooth;
+mod codec;
 #[cfg(test)]
 mod evdev;
 mod surface;
 mod worker_state;
 
 use crate::{BatteryState, CreationOptions, common};
+use codec::{
+    advance_ds4_timing, bluetooth_features, ds4_evdev_frame, ds4_frame, features_with_data,
+    write_ds4_common,
+};
 use gr_controller_contract::{
     CommitError, ControlError, ControllerSurface, DigitalControlUpdate, InputTopology, OutputKind,
     RealizationControllerDefinition, RealizationManifest, RealizationManifestEntry,
     TargetAwareControllerDriver,
 };
-use gr_controller_wire::{DUALSHOCK4_USB_DESCRIPTOR, dualshock4_feature_responses};
+use gr_controller_wire::DUALSHOCK4_USB_DESCRIPTOR;
 use gr_realization_api::{
     ControllerId, EvdevEvent, NativeAbsoluteAxis, NativeControllerRealization,
     NativeDeviceIdentity, NativeDummyHcdRealization, NativeEvdevRealization, NativeHidRealization,
-    NativeHidReportKey, ProviderError, ProviderFrame, ProviderRequirements, RawReverseEvent,
-    RealizationSelection, RealizationSessionId, RealizationTarget, RealizationTargetSet,
+    ProviderError, ProviderFrame, ProviderRequirements, RawReverseEvent, RealizationSelection,
+    RealizationSessionId, RealizationTarget, RealizationTargetSet,
 };
-use std::collections::BTreeMap;
 use surface::{
     AXES, BT_RESTRICTIONS, BT_SURFACE, DIGITAL, EVDEV_RESTRICTIONS, EVDEV_SURFACE, HID_SURFACE,
     INPUT_TOPOLOGY_WITH_MOTION, NATIVE_OUTPUT_KINDS, RESTRICTIONS, RETAINED_DUMMY, USB_SURFACE,
@@ -62,6 +66,10 @@ pub struct DualShock4TouchContact {
     y: u16,
 }
 impl DualShock4TouchContact {
+    /// # Errors
+    ///
+    /// Returns [`ControlError::ValueOutOfRange`] when `x` is above 1919 or `y` is
+    /// above 941.
     pub fn new(id: u8, x: u16, y: u16) -> Result<Self, ControlError> {
         if x > 1919 {
             return Err(ControlError::ValueOutOfRange {
@@ -466,204 +474,6 @@ impl TargetAwareControllerDriver for DualShock4Definition {
         }
     }
 }
-fn ds4_evdev_frame(state: &DualShock4SessionState) -> ProviderFrame {
-    let mut events = Vec::with_capacity(31);
-    for (code, pressed) in [304, 305, 308, 307].into_iter().zip(state.inputs.face) {
-        events.push(EvdevEvent {
-            event_type: common::EV_KEY,
-            code,
-            value: i32::from(pressed),
-        });
-    }
-    for (code, pressed) in [310, 311, 314, 315, 316, 704, 317, 318]
-        .into_iter()
-        .zip(state.inputs.buttons)
-    {
-        events.push(EvdevEvent {
-            event_type: common::EV_KEY,
-            code,
-            value: i32::from(pressed),
-        });
-    }
-    for (code, value) in [
-        (312, state.inputs.triggers.0.raw()),
-        (313, state.inputs.triggers.1.raw()),
-    ] {
-        events.push(EvdevEvent {
-            event_type: common::EV_KEY,
-            code,
-            value: i32::from(value != 0),
-        });
-    }
-    for (code, value) in [
-        (0, i32::from(state.inputs.left.0.raw())),
-        (1, i32::from(state.inputs.left.1.raw())),
-        (2, i32::from(state.inputs.triggers.0.raw())),
-        (3, i32::from(state.inputs.right.0.raw())),
-        (4, i32::from(state.inputs.right.1.raw())),
-        (5, i32::from(state.inputs.triggers.1.raw())),
-        (
-            16,
-            i32::from(state.inputs.dpad[3]) - i32::from(state.inputs.dpad[2]),
-        ),
-        (
-            17,
-            i32::from(state.inputs.dpad[1]) - i32::from(state.inputs.dpad[0]),
-        ),
-    ] {
-        events.push(EvdevEvent {
-            event_type: common::EV_ABS,
-            code,
-            value,
-        });
-    }
-    for (slot, contact) in state.inputs.touches.into_iter().enumerate() {
-        events.push(EvdevEvent {
-            event_type: common::EV_ABS,
-            code: 47, // ABS_MT_SLOT
-            value: i32::try_from(slot).expect("two DS4 touch slots fit i32"),
-        });
-        events.push(EvdevEvent {
-            event_type: common::EV_ABS,
-            code: 57, // ABS_MT_TRACKING_ID
-            value: contact.map_or(-1, |contact| i32::from(contact.id())),
-        });
-        if let Some(contact) = contact {
-            events.extend([
-                EvdevEvent {
-                    event_type: common::EV_ABS,
-                    code: 53, // ABS_MT_POSITION_X
-                    value: i32::from(contact.x()),
-                },
-                EvdevEvent {
-                    event_type: common::EV_ABS,
-                    code: 54, // ABS_MT_POSITION_Y
-                    value: i32::from(contact.y()),
-                },
-            ]);
-        }
-    }
-    events.push(EvdevEvent {
-        event_type: common::EV_KEY,
-        code: 330, // BTN_TOUCH
-        value: i32::from(state.inputs.touches.iter().any(Option::is_some)),
-    });
-    events.push(EvdevEvent {
-        event_type: common::EV_SYN,
-        code: common::SYN_REPORT,
-        value: 0,
-    });
-    ProviderFrame::Evdev(events)
-}
-fn ds4_frame(state: &DualShock4SessionState) -> ProviderFrame {
-    let mut bytes = vec![0; 63];
-    write_ds4_common(state, &mut bytes);
-    ProviderFrame::HidInput {
-        report_id: Some(1),
-        bytes,
-    }
-}
-
-// Both USB and Bluetooth use this nine-byte input prefix.
-fn write_ds4_prefix(state: &DualShock4SessionState, b: &mut [u8]) {
-    b[..4].copy_from_slice(&[
-        state.inputs.left.0.raw(),
-        state.inputs.left.1.raw(),
-        state.inputs.right.0.raw(),
-        state.inputs.right.1.raw(),
-    ]);
-    b[4] = common::pack_face_hat(state.inputs.face, state.inputs.dpad);
-    b[5] = common::pack_buttons(
-        &state.inputs.buttons,
-        [
-            state.inputs.triggers.0.raw() != 0,
-            state.inputs.triggers.1.raw() != 0,
-        ],
-    );
-    b[6] = (state.status.sequence << 4)
-        | u8::from(state.inputs.buttons[4])
-        | (u8::from(state.inputs.buttons[5]) << 1);
-    b[7] = state.inputs.triggers.0.raw();
-    b[8] = state.inputs.triggers.1.raw();
-}
-
-// The caller supplies zero-initialized space for at least 42 common bytes.
-fn write_ds4_common(state: &DualShock4SessionState, b: &mut [u8]) {
-    write_ds4_prefix(state, b);
-    b[9..11].copy_from_slice(&state.status.sensor_timestamp.to_le_bytes());
-    common::encode_motion(
-        &mut b[12..24],
-        state.inputs.motion.gyroscope,
-        state.inputs.motion.accelerometer,
-    );
-    // A zero count means "no update", not "all contacts released" to the host.
-    b[32] = 1;
-    b[33] = state.status.touch_sequence;
-    encode_ds4_touches(&mut b[34..42], state.inputs.touches);
-    b[29] = 0x1b;
-}
-fn encode_ds4_touches(bytes: &mut [u8], touches: [Option<DualShock4TouchContact>; 2]) {
-    for (slot, contact) in touches.into_iter().enumerate() {
-        let offset = slot * 4;
-        common::pack_contact(
-            &mut bytes[offset..offset + 4],
-            contact.map(|contact| (contact.id(), contact.x(), contact.y())),
-        );
-    }
-}
-
-fn advance_ds4_timing(state: &mut DualShock4SessionState) {
-    state.status.sequence = state.status.sequence.wrapping_add(1);
-    // 4 ms at 5.33 µs/tick. This matches the motion worker cadence and lets
-    // hid-playstation produce monotonically timed samples.
-    state.status.sensor_timestamp = state.status.sensor_timestamp.wrapping_add(750);
-    if state.inputs.touches.iter().any(Option::is_some) {
-        state.status.touch_sequence = state.status.touch_sequence.wrapping_add(1);
-    }
-}
-
-#[cfg(test)]
-fn features(identity: [u8; 6]) -> BTreeMap<NativeHidReportKey, Vec<u8>> {
-    features_with_data(identity, None)
-}
-fn features_with_data(
-    identity: [u8; 6],
-    data: Option<DualShock4DeviceData>,
-) -> BTreeMap<NativeHidReportKey, Vec<u8>> {
-    const F: u8 = 0;
-    let data = data.unwrap_or_default();
-    dualshock4_feature_responses(identity)
-        .into_iter()
-        .map(|(report_id, bytes)| match report_id {
-            0x02 => (report_id, data.calibration.to_vec()),
-            0xa3 => (report_id, data.firmware.to_vec()),
-            _ => (report_id, bytes),
-        })
-        .map(|(report_id, bytes)| {
-            (
-                NativeHidReportKey {
-                    report_id,
-                    report_type: F,
-                },
-                bytes,
-            )
-        })
-        .collect()
-}
-fn bluetooth_features(identity: [u8; 6]) -> BTreeMap<NativeHidReportKey, Vec<u8>> {
-    bluetooth::features(identity)
-        .into_iter()
-        .map(|(report_id, bytes)| {
-            (
-                NativeHidReportKey {
-                    report_id,
-                    report_type: 0,
-                },
-                bytes,
-            )
-        })
-        .collect()
-}
 fn hid(_session: RealizationSessionId) -> NativeControllerRealization {
     NativeControllerRealization::Uhid(NativeHidRealization {
         target: RealizationTarget::LINUX_UHID_USB,
@@ -733,6 +543,11 @@ impl DualShock4Controller {
 
     /// Latest accepted host values and revision, retained after close.
     /// USB worker snapshots refresh during service and orderly close.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnavailableInRealization`] when the selected backend
+    /// retains no output state for this target.
     pub fn host_outputs(&self) -> Result<crate::retained::DualShock4OutputState, ControlError> {
         self.0.retained_outputs()
     }
@@ -808,15 +623,30 @@ impl DualShock4Controller {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::UnsupportedControl`] when the update would press opposing
+    /// D-pad directions.
     pub fn set_digital(&mut self, u: DigitalControlUpdate) -> Result<(), ControlError> {
         self.0.apply_digital(u)
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. The edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_native(&mut self, c: DualShock4Control, p: bool) -> Result<(), ControlError> {
         self.edit_inputs(|s| {
             s.set_native(c, p);
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. The edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_left_stick(
         &mut self,
         x: DualShock4Axis,
@@ -827,6 +657,11 @@ impl DualShock4Controller {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. The edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_right_stick(
         &mut self,
         x: DualShock4Axis,
@@ -837,6 +672,11 @@ impl DualShock4Controller {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close. The edit cannot fail
+    /// validation on its own, because the rest of the accepted state was already
+    /// validated.
     pub fn set_triggers(
         &mut self,
         l: DualShock4Trigger,
@@ -847,6 +687,11 @@ impl DualShock4Controller {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::UnavailableInRealization`] when the selected target cannot
+    /// report motion.
     pub fn set_motion(&mut self, m: DualShock4MotionSample) -> Result<(), ControlError> {
         let target = self.0.selection().target;
         self.edit_inputs(|state| {
@@ -855,6 +700,10 @@ impl DualShock4Controller {
             Ok(())
         })
     }
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close, or
+    /// [`ControlError::ValueOutOfRange`] for a contact ID above 127.
     pub fn set_touch(
         &mut self,
         slot: DualShock4TouchSlot,
@@ -867,6 +716,10 @@ impl DualShock4Controller {
     }
     /// Release inputs as one accepted edit; call `commit()` to deliver it.
     /// Preserves identity, battery metadata and host outputs. Changed inputs advance clocks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::Closed`] after close.
     pub fn neutralize(&mut self) -> Result<(), ControlError> {
         self.0.neutralize()
     }
@@ -899,6 +752,10 @@ impl DualShock4Controller {
             })?;
         self.0.commit()
     }
+    /// # Errors
+    ///
+    /// Returns [`CommitError::Closed`] after close or [`CommitError::Backend`] when
+    /// the driver cannot encode the state or the target rejects the frame.
     pub fn commit(&mut self) -> Result<(), CommitError> {
         self.0.commit()
     }
@@ -906,6 +763,10 @@ impl DualShock4Controller {
         self.0.close();
     }
     /// Compatibility alias for [`Self::service`]; this performs required protocol work.
+    ///
+    /// # Errors
+    ///
+    /// Forwards any [`ProviderError`] from [`service`](Self::service).
     pub fn poll_output(
         &mut self,
         callback: &mut dyn FnMut(DualShock4OutputEvent),
@@ -921,6 +782,12 @@ impl DualShock4Controller {
     /// Required curated HID/evdev replies are processed before optional output
     /// callbacks. Callbacks must return promptly to permit the next service cycle.
     /// See the crate-level scheduling contract. No thread or executor is started.
+    ///
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from protocol drain, including
+    /// [`ProviderError::Closed`] for a closed worker backend and
+    /// [`ProviderError::Read`] when the transport cannot be read.
     pub fn service(
         &mut self,
         callback: &mut dyn FnMut(DualShock4OutputEvent),
@@ -1093,6 +960,12 @@ impl Default for DualShock4DeviceData {
 }
 impl DualShock4DeviceData {
     /// Atomically validate two numbered USB feature reports.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`std::io::Error`] of kind `InvalidData` when either report has
+    /// the wrong ID or length, or when the calibration report has a zero motion
+    /// denominator. No partial data is returned.
     pub fn from_feature_reports(calibration: &[u8], firmware: &[u8]) -> std::io::Result<Self> {
         Self::default()
             .with_feature_report(0x02, calibration)?
@@ -1102,6 +975,12 @@ impl DualShock4DeviceData {
     ///
     /// Address-bearing feature reports are not accepted. Identity is held
     /// separately by `DualShock4Identity`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`std::io::Error`] of kind `InvalidData` for an unsupported
+    /// report ID, a wrong length or leading ID byte, or a calibration report with a
+    /// zero motion denominator.
     pub fn with_feature_report(mut self, id: u8, bytes: &[u8]) -> std::io::Result<Self> {
         crate::sony_device_data::update_feature_pair(
             &mut self.calibration,
@@ -1118,6 +997,13 @@ impl DualShock4DeviceData {
         crate::sony_device_data::feature_from_pair(&self.calibration, &self.firmware, id)
     }
     /// Import a strict UTF-8 file selected by the caller at runtime.
+    ///
+    /// # Errors
+    ///
+    /// Returns any [`std::io::Error`] from reading the file, or one of kind
+    /// `InvalidData` when the file is too large, has an unsupported version line,
+    /// missing, malformed, reordered or extra rows, or reports that fail
+    /// validation.
     pub fn load_file(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
         let (calibration, firmware) = crate::sony_device_data::load_feature_pair(path, 0x02, 0xa3)?;
         Ok(Self {
@@ -1126,6 +1012,10 @@ impl DualShock4DeviceData {
         })
     }
     /// Write only calibration and firmware to a caller-selected file.
+    ///
+    /// # Errors
+    ///
+    /// Returns any [`std::io::Error`] from writing the file.
     pub fn save_file(&self, path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
         crate::sony_device_data::save(path, &self.calibration, &self.firmware)
     }
@@ -1141,6 +1031,10 @@ impl DualShock4DeviceData {
 pub struct DualShock4Identity([u8; 6]);
 impl DualShock4Identity {
     /// Generate identity from OS entropy. No provider is opened.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Open`] when OS entropy cannot be read.
     pub fn generate() -> Result<Self, ProviderError> {
         common::creation_identity().map(Self)
     }
@@ -1162,6 +1056,11 @@ impl DualShock4Identity {
         )
     }
     /// Restore pairing-feature bytes with locally administered unicast flags.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Open`] unless the bytes form a locally
+    /// administered unicast address.
     pub fn from_bytes(bytes: [u8; 6]) -> Result<Self, ProviderError> {
         common::validate_address(bytes, "DualShock4").map(Self)
     }
@@ -1226,6 +1125,15 @@ impl DualShock4Options {
 }
 
 /// Create an exact realization with fresh session state.
+///
+/// # Errors
+///
+/// Returns [`ProviderError::Unsupported`] for an unknown target, a realization
+/// the manifest cannot prepare, caller-supplied device data on Bluetooth-bus
+/// UHID, or a restored identity on a target other than USB- or Bluetooth-bus
+/// UHID; [`ProviderError::Preflight`] with `UnsupportedPlatform` for UHID off
+/// Linux; and [`ProviderError::Open`] from identity generation, session
+/// creation or the initial input report.
 pub fn create_dualshock4(
     options: CreationOptions,
     family: DualShock4Options,
@@ -1513,9 +1421,11 @@ impl crate::common::session_tests::ControllerFixture for DualShock4Controller {
 }
 #[cfg(test)]
 mod tests {
+    use super::codec::features;
     use super::surface::INPUT_TOPOLOGY;
     use super::*;
     use crate::common::session_tests::{ControllerFixture as _, InputFixture as _};
+    use gr_realization_api::NativeHidReportKey;
 
     fn neutral_inputs() -> DualShock4Inputs {
         let neutral = DualShock4Inputs::default();

@@ -1,6 +1,7 @@
 //! Source-derived Bluetooth-bus UHID framing for `DualShock` 4.
 //! Not a radio emulator, a physical descriptor capture or device fidelity proof.
-use super::{DualShock4SessionState, write_ds4_common, write_ds4_prefix};
+use super::DualShock4SessionState;
+use super::codec::{write_ds4_common, write_ds4_prefix};
 use crate::sony_crc;
 use gr_hid::{ReplyError, Report, ReportType};
 use gr_realization_api::{

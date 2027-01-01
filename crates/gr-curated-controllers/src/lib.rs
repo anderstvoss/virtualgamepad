@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-#![allow(clippy::missing_errors_doc)]
 //! Compiled, controller-native implementations for the curated public API.
 //!
 //! Controller modules deliberately share transport helpers, not controller
@@ -116,6 +115,9 @@ impl BatteryLevel {
         self.0
     }
 
+    /// # Errors
+    ///
+    /// Returns [`ControlError::ValueOutOfRange`] when `percent` exceeds 100.
     pub fn new(percent: u8) -> Result<Self, ControlError> {
         if percent > 100 {
             return Err(ControlError::ValueOutOfRange {

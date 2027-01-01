@@ -1,10 +1,94 @@
-//! Captured wired haptic PCM framing, with an explicitly bounded compat FIFO.
+//! Wired haptic PCM framing and a bounded protocol-feedback model.
 use gr_hid::{ReplyError, Report, ReportType};
 use std::collections::VecDeque;
 
+pub(super) const JOURNAL_LIMITS: crate::host_output::FamilyJournalLimits =
+    crate::host_output::FamilyJournalLimits {
+        records: 256,
+        bytes: 64 * 1024,
+        record_bytes: 256,
+        batch: 64,
+        hid_wire_bytes: 64,
+    };
+
+/// Accepted wired haptic stream and MIDI/LFO commands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SteamController2026HostCommand {
+    /// Operation 1 disables and 2 configures. Groups 2 and 5 select internal and pad pairs.
+    Configure { operation: u8, group: u8, mode: u8 },
+    /// Selector 0 is left internal and 4 is right internal.
+    Mono {
+        target: u8,
+        pcm: SteamController2026Pcm,
+    },
+    Stereo {
+        left: SteamController2026Pcm,
+        right: SteamController2026Pcm,
+    },
+    MidiLfo {
+        side: u8,
+        gain_db: i8,
+        frequency: u16,
+        duration_ms: u16,
+        lfo_frequency: u16,
+        depth: u8,
+    },
+}
+
+/// A channel of 8-kHz signed 16-bit PCM decoded from little-endian wire bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SteamController2026Pcm {
+    samples: [i16; 31],
+    len: u8,
+}
+
+impl SteamController2026Pcm {
+    /// Meaningful samples in wire order, excluding padding.
+    #[must_use]
+    pub fn samples(&self) -> &[i16] {
+        &self.samples[..usize::from(self.len)]
+    }
+
+    fn from_le_bytes(bytes: &[u8]) -> Self {
+        let mut samples = [0; 31];
+        for (sample, pair) in samples.iter_mut().zip(bytes.chunks_exact(2)) {
+            *sample = i16::from_le_bytes([pair[0], pair[1]]);
+        }
+        Self {
+            samples,
+            len: u8::try_from(bytes.len() / 2).expect("at most 31 PCM samples"),
+        }
+    }
+}
+
+impl SteamController2026HostCommand {
+    pub(super) fn from_packet(packet: &SteamController2026StreamPacket) -> Self {
+        match packet {
+            SteamController2026StreamPacket::Configure {
+                operation,
+                target,
+                mode,
+            } => Self::Configure {
+                operation: *operation,
+                group: *target,
+                mode: *mode,
+            },
+            SteamController2026StreamPacket::Mono { target, data } => Self::Mono {
+                target: *target,
+                pcm: SteamController2026Pcm::from_le_bytes(data),
+            },
+            SteamController2026StreamPacket::Stereo { left, right } => Self::Stereo {
+                left: SteamController2026Pcm::from_le_bytes(left),
+                right: SteamController2026Pcm::from_le_bytes(right),
+            },
+        }
+    }
+}
+
 /// A decoded host packet. PCM bytes are signed 16-bit little endian, 8 kHz.
 /// Each raw `target` value is protocol-native and interpreted within its report.
-/// Raw reverse output observations expose packets as well.
+/// This decoder operates on bytes supplied by the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SteamController2026StreamPacket {
     /// Captured operations: 1 disables; 2 configures mode 0. Targets 2/5 are
@@ -17,7 +101,7 @@ pub enum SteamController2026StreamPacket {
 }
 
 impl SteamController2026StreamPacket {
-    /// Decode a raw reverse-output callback. `payload` excludes the report ID.
+    /// Decode supplied output bytes. `payload` excludes the report ID.
     /// Returns None for unreviewed/malformed forms; no unbounded copy is made.
     #[must_use]
     pub fn from_output(report_id: u8, payload: &[u8]) -> Option<Self> {
@@ -69,7 +153,7 @@ impl SteamController2026StreamPacket {
 }
 
 /// Bounded retained diagnostics, not a recording or an audio sink. Slot order is
-/// feedback IDs [0, 1, 3, 4]. Raw reverse callbacks are optional observations.
+/// feedback IDs [0, 1, 3, 4].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SteamController2026StreamOutputs {
@@ -77,10 +161,9 @@ pub struct SteamController2026StreamOutputs {
     pub configured: [bool; 4],
     pub buffered_bytes: [u16; 4],
     pub received_bytes: [u64; 4],
-    /// Bytes exceeding the compat FIFO, signalled by feedback status 0x01.
-    /// The raw callback still contains the full original host write.
+    /// Bytes exceeding the protocol buffer, signalled by feedback status 0x01.
+    /// Accepted journal entries carry every sample in the original write.
     pub overrun_bytes: [u64; 4],
-    pub last_packet: Option<SteamController2026StreamPacket>,
 }
 
 // Compat policy, NOT measured retail FIFO capacity/thresholds. Physical evidence
@@ -103,14 +186,15 @@ struct Channel {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(super) struct StreamState {
+/// Models buffer occupancy and schedules status reports. Stores no PCM samples.
+pub(super) struct StreamFeedback {
     pub outputs: SteamController2026StreamOutputs,
     channels: [Channel; 4],
     feedback: VecDeque<(u8, u8)>,
     now: u64,
 }
 
-impl StreamState {
+impl StreamFeedback {
     pub fn new(enabled: bool) -> Self {
         Self {
             outputs: SteamController2026StreamOutputs {
@@ -148,7 +232,6 @@ impl StreamState {
         let mut next = self.clone();
         next.advance(now)?;
         next.apply(packet)?;
-        next.outputs.last_packet = Some(packet.clone());
         *self = next;
         Ok(())
     }

@@ -1022,6 +1022,7 @@ impl SteamController2026Controller {
     }
     shared!(edit_inputs, SteamController2026Inputs);
     shared!(host_outputs, SteamController2026Outputs);
+    shared!(host_output_journal, crate::SteamController2026HostCommand);
     shared!(surface, crate::ControllerSurface);
     shared!(wants_write);
     shared!(next_service_in);

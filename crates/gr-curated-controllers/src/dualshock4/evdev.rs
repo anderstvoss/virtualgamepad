@@ -5,7 +5,7 @@ use crate::sony_evdev::*;
 mod tests {
     use super::super::{
         DualShock4Inputs, DualShock4SessionState, DualShock4Status, DualShock4TouchContact,
-        ds4_evdev_frame, evdev_realization,
+        codec::ds4_evdev_frame, evdev_realization,
     };
     use super::*;
     use crate::common;

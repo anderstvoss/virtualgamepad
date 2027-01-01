@@ -19,6 +19,9 @@ pub(crate) trait HidDriver:
     type Hid: Protocol<State = Self::State, Output = RawReverseEvent> + Send;
     type HostCommand: Clone + Send;
     const JOURNAL_LIMITS: Option<FamilyJournalLimits> = None;
+    fn hid_journal_limits(&self) -> Option<FamilyJournalLimits> {
+        Self::JOURNAL_LIMITS
+    }
     fn attach_journal(_: &mut Self::Hid, _: Journal<Self::HostCommand>) {}
     const RETRY_NATIVE_REPLIES: bool = true;
     fn neutralize_state(state: &mut Self::State);
@@ -67,7 +70,15 @@ pub(crate) trait HidDriver:
 /// crate owns transport setup; curated controllers keep edit validation and
 /// typed output conversion. No socket or protocol type appears here.
 pub trait WorkerBridge<S>: Send {
+    /// # Errors
+    ///
+    /// Returns the [`ProviderError`] reported by the application worker, which
+    /// typically uses [`ProviderError::Write`] when it cannot submit `state`.
     fn update(&mut self, state: &S) -> Result<(), ProviderError>;
+    /// # Errors
+    ///
+    /// Returns the [`ProviderError`] reported by the worker read, typically
+    /// [`ProviderError::Read`] when the worker transport fails.
     fn output(&mut self) -> Result<Option<RawReverseEvent>, ProviderError>;
     fn diagnostics(&mut self) -> gr_realization_api::ProviderDiagnostics;
     /// Host object verified while establishing the worker attachment.
@@ -76,8 +87,17 @@ pub trait WorkerBridge<S>: Send {
     }
     /// Cumulative worker-side output loss, retained after closure.
     fn dropped_output_events(&self) -> u64;
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the worker's `close`, typically
+    /// [`ProviderError::Read`] when provider cleanup fails.
     fn close(&mut self) -> Result<(), ProviderError>;
     /// Refresh the latest validated snapshot independently of observations.
+    ///
+    /// # Errors
+    ///
+    /// Returns any [`ProviderError`] from the worker's refresh, typically
+    /// [`ProviderError::Read`] when the retained-output query fails.
     fn refresh_outputs(&mut self) -> Result<(), ProviderError> {
         Ok(())
     }
@@ -203,7 +223,7 @@ impl<D: HidDriver> ControllerSession<D> {
             Some(identity) => identity,
             None => driver.hid_identity()?,
         };
-        let journal = D::JOURNAL_LIMITS.map(Journal::new).transpose()?;
+        let journal = driver.hid_journal_limits().map(Journal::new).transpose()?;
         let mut protocol =
             driver.hid_protocol_for_target(request.session, identity, selection.target);
         if let Some(journal) = &journal {
@@ -232,7 +252,9 @@ impl<D: HidDriver> ControllerSession<D> {
         identity: [u8; 6],
         target: gr_realization_api::RealizationTarget,
     ) -> Self {
-        let journal = D::JOURNAL_LIMITS.map(|limits| Journal::new(limits).unwrap());
+        let journal = driver
+            .hid_journal_limits()
+            .map(|limits| Journal::new(limits).unwrap());
         if let Some(journal) = &journal {
             runtime
                 .update_protocol(|protocol| {

@@ -15,6 +15,11 @@ pub struct WiiExtensionCalibration {
 impl WiiExtensionCalibration {
     /// Validate the complete block's CRC32, or clear it with `None`.
     /// Layout: `wii-gap-dolphin-motionplus-crc32-calibration`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when the stored CRC32 does not
+    /// match the block.
     pub fn with_motion_plus(mut self, block: Option<[u8; 32]>) -> Result<Self, ControlError> {
         if let Some(bytes) = &block {
             let crc = crc32(bytes[..14].iter().chain(&bytes[16..30]).copied());
@@ -31,6 +36,11 @@ impl WiiExtensionCalibration {
 
     /// Validate the complete Nunchuk block, or clear it with `None`.
     /// Layout: `wii-gap-dolphin-nunchuk-calibration-layout`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when the stored additive checksum
+    /// does not match the block.
     pub fn with_nunchuk(mut self, block: Option<[u8; 16]>) -> Result<Self, ControlError> {
         validate_extension(block.as_ref())?;
         self.nunchuk = block;
@@ -39,6 +49,11 @@ impl WiiExtensionCalibration {
 
     /// Validate the complete Classic block, or clear it with `None`.
     /// Layout: `wii-gap-dolphin-classic-calibration-layout`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ControlError::UnsupportedControl`] when the stored additive checksum
+    /// does not match the block.
     pub fn with_classic(mut self, block: Option<[u8; 16]>) -> Result<Self, ControlError> {
         validate_extension(block.as_ref())?;
         self.classic = block;
