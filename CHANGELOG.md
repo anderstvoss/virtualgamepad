@@ -44,6 +44,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- Proposed ADR-0026 broker service and client protocol (vgsp), covering the
+  Alpha 2 integration and compatibility gate without implementation changes.
 - `scripts/feature-matrix.py` lists or runs clippy for every feature cell
   (workspace defaults and all features, plus each package with no defaults,
   each feature alone and all features), which CI's all-features lint misses.
