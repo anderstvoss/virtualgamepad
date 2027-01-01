@@ -190,7 +190,16 @@ fn frame_samples(position: usize, channels: usize, out: &mut [i16; 4]) {
     let high = i16::try_from(index / 32767 + 1).unwrap();
     let low = i16::try_from(index % 32767 + 1).unwrap();
     *out = match channels {
-        1 => [if position % 2 == 0 { high } else { -low }, 0, 0, 0],
+        1 => [
+            if position.is_multiple_of(2) {
+                high
+            } else {
+                -low
+            },
+            0,
+            0,
+            0,
+        ],
         2 => [high, low, 0, 0],
         4 => [high, low, -high, -low],
         _ => panic!("unsupported marker channel count"),
@@ -220,7 +229,7 @@ fn fill_markers(
         let block = *position / 128;
         let mut samples = [0; 4];
         if block < stamps.len() {
-            if *position % 128 == 0 {
+            if (*position).is_multiple_of(128) {
                 stamps[block].store(now, Ordering::Release);
             }
             frame_samples(*position, channels, &mut samples);
@@ -483,7 +492,7 @@ impl Observations {
         self.counts[index / 128].fetch_add(width as u64, Ordering::Release);
     }
     pub fn record_samples(&self, samples: &[i16], channels: usize, stamps: &[AtomicU64], now: u64) {
-        if ![1, 2, 4].contains(&channels) || samples.len() % channels != 0 {
+        if ![1, 2, 4].contains(&channels) || !samples.len().is_multiple_of(channels) {
             self.bad();
             return;
         }
@@ -492,7 +501,7 @@ impl Observations {
         }
     }
     pub fn record(&self, bytes: &[u8], channels: usize, stamps: &[AtomicU64], now: u64) {
-        if ![1, 2, 4].contains(&channels) || bytes.len() % (channels * 2) != 0 {
+        if ![1, 2, 4].contains(&channels) || !bytes.len().is_multiple_of(channels * 2) {
             self.bad();
             return;
         }

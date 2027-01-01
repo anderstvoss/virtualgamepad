@@ -85,7 +85,7 @@ impl Shared {
     pub fn snapshot(&self, endpoint: &str) -> Option<StreamTiming> {
         for _ in 0..8 {
             let before = self.seq.load(Ordering::Acquire);
-            if before == 0 || before % 2 != 0 {
+            if before == 0 || !before.is_multiple_of(2) {
                 continue;
             }
             let rate = self.rate.load(Ordering::Relaxed);

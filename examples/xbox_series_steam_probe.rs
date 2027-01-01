@@ -33,14 +33,18 @@ const BUTTONS: [B; 16] = [
 fn sample(step: usize, include_guide: bool) -> XboxSeriesInputs {
     let mut state = XboxSeriesInputs::default();
     match step {
-        0..32 => state.set_button(BUTTONS[step / 2], step % 2 == 0),
+        0..32 => state.set_button(BUTTONS[step / 2], step.is_multiple_of(2)),
         32..40 => {
             let axis = (step - 32) / 2;
-            state.sticks[axis / 2][axis % 2] = if step % 2 == 0 { i16::MIN } else { i16::MAX };
+            state.sticks[axis / 2][axis % 2] = if step.is_multiple_of(2) {
+                i16::MIN
+            } else {
+                i16::MAX
+            };
         }
         40..44 => {
             let mut triggers = [0; 2];
-            triggers[(step - 40) / 2] = if step % 2 == 0 { 1023 } else { 0 };
+            triggers[(step - 40) / 2] = if step.is_multiple_of(2) { 1023 } else { 0 };
             state
                 .set_triggers(triggers[0], triggers[1])
                 .expect("bounded trigger sample");
