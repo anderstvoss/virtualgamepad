@@ -325,7 +325,7 @@ fn wait_for_service(controller: &impl AcceptanceController) {
 }
 
 fn script_contact_active(contacts: bool, step: u16) -> bool {
-    contacts && step % 1250 >= 125 && (step / 100) % 2 == 0
+    contacts && step % 1250 >= 125 && (step / 100).is_multiple_of(2)
 }
 
 #[test]
@@ -373,7 +373,7 @@ fn apply_script_contacts(
         DualSenseControl::RightStickPress,
     ] {
         controller
-            .set_native(control, !neutral && (step / 100) % 2 == 0)
+            .set_native(control, !neutral && (step / 100).is_multiple_of(2))
             .unwrap();
     }
     for (index, direction) in [
@@ -1196,7 +1196,7 @@ fn apply_ds4_script_contacts(
         controller
             .set_digital(DigitalControlUpdate::FaceButton {
                 button,
-                pressed: !neutral && (step / 100) % 2 == 0,
+                pressed: !neutral && (step / 100).is_multiple_of(2),
             })
             .unwrap();
     }
@@ -1210,7 +1210,7 @@ fn apply_ds4_script_contacts(
         gr_curated_controllers::dualshock4::DualShock4Control::RightStickPress,
     ] {
         controller
-            .set_native(control, !neutral && (step / 100) % 2 == 0)
+            .set_native(control, !neutral && (step / 100).is_multiple_of(2))
             .unwrap();
     }
     for (index, direction) in [
@@ -1311,7 +1311,7 @@ fn apply_switch_script(controller: &mut gr_curated_controllers::SwitchProControl
     } else {
         i16::try_from(i32::from(step % 256) * 257 - 32768).unwrap()
     };
-    let pressed = !neutral && (step / 100) % 2 == 0;
+    let pressed = !neutral && (step / 100).is_multiple_of(2);
     for button in [
         FaceButton::North,
         FaceButton::South,
@@ -1436,7 +1436,7 @@ fn apply_xbox_script(controller: &mut gr_curated_controllers::Xbox360Controller,
     } else {
         i16::try_from(i32::from(step % 256) * 257 - 32768).unwrap()
     };
-    let pressed = !neutral && (step / 100) % 2 == 0;
+    let pressed = !neutral && (step / 100).is_multiple_of(2);
     for control in [
         Xbox360Control::A,
         Xbox360Control::B,

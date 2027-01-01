@@ -822,7 +822,9 @@ fn playback_payload(
     channels: usize,
 ) -> Option<&[u8]> {
     let frame_bytes = channels.checked_mul(2).filter(|n| *n != 0)?;
-    if size % frame_bytes != 0 || (stride != 0 && usize::try_from(stride).ok()? != frame_bytes) {
+    if !size.is_multiple_of(frame_bytes)
+        || (stride != 0 && usize::try_from(stride).ok()? != frame_bytes)
+    {
         return None;
     }
     bytes.get(offset..offset.checked_add(size)?)
