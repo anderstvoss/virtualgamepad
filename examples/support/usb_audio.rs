@@ -190,7 +190,16 @@ pub fn marker_frame(position: u64, channels: usize) -> [i16; 4] {
     let high = i16::try_from(index / 32_767 + 1).expect("bounded trial marker high");
     let low = i16::try_from(index % 32_767 + 1).expect("bounded trial marker low");
     if channels == 1 {
-        [if position % 2 == 0 { high } else { -low }, 0, 0, 0]
+        [
+            if position.is_multiple_of(2) {
+                high
+            } else {
+                -low
+            },
+            0,
+            0,
+            0,
+        ]
     } else {
         [high, low, -high, -low]
     }

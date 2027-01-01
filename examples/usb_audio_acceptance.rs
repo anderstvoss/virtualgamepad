@@ -82,7 +82,7 @@ impl PatternAudit {
             } else {
                 self.valid += 1;
             }
-        } else if self.valid < self.total_frames && self.valid % self.trial_frames != 0 {
+        } else if self.valid < self.total_frames && !self.valid.is_multiple_of(self.trial_frames) {
             self.interior_bad += 1;
         } else if frame.iter().all(|sample| *sample == 0) {
             self.idle_silence += 1;

@@ -1,5 +1,9 @@
 # Pre-alpha API refinement migration
 
+## Alpha 2 — minimum Rust version 1.87
+
+The workspace `rust-version` (MSRV) moves from 1.85 to 1.87 (owner decision 2027-01-01). RUSTSEC-2026-0752 (zbus deadlock, fixed in 5.19.3) failed the supply chain audit, and the patched zbus needs Rust 1.87. zbus reaches the tree only through the demo GUI's portal file dialog (`rfd` → `ashpd`), but the workspace shares one lockfile and one MSRV. No public API changes. Consumers building on Rust 1.85 or 1.86 need to upgrade their toolchain.
+
 ## Alpha 2 — stable controller identity derivation (#511)
 
 Additive ordinary-root and curated API: `DualSenseIdentity::derive(key)`,

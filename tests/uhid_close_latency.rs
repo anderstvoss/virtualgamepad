@@ -38,7 +38,7 @@ fn summarize(family: &str, transport: &str, case: &str, operation: &str, samples
     samples.sort_unstable();
     let ms = |duration: Duration| duration.as_secs_f64() * 1000.0;
     let mid = samples.len() / 2;
-    let median = if samples.len() % 2 == 0 {
+    let median = if samples.len().is_multiple_of(2) {
         f64::midpoint(ms(samples[mid - 1]), ms(samples[mid]))
     } else {
         ms(samples[mid])
