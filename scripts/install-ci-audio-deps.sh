@@ -22,6 +22,23 @@ for suite in "$VERSION_CODENAME" "$VERSION_CODENAME-updates"; do
 done
 printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu/ %s-security main universe\n' "$VERSION_CODENAME" >> "$sources"
 apt_options=(-o "Dir::Etc::sourcelist=$sources" -o 'Dir::Etc::sourceparts=-')
-apt-get "${apt_options[@]}" update
-DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install -y --no-install-recommends \
-  pkg-config libasound2-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev
+packages=(pkg-config libasound2-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev)
+
+# Retry the whole update + install transaction with bounded backoff. An index
+# fetch failure fails the attempt (APT::Update::Error-Mode=any), so a partial
+# index is never installed from.
+attempts=4
+for attempt in $(seq 1 "$attempts"); do
+  if apt-get "${apt_options[@]}" -o 'APT::Update::Error-Mode=any' update \
+    && DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install -y \
+      --no-install-recommends "${packages[@]}"; then
+    exit 0
+  fi
+  if [[ $attempt -eq $attempts ]]; then
+    echo "apt provisioning failed after $attempts attempts." >&2
+    exit 1
+  fi
+  delay=$((30 * attempt))
+  echo "apt provisioning attempt $attempt failed; retrying in ${delay}s." >&2
+  sleep "$delay"
+done
