@@ -387,6 +387,34 @@ mod tests {
         }
     }
     #[test]
+    fn native_bus_and_version_are_revision_specific_for_every_role() {
+        for revision in [WiiRemoteRevision::Original, WiiRemoteRevision::Tr] {
+            let expected_version = match revision {
+                WiiRemoteRevision::Original => 0x8601,
+                WiiRemoteRevision::Tr => 0,
+                WiiRemoteRevision::EarlyIntegratedPlus => unreachable!("unqualified revision"),
+            };
+            for role in [
+                Role::Core,
+                Role::Accel,
+                Role::Ir,
+                Role::MotionPlus,
+                Role::Nunchuk,
+                Role::Classic,
+            ] {
+                let NativeControllerRealization::Evdev(spec) = specification(role, revision) else {
+                    panic!("expected an evdev node for {role:?}");
+                };
+                assert_eq!(spec.bus_type, 0x05, "{revision:?} {role:?}");
+                assert_eq!(
+                    spec.identity.version, expected_version,
+                    "{revision:?} {role:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn plus_native_roles_preserve_all_source_controls_with_plus_identity() {
         for role in [
             Role::Core,
