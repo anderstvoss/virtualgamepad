@@ -672,6 +672,124 @@ mod tests {
         }
     }
     #[test]
+    fn required_observations_without_binding_cannot_prove_neutral() {
+        let device = owned();
+        let reference = NeutralReference::native(&device.family_id).unwrap();
+        for index in [1, 2, 3, 4] {
+            let mut events = prefix(&device);
+            events[index].device = None;
+            let result = evaluate(&device, &reference, &events, 100);
+            assert!(matches!(result.outcome, Outcome::Unavailable { .. }));
+            assert_eq!(result.timeline.first_valid_neutral_ns, None);
+        }
+        let mut events = prefix(&device);
+        events.push(event(
+            60,
+            None,
+            EventKind::Report(reference.expected.clone()),
+        ));
+        let result = evaluate(&device, &reference, &events, 100);
+        assert!(matches!(result.outcome, Outcome::Unavailable { .. }));
+        assert_eq!(result.timeline.first_report_ns, None);
+    }
+
+    #[test]
+    #[ignore = "bug: later neutral masks unbound discovery (#538)"]
+    fn unbound_discovery_remains_unavailable_even_after_owned_neutral() {
+        let device = owned();
+        let reference = NeutralReference::native(&device.family_id).unwrap();
+        let mut events = prefix(&device);
+        events[3].device = None;
+        events.push(event(
+            60,
+            Some(device.clone()),
+            EventKind::Report(reference.expected.clone()),
+        ));
+        let result = evaluate(&device, &reference, &events, 100);
+        assert_eq!(result.timeline.consumer_discovered_ns, None);
+        assert_eq!(result.timeline.first_valid_neutral_ns, Some(60));
+        assert!(
+            matches!(result.outcome, Outcome::Unavailable { .. }),
+            "{:?}",
+            result.outcome
+        );
+    }
+
+    #[test]
+    fn conflicting_owned_binding_takes_priority_over_later_neutral() {
+        let device = owned();
+        let reference = NeutralReference::native(&device.family_id).unwrap();
+        for field in 0..5 {
+            let mut conflict = device.clone();
+            match field {
+                0 => conflict.family_id.push_str("-other"),
+                1 => conflict.realization_id.push_str("-other"),
+                2 => conflict.requested_physical_path.push_str("-other"),
+                3 => conflict.sysfs_device.push_str("-other"),
+                4 => conflict.node_path.push_str("-other"),
+                _ => unreachable!(),
+            }
+            let mut events = prefix(&device);
+            events[3].device = Some(conflict);
+            events.push(event(
+                60,
+                Some(device.clone()),
+                EventKind::Report(reference.expected.clone()),
+            ));
+            let result = evaluate(&device, &reference, &events, 100);
+            assert_eq!(result.outcome, Outcome::WrongDevice);
+            assert_eq!(result.ignored_foreign_events, 0);
+            assert_eq!(result.timeline.consumer_discovered_ns, None);
+        }
+    }
+
+    #[test]
+    fn foreign_discovery_and_unbound_owned_sdl_marker_are_independent() {
+        let device = owned();
+        let reference = NeutralReference::native(&device.family_id).unwrap();
+        let mut events = prefix(&device);
+        events[3].creation_id = "foreign".into();
+        events[3].device = None;
+        events.push(event(55, None, EventKind::SdlProbeCompleted));
+        events.push(event(
+            60,
+            Some(device.clone()),
+            EventKind::Report(reference.expected.clone()),
+        ));
+        let result = evaluate(&device, &reference, &events, 100);
+        assert_eq!(result.outcome, Outcome::ValidNeutral);
+        assert_eq!(result.ignored_foreign_events, 1);
+        assert_eq!(result.timeline.consumer_discovered_ns, None);
+        assert_eq!(result.timeline.sdl_probe_complete_ns, Some(55));
+        assert_eq!(result.timeline.first_valid_neutral_ns, Some(60));
+    }
+
+    #[test]
+    fn undecodable_packet_does_not_replace_first_decodable_neutral() {
+        let device = owned();
+        let reference = NeutralReference::native(&device.family_id).unwrap();
+        let mut events = prefix(&device);
+        events.push(event(
+            55,
+            Some(device.clone()),
+            EventKind::Report(InputReport::HidWire(Vec::new())),
+        ));
+        let first = evaluate(&device, &reference, &events, 100);
+        assert!(matches!(first.outcome, Outcome::Unavailable { .. }));
+        assert_eq!(first.timeline.first_report_ns, Some(55));
+        assert_eq!(first.timeline.first_valid_neutral_ns, None);
+        events.push(event(
+            60,
+            Some(device.clone()),
+            EventKind::Report(reference.expected.clone()),
+        ));
+        let result = evaluate(&device, &reference, &events, 100);
+        assert_eq!(result.outcome, Outcome::ValidNeutral);
+        assert_eq!(result.timeline.first_report_ns, Some(55));
+        assert_eq!(result.timeline.first_valid_neutral_ns, Some(60));
+    }
+
+    #[test]
     fn interleaved_other_creation_is_ignored_even_if_report_is_neutral() {
         let owned = owned();
         let reference = NeutralReference::native("virtualgamepad.xbox360").unwrap();
