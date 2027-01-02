@@ -55,6 +55,50 @@ class PrivateDeviceDataTests(unittest.TestCase):
                 ['generic.bin', 'sony-feature.bin', 'switch-spi.bin'],
             )
 
+    def test_agent_harness_and_bytecode_ignores_keep_source_and_tracked_files_visible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+
+            def git(*args, stdin=None, status=0):
+                result = subprocess.run(
+                    ['git', '-c', 'core.excludesFile=', *args], cwd=repo,
+                    input=stdin, text=True, capture_output=True, check=False,
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                return result.stdout.splitlines()
+
+            git('init', '-q')
+            (repo / '.gitignore').write_bytes((SCRIPT.parents[1] / '.gitignore').read_bytes())
+            ignored = [
+                '.claude/scratch.txt',
+                '.codex/work/state.txt',
+                'target/harness/run.txt',
+                'scripts/tests/__pycache__/module.cpython-314.pyc',
+                'nested/package/bytecode.pyc',
+            ]
+            visible = [
+                '.agents/.gitkeep',
+                'crates/ordinary/src/lib.rs',
+                'scripts/tests/test_case.py',
+                'scripts/tests/cache/module.py',
+                'harness/source.rs',
+            ]
+            sentinel = 'target/harness/tracked.rs'
+            for name in [*ignored, *visible, sentinel]:
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('synthetic fixture\n')
+            git('add', '--', '.gitignore', *visible)
+            git('add', '-f', '--', sentinel)
+
+            candidates = [*ignored, *visible, sentinel]
+            self.assertEqual(git('check-ignore', '--stdin', stdin='\n'.join(candidates)), ignored)
+            self.assertEqual(git('check-ignore', '--no-index', '--stdin',
+                                 stdin='\n'.join(candidates)), [*ignored, sentinel])
+            self.assertEqual(git('check-ignore', '--no-index', '--', *visible, status=1), [])
+            self.assertEqual(set(git('ls-files')), {'.gitignore', *visible, sentinel})
+            self.assertEqual(git('ls-files', '--others', '--exclude-standard'), [])
+
     def test_ignore_rules_and_existing_index(self):
         root = SCRIPT.parents[1]
         self.assertEqual(guard.violations(root), [])
