@@ -1,9 +1,9 @@
 //! Synthetic controller identity conformance, intentionally independent of a host.
 use gr_curated_controllers::{
-    dualsense::{DualSenseIdentity, DualSenseOptions},
-    dualshock4::{DualShock4Identity, DualShock4Options},
+    dualsense::{DualSenseDeviceData, DualSenseIdentity, DualSenseOptions},
+    dualshock4::{DualShock4DeviceData, DualShock4Identity, DualShock4Options},
     steam_controller_2026::{SteamController2026Identity, SteamController2026Options},
-    switch_pro::{SwitchProIdentity, SwitchProOptions},
+    switch_pro::{SwitchProIdentity, SwitchProOptions, SwitchProSpiImage},
     wii_remote::{WiiRemoteIdentity, WiiRemoteOptions},
     xbox_series::{XboxSeriesIdentity, XboxSeriesOptions},
     xbox360::Xbox360Options,
@@ -111,13 +111,53 @@ fn xbox_360_has_no_caller_device_serial_option() {
 }
 
 #[test]
-#[ignore = "p10b"]
-fn sony_calibration_and_firmware_caller_overrides_remain_pending() {
-    unimplemented!("p10b must add caller-supplied Sony feature data and verify replies");
+fn sony_feature_overrides_validate_before_creation_and_round_trip_in_options() {
+    macro_rules! check {
+        ($data:ty, $options:ty, $id:expr) => {{
+            let defaults = <$data>::default();
+            let original = defaults.feature_report($id).unwrap();
+            let mut selected = original.to_vec();
+            selected[3] ^= 1;
+            let changed = defaults.with_feature_report($id, &selected).unwrap();
+            assert_eq!(changed.feature_report($id), Some(selected.as_slice()));
+            assert_eq!(defaults.feature_report($id), Some(original));
+            assert_ne!(changed, defaults);
+            assert_eq!(
+                <$options>::default()
+                    .with_device_data(changed)
+                    .device_data(),
+                Some(changed)
+            );
+
+            let mut oversized = selected.clone();
+            oversized.push(0);
+            let mut wrong_prefix = selected.clone();
+            wrong_prefix[0] ^= 1;
+            for (id, bytes) in [
+                ($id, &selected[..selected.len() - 1]),
+                ($id, oversized.as_slice()),
+                ($id, wrong_prefix.as_slice()),
+                (0xff, selected.as_slice()),
+            ] {
+                assert_eq!(
+                    defaults.with_feature_report(id, bytes).unwrap_err().kind(),
+                    std::io::ErrorKind::InvalidData
+                );
+            }
+        }};
+    }
+    check!(DualSenseDeviceData, DualSenseOptions, 0x20);
+    check!(DualShock4DeviceData, DualShock4Options, 0xa3);
 }
 
 #[test]
-#[ignore = "p10c"]
-fn switch_pro_spi_caller_image_override_remains_pending() {
-    unimplemented!("p10c must add a caller-supplied Switch Pro SPI image and verify replies");
+fn switch_pro_spi_override_is_owned_by_each_options_value() {
+    let first = SwitchProSpiImage::import_raw(0x6050, &[1; 12]).unwrap();
+    let second = first.clone().with_region(0x6050, &[2; 12]).unwrap();
+    let options = SwitchProOptions::default().with_spi_image(first.clone());
+    let other = options.clone().with_spi_image(second.clone());
+    assert_eq!(options.spi_image(), Some(&first));
+    assert_eq!(other.spi_image(), Some(&second));
+    assert_ne!(first, second);
+    assert!(SwitchProOptions::default().spi_image().is_none());
 }

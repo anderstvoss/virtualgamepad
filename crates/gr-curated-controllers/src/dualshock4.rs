@@ -1445,6 +1445,54 @@ mod tests {
     }
 
     #[test]
+    fn dualshock4_feature_gets_are_isolated_per_instance() {
+        let defaults = DualShock4DeviceData::default();
+        let original = defaults.feature_report(0xa3).unwrap();
+        let changed = |marker| {
+            let mut bytes = original.to_vec();
+            bytes[3] = marker;
+            defaults.with_feature_report(0xa3, &bytes).unwrap()
+        };
+        let first = changed(17);
+        let second = changed(29);
+        let target = RealizationTarget::LINUX_UHID_USB;
+        crate::common::session_tests::assert_feature_overrides(
+            [
+                DualShock4Definition {
+                    device_data: Some(first),
+                    ..Default::default()
+                },
+                DualShock4Definition {
+                    device_data: Some(second),
+                    ..Default::default()
+                },
+                DualShock4Definition::default(),
+            ],
+            target,
+            0xa3,
+            [
+                first.feature_report(0xa3).unwrap(),
+                second.feature_report(0xa3).unwrap(),
+                original,
+            ],
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bluetooth_refuses_explicit_device_data_before_provider_open() {
+        let result = create_dualshock4(
+            CreationOptions {
+                target: RealizationTarget::LINUX_UHID_BLUETOOTH,
+                session: RealizationSessionId(1),
+            },
+            DualShock4Options::default().with_device_data(DualShock4DeviceData::default()),
+        );
+        assert!(matches!(result, Err(ProviderError::Unsupported { reason })
+            if reason.contains("device data") && reason.contains("Bluetooth")));
+    }
+
+    #[test]
     fn input_values_are_independent_of_battery_and_controller_clocks() {
         use common::session_tests::input_validation_session as validation_session;
         let neutral = neutral_inputs();

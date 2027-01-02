@@ -170,6 +170,26 @@ class SteamSnapshotCliTests(unittest.TestCase):
                           [self.alpha_baseline, self.wii_baseline, self.steam_baseline]],
                          self.original_baselines)
 
+    def test_cli_rejects_public_family_spec_reexport_in_steam_only(self):
+        source = self.root / 'fixture.rs'
+        docs = self.root / 'fixture-docs'
+        definition = 'mod supporting { pub struct FamilySpec; }\npub struct State;\n'
+        source.write_text(definition)
+        render_fixture(source, docs)
+        steam = docs / 'snapshot_fixture'
+        self.steam_baseline.write_text(json.dumps(api.steam_snapshot(steam)))
+        arguments = ('--steam-doc-root', str(steam))
+        self.assertIn('Steam supporting API matches', self.run_check(*arguments))
+        source.write_text(definition + 'pub use supporting::FamilySpec;\n')
+        render_fixture(source, docs)
+        self.assertIn('FamilySpec', (steam / 'index.html').read_text())
+        with redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit) as raised:
+            self.run_check(*arguments)
+        self.assertEqual(raised.exception.code, 1)
+        self.assertIn('Steam supporting API changed', error.getvalue())
+        self.assertEqual(self.alpha_baseline.read_bytes(), self.original_baselines[0])
+        self.assertEqual(self.wii_baseline.read_bytes(), self.original_baselines[1])
+
     def test_cli_missing_steam_baseline_fails_instead_of_accepting_unreviewed_api(self):
         self.steam_baseline.unlink()
         with redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit) as raised:

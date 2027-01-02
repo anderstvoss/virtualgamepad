@@ -326,6 +326,78 @@ fn probes<D: HidDriver>(driver: &D, numbered: [bool; 3], features: &[(u8, usize)
     drop(rt);
     assert_eq!(io.lock().unwrap().destroys, 1);
 }
+/// Interleave two explicit overrides with a default instance.
+pub(crate) fn assert_feature_overrides<D: HidDriver>(
+    drivers: [D; 3],
+    target: RealizationTarget,
+    report_id: u8,
+    expected: [&[u8]; 3],
+) {
+    let mut instances = drivers.map(|driver| snapshot_session(driver, target, [true; 3]));
+    for (session, _) in &mut instances {
+        session.service_hid().unwrap();
+    }
+    for (round, index) in [0, 1, 2, 1, 0].into_iter().enumerate() {
+        let (session, record) = &mut instances[index];
+        let request_id = u32::try_from(round).unwrap();
+        let before = {
+            let mut record = record.lock().unwrap();
+            record
+                .events
+                .push_back(RawReverseEvent::HidGetReportRequest {
+                    request_id,
+                    report_id,
+                    report_type: 0,
+                });
+            record.sent.len()
+        };
+        session.service_hid().unwrap();
+        let mut wire = expected[index].to_vec();
+        if target == RealizationTarget::LINUX_UHID_BLUETOOTH {
+            let trailer = wire.len() - 4;
+            // Independent, most-significant-bit-first reference for the feature envelope.
+            let mut crc = u32::MAX;
+            for byte in std::iter::once(0xa3_u8).chain(wire[..trailer].iter().copied()) {
+                crc ^= u32::from(byte.reverse_bits()) << 24;
+                for _ in 0..8 {
+                    crc = (crc << 1) ^ if crc & (1 << 31) != 0 { 0x04c1_1db7 } else { 0 };
+                }
+            }
+            let crc = (!crc.reverse_bits()).to_le_bytes();
+            wire[trailer..].copy_from_slice(&crc);
+        }
+        let record = record.lock().unwrap();
+        assert!(record.events.is_empty());
+        let replies: Vec<_> = record.sent[before..]
+            .iter()
+            .filter(|frame| matches!(frame, ProviderFrame::HidGetReportReply { .. }))
+            .collect();
+        assert_eq!(
+            replies,
+            [&ProviderFrame::HidGetReportReply {
+                request_id,
+                status: 0,
+                bytes: wire,
+            }]
+        );
+    }
+    for (index, (session, record)) in instances.iter_mut().enumerate() {
+        session.service_hid().unwrap();
+        session.close();
+        session.close();
+        let record = record.lock().unwrap();
+        assert_eq!(record.destroys, 1);
+        assert_eq!(
+            record
+                .sent
+                .iter()
+                .filter(|frame| matches!(frame, ProviderFrame::HidGetReportReply { .. }))
+                .count(),
+            if index == 2 { 1 } else { 2 }
+        );
+    }
+}
+
 /// The mock transport sees synthetic reports, not a host or physical device.
 fn synthetic_feature<D: HidDriver>(
     driver: &D,

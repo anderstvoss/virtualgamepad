@@ -294,6 +294,179 @@ class BrokerLiveTests(unittest.TestCase):
                            complete.replace('passed=true','passed=true-extra',1), complete.replace('marker_exchange','sample_factory')):
             self.assertFalse(module.factory_markers_complete(incomplete))
 
+    @contextlib.contextmanager
+    def sealed_observer(self, command, *, substitute=False):
+        # This is a marker for the mocked launcher, never an executable.
+        image = b'\x7fELFsynthetic observer'
+        digest = hashlib.sha256(image).digest()
+        source = os.memfd_create('observer-fixture', os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+        try:
+            os.write(source, image)
+            fcntl.fcntl(source, fcntl.F_ADD_SEALS,
+                        fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW |
+                        fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
+            received = os.dup(source)
+            requested = hashlib.sha256(b"other").digest() if substitute else digest
+            peer = Mock()
+            peer.recv.return_value = command
+            peer.recvmsg.return_value = (
+                requested,
+                [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [received]).tobytes())],
+                0, None,
+            )
+            frozen = []
+            capture = module.sealed_probe_image
+
+            def verify(descriptor, expected):
+                self.assertEqual(descriptor, received)
+                self.assertEqual(expected, requested)
+                frozen.append(capture(descriptor, expected))
+                return frozen[-1]
+
+            with patch.object(module.os, 'geteuid', return_value=1000), \
+                 patch.object(module, 'sealed_probe_image', side_effect=verify), \
+                 patch.object(module, 'private_probe_graph', return_value=contextlib.nullcontext({})), \
+                 patch('builtins.print'):
+                yield peer, digest, frozen
+            self.assertEqual(len(frozen), 0 if substitute else 1)
+            for descriptor in (received, *frozen):
+                with self.assertRaises(OSError):
+                    os.fstat(descriptor)
+            self.assertEqual(os.pread(source, len(image), 0), image)
+        finally:
+            os.close(source)
+
+    def observer_receipt(self):
+        cells = [
+            f'public_usb_sample_factory family={family} playback={playback} microphone={microphone} passed=true'
+            for family in ('dualsense', 'dualshock4', 'xbox360')
+            for playback in ('Samples', 'NativeClient')
+            for microphone in ('Samples', 'NativeClient')
+        ]
+        return '\n'.join(cells + ['test result: ok. 1 passed; 0 failed'])
+
+    def test_factory_launch_uses_verified_descriptor_and_exact_scenario(self):
+        with self.sealed_observer(b'R') as (peer, digest, frozen):
+            def launch(command, **options):
+                self.assertEqual(options['pass_fds'], tuple(frozen))
+                self.assertEqual(command, [
+                    f'/proc/self/fd/{frozen[0]}', '--exact', module.ROOT_FACTORY_TEST,
+                    '--ignored', '--nocapture',
+                ])
+                self.assertEqual(options['timeout'], module.PUBLIC_FACTORY_TIMEOUT)
+                self.assertEqual(options['env']['VIRTUALGAMEPAD_PUBLIC_USB_SAMPLE_LAB'], '1')
+                self.assertEqual(options['env']['VIRTUALGAMEPAD_PUBLIC_USB_NATIVE_OWNERSHIP_LAB'], '1')
+                self.assertNotIn('VIRTUALGAMEPAD_PUBLIC_USB_SAMPLE_MARKER_LAB', options['env'])
+                data = os.pread(frozen[0], os.fstat(frozen[0]).st_size, 0)
+                self.assertEqual(hashlib.sha256(data).digest(), digest)
+                options['stdout'].write(self.observer_receipt().encode())
+                return Mock(returncode=0)
+
+            with patch.object(module.subprocess, 'run', side_effect=launch) as run:
+                receipt = module.public_factory_probe(peer)
+            run.assert_called_once()
+            self.assertEqual(receipt['binary_sha256'], digest.hex())
+            self.assertEqual(receipt['stdout'], self.observer_receipt())
+            self.assertEqual(receipt['status'], 'passed')
+            peer.sendall.assert_called_once_with(b'F')
+
+    def test_substitute_image_is_rejected_before_launch_and_descriptor_is_closed(self):
+        with self.sealed_observer(b'R', substitute=True) as (peer, _, _):
+            with patch.object(module.subprocess, 'run') as run:
+                with self.assertRaisesRegex(ValueError, 'digest differs'):
+                    module.public_factory_probe(peer)
+            run.assert_not_called()
+            peer.sendall.assert_not_called()
+
+    def test_successful_exit_with_wrong_scenario_or_incomplete_cells_is_rejected(self):
+        valid = self.observer_receipt()
+        for text in (valid.replace('sample_factory', 'marker_exchange'),
+                     valid.partition('\n')[2],
+                     valid + '\n' + valid.splitlines()[0]):
+            with self.subTest(case=text.splitlines()[0]), self.sealed_observer(b'R') as (peer, _, _):
+                def launch(_command, **options):
+                    options['stdout'].write(text.encode())
+                    return Mock(returncode=0)
+
+                with patch.object(module.subprocess, 'run', side_effect=launch):
+                    with self.assertRaisesRegex(ValueError, 'failed or selected zero'):
+                        module.public_factory_probe(peer)
+                peer.sendall.assert_called_once_with(b'E')
+
+    def test_direct_control_receipt_identifies_selected_image(self):
+        with self.sealed_observer(b'D') as (peer, digest, frozen):
+            def launch(command, **options):
+                self.assertIn(f'/proc/self/fd/{frozen[0]}', command)
+                self.assertEqual(options['pass_fds'], tuple(frozen))
+                self.assertEqual(command[command.index('--exact') + 1], module.RUST_DIRECT_CONTROL_TEST)
+                options['stdout'].write(self.direct_control_receipt().encode())
+                return Mock(returncode=0)
+
+            with patch.object(module.subprocess, 'Popen', side_effect=launch) as spawn, \
+                 patch.object(module, 'owned_thread_scheduling', return_value={}), \
+                 patch.object(module, 'stop_private_child') as stop:
+                receipt = module.public_factory_probe(peer)
+            self.assertEqual(spawn.call_count, 3)
+            self.assertEqual(stop.call_count, 3)
+            self.assertEqual(receipt['binary_sha256'], digest.hex())
+            self.assertEqual([trial['trial'] for trial in receipt['trials']], [1, 2, 3])
+            self.assertTrue(all(trial['accepted'] for trial in receipt['trials']))
+            peer.sendall.assert_called_once_with(b'F')
+
+    def test_c_control_ledger_frames_match_each_selected_image_trial(self):
+        with self.sealed_observer(b'C') as (peer, digest, frozen):
+            children = []
+
+            def launch(command, **options):
+                image, writer = options['pass_fds']
+                self.assertEqual(image, frozen[0])
+                self.assertIn(f'/proc/self/fd/{image}', command)
+                self.assertEqual(command[-1], f'fd:{writer}')
+                self.assertEqual(hashlib.sha256(os.pread(image, 4096, 0)).digest(), digest)
+                options['stdout'].write(json.dumps(self.c_receipt()).encode())
+                child = Mock(returncode=0)
+                children.append(child)
+                os.write(writer, f'synthetic trial {len(children)}'.encode())
+                return child
+
+            with patch.object(module.subprocess, 'Popen', side_effect=launch), \
+                 patch.object(module.subprocess, 'check_output', return_value=json.dumps(self.c_graph()).encode()), \
+                 patch.object(module.subprocess, 'run'), \
+                 patch.object(module, 'owned_thread_scheduling', return_value={}), \
+                 patch.object(module, 'stop_private_child') as stop:
+                receipt = module.public_factory_probe(peer)
+            self.assertEqual(receipt['binary_sha256'], digest.hex())
+            self.assertEqual(receipt['status'], 'passed')
+            self.assertEqual(stop.call_count, 3)
+            frames = [call.args[0] for call in peer.sendall.call_args_list]
+            self.assertEqual(frames[-1], b'F')
+            self.assertEqual(len(frames), 4)
+            for index, (frame, trial) in enumerate(zip(frames[:-1], receipt['trials'], strict=True), 1):
+                self.assertEqual(trial['trial'], index)
+                self.assertTrue(trial['accepted'])
+                self.assertEqual(frame[:1], b'G')
+                payload = frame[37:]
+                self.assertEqual(struct.unpack('!I', frame[1:5])[0], len(payload))
+                self.assertEqual(trial['ledger_bytes'], len(payload))
+                self.assertEqual(frame[5:37], hashlib.sha256(payload).digest())
+                self.assertEqual(trial['ledger_sha256'], frame[5:37].hex())
+                raw = gzip.decompress(payload)
+                self.assertEqual(trial['ledger_raw_bytes'], len(raw))
+                self.assertEqual(raw, f'synthetic trial {index}'.encode())
+
+    @unittest.skip("bug: direct control accepts a mismatched image receipt (#538)")
+    def test_direct_control_rejects_a_successful_receipt_for_another_image(self):
+        with self.sealed_observer(b'D') as (peer, digest, _):
+            other = hashlib.sha256(b'different observer').hexdigest()
+            self.assertNotEqual(digest.hex(), other)
+            receipt = dict(status='passed', binary_sha256=other, trials=[
+                dict(trial=index, exit_status=0, accepted=True) for index in range(1, 4)
+            ])
+            with patch.object(module, 'independent_rust_probe', return_value=receipt):
+                with self.assertRaises(ValueError):
+                    module.public_factory_probe(peer)
+            peer.sendall.assert_called_once_with(b'E')
+
     def test_probe_image_capture_rejects_corruption_non_elf_and_non_regular(self):
         for data, expected in ((b'not ELF', hashlib.sha256(b'not ELF').digest()),
                                (b'\x7fELFsynthetic', bytes(32))):

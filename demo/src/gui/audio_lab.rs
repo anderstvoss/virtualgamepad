@@ -1119,6 +1119,130 @@ while True:
     }
 
     #[test]
+    fn audio_diagnostic_labels_bind_to_independent_provider_and_activity_counters() {
+        // AudioDiagnostics is opaque to the demo. Check the real call site's
+        // bindings separately from the grid, without adding a test-only API.
+        let (_, body) = include_str!("audio_lab.rs")
+            .split_once("fn draw_diagnostics(")
+            .unwrap();
+        let (body, _) = body.split_once("fn optional_frames(").unwrap();
+        let compact: String = body.chars().filter(|ch| !ch.is_whitespace()).collect();
+        for (label, expression) in [
+            (
+                "Playback underrun frames",
+                "view.health.underrun_frames().to_string()",
+            ),
+            (
+                "Dropped playback frames",
+                "view.health.dropped_playback_frames().to_string()",
+            ),
+            (
+                "Playback frames",
+                "view.activity.playback_frames.to_string()",
+            ),
+            (
+                "Playback read discontinuities",
+                "view.activity.discontinuities.to_string()",
+            ),
+            (
+                "Microphone accepted",
+                r#"format!("{}frames",view.activity.microphone_frames)"#,
+            ),
+        ] {
+            let label = label.replace(' ', "");
+            let binding = format!(r#"("{label}",{expression}"#);
+            assert_eq!(compact.matches(&binding).count(), 1, "{binding}");
+        }
+    }
+
+    #[test]
+    fn audio_diagnostic_grid_keeps_distinct_values_during_busy_worker_frames() {
+        use std::sync::Mutex;
+        type Counters = (u64, u64, Activity);
+
+        let activity = Activity {
+            playback_frames: 101,
+            microphone_frames: 203,
+            discontinuities: 5,
+            first_playback_frame: Some(89),
+            ..Activity::default()
+        };
+        let worker = Mutex::new(Some((7_u64, 13_u64, activity)));
+        let mut cached = None;
+        let context = egui::Context::default();
+        let mut render = |observed: Option<&Option<Counters>>| {
+            super::super::update_cached_snapshot(&mut cached, observed);
+            let (underruns, dropped, activity) = cached.as_ref().unwrap();
+            let rows = [
+                ("Playback underrun frames", underruns.to_string()),
+                ("Dropped playback frames", dropped.to_string()),
+                ("Playback frames", activity.playback_frames.to_string()),
+                (
+                    "Playback read discontinuities",
+                    activity.discontinuities.to_string(),
+                ),
+                (
+                    "Latest segment",
+                    activity.first_playback_frame.unwrap().to_string(),
+                ),
+                (
+                    "Microphone accepted",
+                    format!("{} frames", activity.microphone_frames),
+                ),
+            ];
+            let output = context.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(620.0, 300.0),
+                    )),
+                    ..Default::default()
+                },
+                |context| {
+                    egui::CentralPanel::default().show(context, |ui| {
+                        draw_diagnostic_metric_rows(ui, &rows);
+                    });
+                },
+            );
+            let text: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| {
+                    if let egui::epaint::Shape::Text(text) = &shape.shape {
+                        Some(text.galley.job.text.as_str())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            assert_eq!(
+                text,
+                [
+                    "Playback underrun frames",
+                    "7",
+                    "Dropped playback frames",
+                    "13",
+                    "Playback frames",
+                    "101",
+                    "Playback read discontinuities",
+                    "5",
+                    "Latest segment",
+                    "89",
+                    "Microphone accepted",
+                    "203 frames",
+                ]
+            );
+        };
+        render(Some(&worker.lock().unwrap()));
+        let held = worker.lock().unwrap();
+        let busy = worker.try_lock();
+        assert!(busy.is_err());
+        render(busy.as_ref().ok().map(|snapshot| &**snapshot));
+        drop(held);
+        render(Some(&worker.lock().unwrap()));
+    }
+
+    #[test]
     fn audio_diagnostic_rows_keep_their_height_as_live_counts_change() {
         let context = egui::Context::default();
         let mut previous_height: Option<f32> = None;
