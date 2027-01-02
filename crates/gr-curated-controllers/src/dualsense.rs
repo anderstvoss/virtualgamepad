@@ -1845,6 +1845,42 @@ mod tests {
     use gr_controller_contract::RealizationValidationStatus;
 
     #[test]
+    fn dualsense_feature_gets_are_isolated_per_instance() {
+        let defaults = DualSenseDeviceData::default();
+        let original = defaults.feature_report(0x20).unwrap();
+        let changed = |marker| {
+            let mut bytes = original.to_vec();
+            bytes[3] = marker;
+            defaults.with_feature_report(0x20, &bytes).unwrap()
+        };
+        let first = changed(17);
+        let second = changed(29);
+        for target in [
+            RealizationTarget::LINUX_UHID_USB,
+            RealizationTarget::LINUX_UHID_BLUETOOTH,
+        ] {
+            crate::common::session_tests::assert_feature_overrides(
+                [
+                    DualSenseDefinition {
+                        device_data: Some(first),
+                    },
+                    DualSenseDefinition {
+                        device_data: Some(second),
+                    },
+                    DualSenseDefinition::default(),
+                ],
+                target,
+                0x20,
+                [
+                    first.feature_report(0x20).unwrap(),
+                    second.feature_report(0x20).unwrap(),
+                    original,
+                ],
+            );
+        }
+    }
+
+    #[test]
     fn bluetooth_typed_output_reaches_service_callback() {
         use crate::common::session_tests::snapshot_session;
 

@@ -2959,6 +2959,72 @@ mod tests {
     }
 
     #[test]
+    fn switch_pro_host_reads_preserve_override_after_rejected_write() {
+        use crate::common::session_tests::snapshot_session;
+        use gr_realization_api::RawReverseEvent;
+
+        let image = SwitchProSpiImage::import_raw(0x6050, &[7; 12]).unwrap();
+        let (mut session, record) = snapshot_session(
+            SwitchProDefinition { spi_image: image },
+            RealizationTarget::LINUX_UHID_USB,
+            [true, true, false],
+        );
+        session.service_hid().unwrap();
+        for (request_id, command, status) in [(1, 0x10, 0), (2, 0x11, -22), (3, 0x10, 0)] {
+            let mut bytes = vec![0; 11];
+            bytes[0] = 1;
+            bytes[10] = command;
+            bytes.extend_from_slice(&0x6050_u32.to_le_bytes());
+            bytes.push(12);
+            if command == 0x11 {
+                bytes.resize(65, 0);
+            }
+            let before = {
+                let mut record = record.lock().unwrap();
+                record
+                    .events
+                    .push_back(RawReverseEvent::HidSetReportRequest {
+                        request_id,
+                        report_id: 1,
+                        report_type: 1,
+                        bytes,
+                    });
+                record.sent.len()
+            };
+            session.service_hid().unwrap();
+            let record = record.lock().unwrap();
+            let sent = &record.sent[before..];
+            assert!(record.events.is_empty());
+            assert_eq!(
+                sent.iter()
+                    .filter(|frame| matches!(frame, ProviderFrame::HidSetReportReply { .. }))
+                    .collect::<Vec<_>>(),
+                [&ProviderFrame::HidSetReportReply { request_id, status }]
+            );
+            let replies: Vec<_> = sent
+                .iter()
+                .filter_map(|frame| match frame {
+                    ProviderFrame::HidInput {
+                        report_id: Some(0x21),
+                        bytes,
+                    } => Some(bytes),
+                    _ => None,
+                })
+                .collect();
+            if command == 0x10 {
+                assert_eq!(replies.len(), 1);
+                assert_eq!(replies[0][12..14], [0x90, command]);
+                assert_eq!(replies[0][19..31], [7; 12]);
+            } else {
+                assert!(replies.is_empty());
+            }
+        }
+        session.close();
+        session.close();
+        assert_eq!(record.lock().unwrap().destroys, 1);
+    }
+
+    #[test]
     fn spi_host_writes_leave_caller_image_unchanged_and_options_restore_it() {
         let image = SwitchProSpiImage::default()
             .with_region(0x8010, &[0x11, 0x22])
