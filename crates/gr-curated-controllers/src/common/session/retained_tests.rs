@@ -64,6 +64,14 @@ impl NativeProviderSession for Fake {
     }
 }
 fn hid<D: HidDriver>(driver: D, numbered: [bool; 3]) -> (ControllerSession<D>, Arc<Mutex<Record>>) {
+    hid_for_target(driver, numbered, RealizationTarget::LINUX_UHID_USB)
+}
+
+fn hid_for_target<D: HidDriver>(
+    driver: D,
+    numbered: [bool; 3],
+    target: RealizationTarget,
+) -> (ControllerSession<D>, Arc<Mutex<Record>>) {
     let record = Arc::new(Mutex::new(Record::default()));
     let transport = HidTransport::from_session(
         Box::new(Fake(record.clone())),
@@ -72,19 +80,14 @@ fn hid<D: HidDriver>(driver: D, numbered: [bool; 3]) -> (ControllerSession<D>, A
     );
     let identity = super::super::test_address(2);
     let runtime = Runtime::new(
-        driver.hid_protocol(RealizationSessionId(7), identity),
+        driver.hid_protocol_for_target(RealizationSessionId(7), identity, target),
         transport,
         7,
         Limits::default(),
     )
     .unwrap();
     (
-        ControllerSession::injected_hid(
-            driver,
-            runtime,
-            identity,
-            gr_realization_api::RealizationTarget::LINUX_UHID_USB,
-        ),
+        ControllerSession::injected_hid(driver, runtime, identity, target),
         record,
     )
 }
@@ -104,6 +107,108 @@ fn output<D: HidDriver>(
         });
     session.service_hid().unwrap();
 }
+#[test]
+fn dualsense_current_rule_unflagged_zero_preserves_motors_until_flagged_stop() {
+    use crate::dualsense::{DualSenseHidOutput, decode_dualsense_hid_output};
+    use crate::host_output::{HostHidSubmission, HostOutputCommand, HostOutputKind};
+
+    for (target, header) in [
+        (RealizationTarget::LINUX_UHID_USB, &[2][..]),
+        (RealizationTarget::LINUX_UHID_BLUETOOTH, &[0x31, 0x02]),
+        (RealizationTarget::LINUX_UHID_BLUETOOTH, &[0x31, 0, 0x10]),
+    ] {
+        let (mut session, record) =
+            hid_for_target(DualSenseDefinition::default(), [true; 3], target);
+        session
+            .drain(&mut |_| panic!("unexpected startup output"))
+            .unwrap();
+        let start = session.host_output_cursor().unwrap();
+        let mut cursor = session.read_host_output(start, 32).unwrap().next_cursor;
+        let mut previous_revision = None;
+        for (flags, motors, expected_update, expected_retained) in [
+            (1, [13, 37], Some([37, 13]), [37, 13]),
+            (0, [0, 0], None, [37, 13]),
+            (1, [0, 0], Some([0, 0]), [0, 0]),
+        ] {
+            let mut common = [0; 47];
+            common[0] = flags;
+            common[2..4].copy_from_slice(&motors);
+            let mut wire = [header, &common].concat();
+            if target == RealizationTarget::LINUX_UHID_BLUETOOTH {
+                wire.resize(78, 0);
+                let checksum = crate::sony_crc::checksum(0xa2, &[&wire[..74]]);
+                wire[74..].copy_from_slice(&checksum);
+            }
+            record
+                .lock()
+                .unwrap()
+                .events
+                .push_back(RawReverseEvent::HidOutput {
+                    report_id: Some(wire[0]),
+                    bytes: wire[1..].to_vec(),
+                });
+            let mut callbacks = Vec::new();
+            session
+                .drain(&mut |event| {
+                    let RawReverseEvent::HidOutput { report_id, bytes } = event else {
+                        panic!("unexpected reverse event");
+                    };
+                    let DualSenseHidOutput::UsbOutput {
+                        left_motor,
+                        right_motor,
+                        ..
+                    } = decode_dualsense_hid_output(report_id, bytes)
+                    else {
+                        panic!("expected normalized output");
+                    };
+                    callbacks.push((left_motor, right_motor));
+                })
+                .unwrap();
+            let expected = (expected_update.map(|m| m[0]), expected_update.map(|m| m[1]));
+            assert_eq!(callbacks, [expected]);
+            let retained = session.retained_outputs().unwrap();
+            assert_eq!(retained.motors, Some(expected_retained));
+            let read = session.read_host_output(cursor, 2).unwrap();
+            let [entry] = read.records.as_slice() else {
+                panic!("expected exactly one journal entry");
+            };
+            let HostOutputKind::Accepted(HostOutputCommand::Hid {
+                report, command, ..
+            }) = &entry.kind
+            else {
+                panic!("expected accepted output");
+            };
+            assert_eq!(report.submission, HostHidSubmission::Output);
+            assert_eq!(report.wire(), wire);
+            assert_eq!((command.left_motor, command.right_motor), expected);
+            assert_eq!(entry.retained_revision_after, Some(retained.revision));
+            if flags == 0 {
+                assert_eq!(previous_revision, Some(retained.revision));
+            }
+            previous_revision = Some(retained.revision);
+            cursor = read.next_cursor;
+            session
+                .drain(&mut |_| panic!("idle poll replayed output"))
+                .unwrap();
+            assert!(
+                session
+                    .read_host_output(cursor, 1)
+                    .unwrap()
+                    .records
+                    .is_empty()
+            );
+            assert_eq!(session.retained_outputs().unwrap(), retained);
+        }
+        session.close();
+        session.close();
+        assert_eq!(record.lock().unwrap().closes, 1);
+        assert_eq!(session.retained_outputs().unwrap().motors, Some([0, 0]));
+        let terminal = session.read_host_output(cursor, 1).unwrap();
+        assert!(terminal.terminal.is_some());
+        assert_eq!(terminal.counters.accepted_commands, 3);
+    }
+}
+
 fn burst<D: HidDriver>(
     driver: D,
     numbered: [bool; 3],
