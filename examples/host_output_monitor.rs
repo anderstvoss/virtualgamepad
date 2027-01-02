@@ -391,6 +391,7 @@ mod tests {
     struct FakeProvider {
         closes: Arc<AtomicUsize>,
         events: u64,
+        limit: u64,
     }
 
     impl NativeProviderSession for FakeProvider {
@@ -402,7 +403,7 @@ mod tests {
             &mut self,
             output: &mut dyn ProviderReverseEventSink,
         ) -> Result<(), ProviderError> {
-            if self.events == 3 {
+            if self.events == self.limit {
                 return Ok(());
             }
             self.events += 1;
@@ -460,11 +461,83 @@ mod tests {
     }
 
     #[test]
+    fn overwritten_prefix_advances_once_and_closed_tail_never_replays_commands() {
+        let closes = Arc::new(AtomicUsize::new(0));
+        let count = 135;
+        let mut pad = gr_curated_controllers::dualsense::test_controller(Box::new(FakeProvider {
+            closes: closes.clone(),
+            events: 0,
+            limit: count,
+        }))
+        .unwrap();
+        let mut cursor = pad.host_output_cursor().unwrap();
+        assert_eq!(cursor.next_sequence, 1);
+        for _ in 0..count {
+            pad.service(&mut |_| {}).unwrap();
+        }
+        pad.close();
+        pad.close();
+        assert_eq!(closes.load(Ordering::Relaxed), 1);
+
+        let collect = |cursor: &mut HostOutputCursor| {
+            let mut output = Vec::new();
+            let mut starts = Vec::new();
+            assert!(
+                drain(
+                    cursor,
+                    |next| {
+                        starts.push(next.next_sequence);
+                        let batch = pad.read_host_output(next, 1).unwrap();
+                        assert!(batch.records.len() <= 1);
+                        Ok(batch)
+                    },
+                    &mut output,
+                    &mut |command, _| Ok(dualsense(command)),
+                )
+                .unwrap()
+            );
+            let lines: Vec<Value> = output
+                .lines()
+                .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
+                .collect();
+            (starts, lines)
+        };
+        let (starts, lines) = collect(&mut cursor);
+        assert_eq!(
+            starts,
+            std::iter::once(1).chain(8..=count).collect::<Vec<_>>()
+        );
+        assert_eq!(cursor.next_sequence, count + 1);
+        assert_eq!(lines.len(), 130);
+        assert_eq!(lines[0]["status"], "gap");
+        assert_eq!(lines[0]["first_missing"], 1);
+        assert_eq!(lines[0]["first_available"], 8);
+        for (sequence, line) in (8..=count).zip(&lines[1..]) {
+            assert_eq!(line["status"], "accepted");
+            assert_eq!(line["sequence"], sequence);
+            assert_eq!(line["epoch"], lines[0]["epoch"]);
+        }
+        let terminal = lines.last().unwrap();
+        assert_eq!(terminal["status"], "terminal");
+        assert_eq!(terminal["high_water"], count);
+        assert_eq!(terminal["evicted_records"], 7);
+        assert_eq!(terminal["accepted_commands"], count);
+        assert_eq!(terminal["unstored_positions"], 0);
+
+        // A second drain reports terminal state only, with no repeated gap or command.
+        let (starts, repeated) = collect(&mut cursor);
+        assert_eq!(starts, [count + 1]);
+        assert_eq!(repeated.as_slice(), std::slice::from_ref(terminal));
+        assert_eq!(cursor.next_sequence, count + 1);
+    }
+
+    #[test]
     fn fake_provider_preserves_repeats_and_drains_closed_tail() {
         let closes = Arc::new(AtomicUsize::new(0));
         let mut pad = gr_curated_controllers::dualsense::test_controller(Box::new(FakeProvider {
             closes: closes.clone(),
             events: 0,
+            limit: 3,
         }))
         .unwrap();
         let mut cursor = pad.host_output_cursor().unwrap();
